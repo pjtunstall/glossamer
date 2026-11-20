@@ -134,13 +134,11 @@ Wiktionary content is CC BY-SA. Every definition shows "From Wiktionary, CC BY-S
 ## After the MVP
 
 - Highlight all forms of the latest lemma: build a set of single-word forms from the lemma's entry, tokenise each page on demand, and mark matches on the current page. Nothing is stored.
-- Highlight the last few lemmas with decreasing boldness (use styled spans, since the CSS Custom Highlight API can't set font weight).
+- Highlight the last few lemmas with decreasing emphasis (use styled spans if font weight is used as part of this emphasis, since the CSS Custom Highlight API can't set font weight).
 - At click time, check an IndexedDB index of inflected forms to avoid a network request for forms of lemmas already saved.
 - Deleting history, and keeping several devices continuously in sync.
 - If pages of word spans prove too slow, find the clicked word from the click position instead.
 - If Wiktapi proves slow or unreliable: a shared definitions table in Neon, or self-hosting Wiktapi.
-- Definitions in other editions (`fr`, `de`), with an edition preference. These editions cover foreign-language words more thinly (the German edition has _dicho_ but not _dichas_), so they need a fallback to the English edition.
-- Sign-in with Facebook.
 
 ## Open questions
 
