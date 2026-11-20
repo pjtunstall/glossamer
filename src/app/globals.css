@@ -19,6 +19,9 @@
   --color-border: color-mix(in oklch, var(--color-plum) 28%, var(--color-parchment));
   --color-focus: var(--color-terracotta);
 
+  --scrollbar-thumb: color-mix(in oklch, var(--color-plum) 62%, var(--color-fawn));
+  --scrollbar-track: color-mix(in oklch, var(--color-fawn) 38%, white);
+
   --font-serif: var(--font-literata), "Literata", "Iowan Old Style", "Palatino Linotype",
     Palatino, Georgia, serif;
 
@@ -27,19 +30,50 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@media (prefers-contrast: more) {
+  :root {
+    --scrollbar-thumb: var(--color-espresso);
+    --scrollbar-track: white;
+  }
+}
+
 *,
 *::before,
 *::after {
   box-sizing: border-box;
 }
 
+* {
+  scrollbar-width: auto;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+/* Chromium (Brave/Chrome) often ignores scrollbar-color on Linux unless
+   the legacy WebKit scrollbar pseudos opt into custom painting. Firefox
+   ignores these selectors and keeps using scrollbar-color above. */
+*::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-track {
+  background-color: var(--scrollbar-track);
+}
+
 html {
   height: 100%;
+  overflow: hidden;
 }
 
 body {
   margin: 0;
-  min-height: 100%;
+  height: 100%;
+  overflow: hidden;
   font-family: var(--font-serif);
   color: var(--color-text);
   background:
@@ -70,7 +104,8 @@ body {
 .app {
   display: grid;
   grid-template-rows: var(--header-height) minmax(0, 1fr);
-  min-height: 100dvh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 .site-header {
@@ -101,15 +136,18 @@ body {
 .panels {
   display: grid;
   min-height: 0;
-  /* Landscape: definition left, reader right */
+  height: 100%;
+  /* Landscape: definition left, reader right — equal row height */
   grid-template-columns: minmax(16rem, 2fr) minmax(18rem, 3fr);
+  grid-template-rows: minmax(0, 1fr);
   animation: panels-in 520ms var(--ease-out) both;
 }
 
 @media (orientation: portrait) {
   .panels {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(12rem, 38dvh) minmax(0, 1fr);
+    /* Equal panel heights; each scrolls on its own */
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 
@@ -126,9 +164,11 @@ body {
 
 .panel {
   min-height: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
   padding: var(--panel-pad);
+  overflow: hidden;
 }
 
 .panel--definition {
@@ -145,15 +185,6 @@ body {
 
 .panel--reader {
   background: color-mix(in oklch, var(--color-parchment) 55%, transparent);
-}
-
-.panel__title {
-  margin: 0 0 0.35rem;
-  font-size: 0.8rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--color-text-muted);
 }
 
 .panel__body {
@@ -285,6 +316,75 @@ body {
 .field textarea:focus-visible {
   border-color: var(--color-terracotta);
   background: white;
+}
+
+.language-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+}
+
+.language-panel__selected {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--color-text-muted);
+}
+
+.language-panel__selected strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.language-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.language-list__option {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.4rem 0.35rem;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.language-list__option--active,
+.language-list__option:hover {
+  background: color-mix(in oklch, var(--color-fawn) 55%, transparent);
+}
+
+.language-list__label {
+  font-weight: 500;
+  min-width: 0;
+}
+
+.language-list__sep {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  opacity: 0.7;
+}
+
+.language-list__code {
+  flex-shrink: 0;
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.language-list__status {
+  margin: 0;
+  color: var(--color-text-muted);
+  line-height: 1.45;
 }
 
 .btn {

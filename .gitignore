@@ -24,6 +24,9 @@
 .DS_Store
 *.pem
 
+# Local Wiktapi dumps (inspect, then discard)
+/languages.json
+
 # debug
 npm-debug.log*
 yarn-debug.log*

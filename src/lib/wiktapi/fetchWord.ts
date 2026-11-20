@@ -1,0 +1,57 @@
+import { EDITION } from "@/lib/config";
+import {
+  WIKTAPI_USER_AGENT,
+  WiktapiError,
+  wiktapiBaseUrl,
+} from "./shared";
+import { trimWordResponse } from "./trim";
+import type { TrimmedWordResponse } from "./types";
+
+export { WiktapiError };
+
+export async function fetchTrimmedWord(
+  word: string,
+  lang: string,
+): Promise<TrimmedWordResponse> {
+  const url = new URL(
+    `${wiktapiBaseUrl()}/v1/${EDITION}/word/${encodeURIComponent(word)}`,
+  );
+  url.searchParams.set("lang", lang);
+
+  let upstream: Response;
+  try {
+    upstream = await fetch(url, {
+      headers: {
+        Accept: "application/json",
+        "User-Agent": WIKTAPI_USER_AGENT,
+      },
+      // Dictionary entries change rarely; allow Next/CDN to reuse responses.
+      next: { revalidate: 86_400 },
+    });
+  } catch {
+    throw new WiktapiError("Failed to reach Wiktapi", 502);
+  }
+
+  if (upstream.status === 404) {
+    return { word, edition: EDITION, entries: [] };
+  }
+
+  if (upstream.status === 429) {
+    throw new WiktapiError("Wiktapi rate limit exceeded", 429);
+  }
+
+  if (!upstream.ok) {
+    throw new WiktapiError(
+      `Wiktapi returned ${upstream.status}`,
+      upstream.status >= 500 ? 502 : upstream.status,
+    );
+  }
+
+  const raw: unknown = await upstream.json();
+  const trimmed = trimWordResponse(raw, lang);
+  if (!trimmed) {
+    throw new WiktapiError("Unexpected Wiktapi response shape", 502);
+  }
+
+  return trimmed;
+}
