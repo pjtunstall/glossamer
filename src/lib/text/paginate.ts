@@ -1,4 +1,5 @@
 import { PAGE_SIZE } from "@/lib/config";
+import { segmenterLocale } from "@/lib/languages/types";
 
 export type Page = {
   /** Inclusive start index into the full text. */
@@ -22,7 +23,7 @@ export const MAX_SENTENCE_CHARS = PAGE_SIZE;
 function segmentSentences(text: string, language: string): Span[] {
   if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
     try {
-      const segmenter = new Intl.Segmenter(language, {
+      const segmenter = new Intl.Segmenter(segmenterLocale(language), {
         granularity: "sentence",
       });
       const spans: Span[] = [];

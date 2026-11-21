@@ -2,7 +2,12 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { findExactLabelMatch, matchesLanguageQuery } from "./match";
-import { COMMON_LANGUAGE_CODES, type LanguageOption } from "./types";
+import {
+  ANY_LANGUAGE,
+  COMMON_LANGUAGE_CODES,
+  isAnyLanguage,
+  type LanguageOption,
+} from "./types";
 
 const MAX_EMPTY_RESULTS = 40;
 const MAX_FILTERED_RESULTS = 200;
@@ -42,37 +47,52 @@ export function useLanguages(query: string) {
     };
   }, []);
 
+  /** API languages plus the synthetic Any option (always first). */
+  const allLanguages = useMemo(() => {
+    if (!languages) return null;
+    return [ANY_LANGUAGE, ...languages];
+  }, [languages]);
+
   const commonCodes = useMemo(() => new Set<string>(COMMON_LANGUAGE_CODES), []);
 
   const matches = useMemo(() => {
-    if (!languages) return [];
+    if (!allLanguages) {
+      // Any is local; show it even before the API list arrives.
+      const needle = query.trim();
+      if (!needle) return [ANY_LANGUAGE];
+      return matchesLanguageQuery(ANY_LANGUAGE, needle) ? [ANY_LANGUAGE] : [];
+    }
 
     const needle = query.trim();
     if (!needle) {
       const byCode = new Map(
-        languages.map((language) => [language.code, language]),
+        allLanguages.map((language) => [language.code, language]),
       );
       const common = COMMON_LANGUAGE_CODES.map((code) => byCode.get(code)).filter(
         (language): language is LanguageOption => language !== undefined,
       );
-      const rest = languages
-        .filter((language) => !commonCodes.has(language.code))
-        .slice(0, Math.max(0, MAX_EMPTY_RESULTS - common.length));
-      return [...common, ...rest];
+      const rest = allLanguages
+        .filter(
+          (language) =>
+            !isAnyLanguage(language.code) && !commonCodes.has(language.code),
+        )
+        .slice(0, Math.max(0, MAX_EMPTY_RESULTS - common.length - 1));
+      return [ANY_LANGUAGE, ...common, ...rest];
     }
 
     // Full name typed or selected: show only that language (not "Greek" → Ancient Greek).
-    const exactLabel = findExactLabelMatch(languages, needle);
+    const exactLabel = findExactLabelMatch(allLanguages, needle);
     if (exactLabel) return [exactLabel];
 
-    return languages
+    return allLanguages
       .filter((language) => matchesLanguageQuery(language, needle))
       .slice(0, MAX_FILTERED_RESULTS);
-  }, [languages, query, commonCodes]);
+  }, [allLanguages, query, commonCodes]);
 
   function findByCode(code: string): LanguageOption | null {
+    if (isAnyLanguage(code)) return ANY_LANGUAGE;
     return languages?.find((language) => language.code === code) ?? null;
   }
 
-  return { languages, matches, loadError, findByCode };
+  return { languages: allLanguages, matches, loadError, findByCode };
 }

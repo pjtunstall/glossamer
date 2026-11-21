@@ -8,7 +8,11 @@ import { LanguageList } from "@/components/LanguageList";
 import { ReaderPage } from "@/components/ReaderPage";
 import { MAX_TEXT_CHARS } from "@/lib/config";
 import { findExactCodeMatch, findExactLabelMatch } from "@/lib/languages/match";
-import type { LanguageOption } from "@/lib/languages/types";
+import {
+  ANY_LANGUAGE_CODE,
+  ANY_LANGUAGE_LABEL,
+  type LanguageOption,
+} from "@/lib/languages/types";
 import { useLanguages } from "@/lib/languages/useLanguages";
 import {
   openLemmaLink,
@@ -62,8 +66,9 @@ export function AppShell() {
   const [pageIndex, setPageIndex] = useState(0);
 
   const [draftTitle, setDraftTitle] = useState("");
-  const [draftLanguage, setDraftLanguage] = useState("es");
-  const [draftLanguageLabel, setDraftLanguageLabel] = useState("Spanish");
+  const [draftLanguage, setDraftLanguage] = useState(ANY_LANGUAGE_CODE);
+  const [draftLanguageLabel, setDraftLanguageLabel] =
+    useState(ANY_LANGUAGE_LABEL);
   const [draftContent, setDraftContent] = useState("");
   const [languageQuery, setLanguageQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -95,9 +100,7 @@ export function AppShell() {
   }, [languageQuery]);
 
   useEffect(() => {
-    const selected = languages?.find(
-      (language) => language.code === draftLanguage,
-    );
+    const selected = findByCode(draftLanguage);
     if (selected) setDraftLanguageLabel(selected.label);
   }, [draftLanguage, languages]);
 
@@ -296,6 +299,7 @@ export function AppShell() {
               </div>
             ) : (
               <DefinitionPanel
+                languageCode={activeText?.language ?? ""}
                 languageLabel={activeText?.languageLabel ?? ""}
                 lookup={lookup}
                 loading={lookupLoading}
@@ -327,12 +331,21 @@ export function AppShell() {
                 <select
                   id={textSwitcherId}
                   className="reader-switcher"
-                  value={activeId ?? ""}
+                  // While composing a new text, leave the control unselected so
+                  // choosing the only existing text still fires onChange.
+                  value={showForm ? "" : (activeId ?? "")}
                   onChange={(event) => {
-                    setActiveId(event.target.value);
+                    const id = event.target.value;
+                    if (!id) return;
+                    setActiveId(id);
                     setShowForm(false);
                   }}
                 >
+                  {showForm ? (
+                    <option value="" disabled>
+                      Back to a text…
+                    </option>
+                  ) : null}
                   {texts.map((text) => (
                     <option key={text.id} value={text.id}>
                       {text.title} ({text.languageLabel})
@@ -430,12 +443,7 @@ export function AppShell() {
                     aria-describedby="language-hint"
                     autoComplete="off"
                     spellCheck={false}
-                    disabled={!languages && !loadError}
-                    placeholder={
-                      languages
-                        ? "Search by name or code…"
-                        : "Loading languages…"
-                    }
+                    placeholder="Search by name or code…"
                     value={languageQuery}
                     onChange={(event) => setLanguageQuery(event.target.value)}
                     onKeyDown={handleLanguageKeyDown}

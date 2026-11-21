@@ -1,5 +1,6 @@
 "use client";
 
+import { isAnyLanguage } from "@/lib/languages/types";
 import { isFormOfSense } from "@/lib/lookup/lemmas";
 import type { LookupResult } from "@/lib/lookup/runLookup";
 import { stripDiacritics } from "@/lib/text/words";
@@ -11,6 +12,7 @@ import type {
 import { FormEvent, useEffect, useId, useState } from "react";
 
 type DefinitionPanelProps = {
+  languageCode: string;
   languageLabel: string;
   lookup: LookupResult | null;
   loading: boolean;
@@ -195,10 +197,11 @@ function EntryBody({
   onOpenLemma: (word: string) => void;
 }) {
   const forms = entry.forms;
+  const meta = [entry.lang, entry.pos].filter(Boolean).join(" · ");
 
   return (
     <div className="def-entry__body">
-      {entry.pos ? <p className="def-entry__pos">{entry.pos}</p> : null}
+      {meta ? <p className="def-entry__pos">{meta}</p> : null}
 
       <SenseList
         senses={entry.senses}
@@ -338,6 +341,7 @@ function TryAlternativeForm({
 }
 
 export function DefinitionPanel({
+  languageCode,
   languageLabel,
   lookup,
   loading,
@@ -382,7 +386,11 @@ export function DefinitionPanel({
     return (
       <div className="definition-empty">
         <p className="definition-empty__word">{lookup.surface}</p>
-        <p>No entry found for this word in {languageLabel}.</p>
+        <p>
+          {isAnyLanguage(languageCode)
+            ? "No entry found for this word in any language."
+            : `No entry found for this word in ${languageLabel}.`}
+        </p>
         <TryAlternativeForm
           seed={tryAlternativeSeed ?? lookup.surface}
           onTryAlternative={onTryAlternative}
@@ -442,8 +450,7 @@ export function DefinitionAttribution() {
         rel="noreferrer"
       >
         CC BY-SA 4.0
-      </a>{" "}
-      (simplified)
+      </a>
     </p>
   );
 }

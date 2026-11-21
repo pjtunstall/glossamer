@@ -1,4 +1,5 @@
 import { LOOKUP_STRIP_DIACRITICS_LANGS } from "@/lib/config";
+import { segmenterLocale } from "@/lib/languages/types";
 
 export type TextToken = {
   text: string;
@@ -16,7 +17,9 @@ export function segmentWords(text: string, language: string): TextToken[] {
 
   if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
     try {
-      const segmenter = new Intl.Segmenter(language, { granularity: "word" });
+      const segmenter = new Intl.Segmenter(segmenterLocale(language), {
+        granularity: "word",
+      });
       const tokens: TextToken[] = [];
       for (const { index, segment, isWordLike } of segmenter.segment(text)) {
         tokens.push({

@@ -133,11 +133,18 @@ function trimForm(value: unknown): TrimmedForm | null {
   return form;
 }
 
-function trimEntry(value: unknown, lang: string): TrimmedEntry | null {
+function trimEntry(
+  value: unknown,
+  lang: string | null,
+): TrimmedEntry | null {
   const record = asRecord(value);
   if (!record) return null;
 
-  if (typeof record.lang_code === "string" && record.lang_code !== lang) {
+  if (
+    lang &&
+    typeof record.lang_code === "string" &&
+    record.lang_code !== lang
+  ) {
     return null;
   }
 
@@ -171,10 +178,11 @@ function trimEntry(value: unknown, lang: string): TrimmedEntry | null {
  * Keep only fields Glossamer uses. Drops categories, translations,
  * and inflection-table metadata rows. Sense gloss text prefers
  * raw_glosses over glosses when both are present.
+ * Pass `lang: null` to keep entries for every language.
  */
 export function trimWordResponse(
   raw: unknown,
-  lang: string,
+  lang: string | null,
 ): TrimmedWordResponse | null {
   const record = asRecord(raw);
   if (!record || typeof record.word !== "string") return null;

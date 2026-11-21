@@ -9,14 +9,18 @@ import type { TrimmedWordResponse } from "./types";
 
 export { WiktapiError };
 
+/**
+ * Fetch a trimmed word entry. Pass `lang: null` to omit the Wiktapi
+ * language filter (entries for every language that has this spelling).
+ */
 export async function fetchTrimmedWord(
   word: string,
-  lang: string,
+  lang: string | null,
 ): Promise<TrimmedWordResponse> {
   const url = new URL(
     `${wiktapiBaseUrl()}/v1/${EDITION}/word/${encodeURIComponent(word)}`,
   );
-  url.searchParams.set("lang", lang);
+  if (lang) url.searchParams.set("lang", lang);
 
   let upstream: Response;
   try {

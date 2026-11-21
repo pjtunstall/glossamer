@@ -23,7 +23,7 @@ export function LanguageList({
   onHover,
   onChoose,
 }: LanguageListProps) {
-  if (loading) {
+  if (loading && matches.length === 0) {
     return <p className="language-list__status">Loading languages…</p>;
   }
 
@@ -38,39 +38,44 @@ export function LanguageList({
   }
 
   return (
-    <ul
-      id={listId}
-      className="language-list"
-      role="listbox"
-      aria-label="Languages"
-    >
-      {matches.map((language, index) => {
-        const selected = language.code === value;
-        const active = index === activeIndex;
-        return (
-          <li key={language.code} role="presentation">
-            <button
-              type="button"
-              id={`${listId}-option-${index}`}
-              role="option"
-              aria-selected={selected}
-              className={
-                active
-                  ? "language-list__option language-list__option--active"
-                  : "language-list__option"
-              }
-              onMouseEnter={() => onHover(index)}
-              onClick={() => onChoose(language)}
-            >
-              <span className="language-list__label">{language.label}</span>
-              <span className="language-list__sep" aria-hidden="true">
-                |
-              </span>
-              <span className="language-list__code">{language.code}</span>
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      <ul
+        id={listId}
+        className="language-list"
+        role="listbox"
+        aria-label="Languages"
+      >
+        {matches.map((language, index) => {
+          const selected = language.code === value;
+          const active = index === activeIndex;
+          return (
+            <li key={language.code} role="presentation">
+              <button
+                type="button"
+                id={`${listId}-option-${index}`}
+                role="option"
+                aria-selected={selected}
+                className={
+                  active
+                    ? "language-list__option language-list__option--active"
+                    : "language-list__option"
+                }
+                onMouseEnter={() => onHover(index)}
+                onClick={() => onChoose(language)}
+              >
+                <span className="language-list__label">{language.label}</span>
+                <span className="language-list__sep" aria-hidden="true">
+                  |
+                </span>
+                <span className="language-list__code">{language.code}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {loading ? (
+        <p className="language-list__status">Loading languages…</p>
+      ) : null}
+    </>
   );
 }

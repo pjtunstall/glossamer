@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isAnyLanguage } from "@/lib/languages/types";
 import { fetchTrimmedWord } from "@/lib/wiktapi/fetchWord";
 import { WiktapiError } from "@/lib/wiktapi/shared";
 
@@ -9,14 +10,18 @@ const CACHE_CONTROL =
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const word = searchParams.get("word")?.trim() ?? "";
-  const lang = searchParams.get("lang")?.trim() ?? "";
+  const langParam = searchParams.get("lang")?.trim() ?? "";
 
-  if (!word || !lang) {
+  if (!word) {
     return NextResponse.json(
-      { error: "Query params `word` and `lang` are required." },
+      { error: "Query param `word` is required." },
       { status: 400 },
     );
   }
+
+  // Omit lang for Any (`?`) or when the client leaves it blank.
+  const lang =
+    !langParam || isAnyLanguage(langParam) ? null : langParam;
 
   try {
     const data = await fetchTrimmedWord(word, lang);
