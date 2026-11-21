@@ -144,4 +144,3 @@ Wiktionary content is CC BY-SA. Whenever a definition is shown in the definition
 
 - What are Wiktapi's rate limits and terms for the hosted instance? Ask the author or check the repository; this also decides whether self-hosting is needed.
 - What do real Wiktapi responses look like in the other languages we want to support, especially the forms list of lemmas, whose tags look inconsistent for Old English? (`form_of` and `alt_of` name the lemmas; checked for Spanish _dichas_ and Old English _biworpen_.) Inspect them (and measure a typical entry's size, to confirm `DEFINITIONS_MAX_MB`) before finalising the lookup steps and the forms list.
-- Is Better Auth still the right choice, with Drizzle support? Confirm before starting step 5 (Auth.js is the alternative).
