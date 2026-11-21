@@ -215,6 +215,22 @@ body {
   line-height: 1.5;
 }
 
+.definition-try {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.25rem;
+  color: var(--color-text);
+}
+
+.definition-try .field {
+  text-align: start;
+}
+
+.definition-try .btn {
+  justify-self: start;
+  margin-top: 0.35rem;
+}
+
 .attribution {
   margin-top: auto;
   padding-top: 1rem;
@@ -240,14 +256,210 @@ body {
   color: var(--color-text-muted);
 }
 
-.reader-text {
-  margin: 0;
+.reader-switcher {
+  font: inherit;
+  color: var(--color-text);
+  background: color-mix(in oklch, var(--color-parchment) 70%, white);
+  border: 1px solid var(--color-border);
+  border-radius: 0.35rem;
+  padding: 0.35rem 0.55rem;
+  max-width: min(100%, 18rem);
+}
+
+.reader-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+}
+
+.reader-page {
   max-width: 42rem;
   font-size: clamp(1.05rem, 1.4vw, 1.2rem);
-  line-height: 1.7;
-  white-space: pre-wrap;
+  line-height: 1.75;
   overflow-wrap: anywhere;
 }
+
+.reader-word {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 0.15rem;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  line-height: inherit;
+}
+
+.reader-word:hover {
+  background: color-mix(in oklch, var(--color-gold) 55%, transparent);
+}
+
+.reader-word--active {
+  background: color-mix(in oklch, var(--color-fawn) 70%, var(--color-gold));
+}
+
+.reader-word:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.reader-nonword {
+  white-space: pre-wrap;
+}
+
+.definition-stack {
+  display: grid;
+  gap: 1.25rem;
+  padding-block-end: 0.5rem;
+}
+
+.definition-surface {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--color-text-muted);
+}
+
+.definition-surface strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.def-entry {
+  display: grid;
+  gap: 0.65rem;
+  padding-block-end: 1rem;
+  border-block-end: 1px solid var(--color-border);
+}
+
+.def-entry:last-child {
+  border-block-end: 0;
+  padding-block-end: 0;
+}
+
+.def-entry__header {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.def-entry__word {
+  margin: 0;
+  font-size: clamp(1.35rem, 2.5vw, 1.75rem);
+  font-weight: 600;
+  color: var(--color-plum);
+}
+
+.def-entry__ipa {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--color-text-muted);
+}
+
+.def-entry__pos {
+  margin: 0;
+  font-size: 0.85rem;
+  font-style: italic;
+  color: var(--color-text-muted);
+}
+
+.def-entry__bridge {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.35rem;
+  background: color-mix(in oklch, var(--color-fawn) 40%, transparent);
+}
+
+.def-entry__bridge .def-senses {
+  padding-inline-start: 1.1rem;
+}
+
+.def-senses {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.def-sense__tags {
+  margin: 0 0 0.2rem;
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.def-sense__gloss {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.def-sense__lemmas {
+  margin: 0.35rem 0 0;
+  font-size: 0.95rem;
+}
+
+.def-lemma-link {
+  font: inherit;
+  color: var(--color-terracotta);
+  background: none;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 0.12em;
+  cursor: pointer;
+}
+
+.def-lemma-link:hover {
+  color: var(--color-plum);
+}
+
+.def-examples {
+  display: grid;
+  gap: 0.55rem;
+  margin-top: 0.4rem;
+}
+
+.def-example {
+  margin: 0;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+}
+
+.def-example p {
+  margin: 0;
+}
+
+.def-example__tr {
+  margin-top: 0.25rem !important;
+  font-style: italic;
+}
+
+.def-forms {
+  margin-top: 0.5rem;
+  font-size: 0.9rem;
+}
+
+.def-forms summary {
+  cursor: pointer;
+  color: var(--color-plum);
+  font-weight: 600;
+}
+
+.def-forms ul {
+  margin: 0.4rem 0 0;
+  padding-inline-start: 1.1rem;
+  display: grid;
+  gap: 0.2rem;
+  color: var(--color-text-muted);
+}
+
+.def-forms__form {
+  color: var(--color-text);
+}
+
 
 .text-form {
   display: grid;

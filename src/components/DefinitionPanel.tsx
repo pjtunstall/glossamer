@@ -1,0 +1,449 @@
+"use client";
+
+import { isFormOfSense } from "@/lib/lookup/lemmas";
+import type { LookupResult } from "@/lib/lookup/runLookup";
+import { stripDiacritics } from "@/lib/text/words";
+import type {
+  TrimmedEntry,
+  TrimmedSense,
+  TrimmedWordResponse,
+} from "@/lib/wiktapi/types";
+import { FormEvent, useEffect, useId, useState } from "react";
+
+type DefinitionPanelProps = {
+  languageLabel: string;
+  lookup: LookupResult | null;
+  loading: boolean;
+  /** Prefill for the not-found alternative form (last attempt, if any). */
+  tryAlternativeSeed?: string | null;
+  onOpenLemma: (word: string) => void;
+  onRetry: () => void;
+  onTryAlternative: (word: string) => void;
+};
+
+/** Tags that only repeat what the gloss / form_of links already say. */
+const REDUNDANT_SENSE_TAGS = new Set(["form-of", "alt-of", "alternative"]);
+
+function displaySenseTags(tags: string[] | undefined): string[] {
+  if (!tags) return [];
+  return tags.filter((tag) => !REDUNDANT_SENSE_TAGS.has(tag));
+}
+
+function senseLemmaWords(sense: TrimmedSense): string[] {
+  return [...(sense.form_of ?? []), ...(sense.alt_of ?? [])].map(
+    (ref) => ref.word,
+  );
+}
+
+function sameWord(a: string, b: string): boolean {
+  return (
+    stripDiacritics(a).toLocaleLowerCase() ===
+    stripDiacritics(b).toLocaleLowerCase()
+  );
+}
+
+function sensePointsTo(sense: TrimmedSense, lemma: string): boolean {
+  return senseLemmaWords(sense).some((word) => sameWord(word, lemma));
+}
+
+function isRelationalSense(sense: TrimmedSense): boolean {
+  return (
+    isFormOfSense(sense.tags) ||
+    (sense.form_of?.length ?? 0) > 0 ||
+    (sense.alt_of?.length ?? 0) > 0
+  );
+}
+
+/**
+ * Senses that only exist to point at `nextLemma` belong visually with that
+ * lemma (below the divider), not under the surface headword.
+ */
+function partitionForNextLemma(
+  response: TrimmedWordResponse,
+  nextLemma: string | null,
+): {
+  retained: TrimmedWordResponse;
+  bridgeSenses: TrimmedSense[];
+} {
+  if (!nextLemma) {
+    return { retained: response, bridgeSenses: [] };
+  }
+
+  const bridgeSenses: TrimmedSense[] = [];
+  const entries: TrimmedEntry[] = [];
+
+  for (const entry of response.entries) {
+    const keptSenses: TrimmedSense[] = [];
+    for (const sense of entry.senses) {
+      if (isRelationalSense(sense) && sensePointsTo(sense, nextLemma)) {
+        bridgeSenses.push(sense);
+      } else {
+        keptSenses.push(sense);
+      }
+    }
+    if (
+      keptSenses.length > 0 ||
+      entry.forms.length > 0 ||
+      entry.pos ||
+      entry.sounds.length > 0
+    ) {
+      entries.push({ ...entry, senses: keptSenses });
+    }
+  }
+
+  return {
+    retained: { ...response, entries },
+    bridgeSenses,
+  };
+}
+
+function SenseList({
+  senses,
+  pendingLemmas,
+  hideLemmaLinkTo,
+  onOpenLemma,
+}: {
+  senses: TrimmedSense[];
+  pendingLemmas: string[];
+  /** When set, omit → links that merely repeat this headword. */
+  hideLemmaLinkTo?: string;
+  onOpenLemma: (word: string) => void;
+}) {
+  const shownPending = new Set(
+    pendingLemmas.map((word) => word.toLocaleLowerCase()),
+  );
+
+  if (senses.length === 0) return null;
+
+  return (
+    <ol className="def-senses">
+      {senses.map((sense, index) => {
+        const lemmas = senseLemmaWords(sense).filter(
+          (word) => !hideLemmaLinkTo || !sameWord(word, hideLemmaLinkTo),
+        );
+        const tags = displaySenseTags(sense.tags);
+        // Form-of/alt-of glosses already spell out the grammar
+        // ("genitive plural of …"); don't repeat it as tags.
+        const showTags = tags.length > 0 && !isRelationalSense(sense);
+        return (
+          <li key={index} className="def-sense">
+            {showTags ? (
+              <p className="def-sense__tags">{tags.join(" · ")}</p>
+            ) : null}
+            {sense.glosses?.map((gloss) => (
+              <p key={gloss} className="def-sense__gloss">
+                {gloss}
+              </p>
+            ))}
+            {lemmas.length > 0 ? (
+              <p className="def-sense__lemmas">
+                →{" "}
+                {lemmas.map((word, lemmaIndex) => {
+                  const openable = shownPending.has(word.toLocaleLowerCase());
+                  return (
+                    <span key={`${word}-${lemmaIndex}`}>
+                      {lemmaIndex > 0 ? ", " : null}
+                      {openable ? (
+                        <button
+                          type="button"
+                          className="def-lemma-link"
+                          onClick={() => onOpenLemma(word)}
+                        >
+                          {word}
+                        </button>
+                      ) : (
+                        <span>{word}</span>
+                      )}
+                    </span>
+                  );
+                })}
+              </p>
+            ) : null}
+            {sense.examples && sense.examples.length > 0 ? (
+              <details className="def-forms">
+                <summary>Examples ({sense.examples.length})</summary>
+                <div className="def-examples">
+                  {sense.examples.map((example, exampleIndex) => (
+                    <blockquote key={exampleIndex} className="def-example">
+                      {example.text ? <p>{example.text}</p> : null}
+                      {example.translation || example.english ? (
+                        <p className="def-example__tr">
+                          {example.translation ?? example.english}
+                        </p>
+                      ) : null}
+                    </blockquote>
+                  ))}
+                </div>
+              </details>
+            ) : null}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function EntryBody({
+  entry,
+  pendingLemmas,
+  hideLemmaLinkTo,
+  onOpenLemma,
+}: {
+  entry: TrimmedEntry;
+  pendingLemmas: string[];
+  hideLemmaLinkTo?: string;
+  onOpenLemma: (word: string) => void;
+}) {
+  const forms = entry.forms;
+
+  return (
+    <div className="def-entry__body">
+      {entry.pos ? <p className="def-entry__pos">{entry.pos}</p> : null}
+
+      <SenseList
+        senses={entry.senses}
+        pendingLemmas={pendingLemmas}
+        hideLemmaLinkTo={hideLemmaLinkTo}
+        onOpenLemma={onOpenLemma}
+      />
+
+      {forms.length > 0 ? (
+        <details className="def-forms">
+          <summary>Forms ({forms.length})</summary>
+          <ul>
+            {forms.map((form, index) => (
+              <li key={`${form.form}-${index}`}>
+                <span className="def-forms__form">{form.form}</span>
+                {form.tags && form.tags.length > 0 ? (
+                  <span className="def-forms__tags">
+                    {" "}
+                    · {form.tags.join(", ")}
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+function EntryBlock({
+  response,
+  bridgeSenses,
+  pendingLemmas,
+  onOpenLemma,
+}: {
+  response: TrimmedWordResponse;
+  /** Form-of/alt-of senses from the previous word that point here. */
+  bridgeSenses: TrimmedSense[];
+  pendingLemmas: string[];
+  onOpenLemma: (word: string) => void;
+}) {
+  const ipa = response.entries
+    .flatMap((entry) => entry.sounds)
+    .map((sound) => sound.ipa)
+    .filter((value): value is string => Boolean(value));
+  const uniqueIpa = [...new Set(ipa)];
+  const hasOwnContent = response.entries.some(
+    (entry) =>
+      entry.senses.length > 0 || entry.forms.length > 0 || Boolean(entry.pos),
+  );
+
+  if (!hasOwnContent && bridgeSenses.length === 0) {
+    return null;
+  }
+
+  return (
+    <article className="def-entry" lang="en">
+      {bridgeSenses.length > 0 ? (
+        <div className="def-entry__bridge">
+          <SenseList
+            senses={bridgeSenses}
+            pendingLemmas={[]}
+            hideLemmaLinkTo={response.word}
+            onOpenLemma={onOpenLemma}
+          />
+        </div>
+      ) : null}
+
+      <header className="def-entry__header">
+        <h3 className="def-entry__word">{response.word}</h3>
+        {uniqueIpa.length > 0 ? (
+          <p className="def-entry__ipa">{uniqueIpa.join(" · ")}</p>
+        ) : null}
+      </header>
+
+      {response.entries.map((entry, entryIndex) => (
+        <EntryBody
+          key={`${response.word}-${entryIndex}`}
+          entry={entry}
+          pendingLemmas={pendingLemmas}
+          hideLemmaLinkTo={bridgeSenses.length > 0 ? response.word : undefined}
+          onOpenLemma={onOpenLemma}
+        />
+      ))}
+    </article>
+  );
+}
+
+function TryAlternativeForm({
+  seed,
+  onTryAlternative,
+}: {
+  seed: string;
+  onTryAlternative: (word: string) => void;
+}) {
+  const fieldId = useId();
+  const [draft, setDraft] = useState(seed);
+
+  useEffect(() => {
+    setDraft(seed);
+  }, [seed]);
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const next = draft.trim();
+    if (!next) return;
+    onTryAlternative(next);
+  }
+
+  return (
+    <form className="definition-try" onSubmit={handleSubmit}>
+      <div className="field">
+        <label htmlFor={fieldId}>Try another form?</label>
+        <input
+          id={fieldId}
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <p className="field__hint">
+          Sometimes it helps to try a different spelling or something closer to
+          the base/dictionary/canonical form of a word.
+        </p>
+      </div>
+      <button
+        type="submit"
+        className="btn btn--primary"
+        disabled={!draft.trim()}
+      >
+        Look up
+      </button>
+    </form>
+  );
+}
+
+export function DefinitionPanel({
+  languageLabel,
+  lookup,
+  loading,
+  tryAlternativeSeed,
+  onOpenLemma,
+  onRetry,
+  onTryAlternative,
+}: DefinitionPanelProps) {
+  if (loading) {
+    return (
+      <div className="definition-empty">
+        <p>Looking up…</p>
+      </div>
+    );
+  }
+
+  if (!lookup) {
+    return (
+      <div className="definition-empty">
+        <p className="definition-empty__word">word</p>
+        <p>
+          Click a word in the text to see its English Wiktionary definition
+          here.
+        </p>
+      </div>
+    );
+  }
+
+  if (lookup.status === "error") {
+    return (
+      <div className="definition-empty">
+        <p className="definition-empty__word">{lookup.surface}</p>
+        <p role="alert">{lookup.errorMessage ?? "Lookup failed."}</p>
+        <button type="button" className="btn btn--ghost" onClick={onRetry}>
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  if (lookup.status === "not_found") {
+    return (
+      <div className="definition-empty">
+        <p className="definition-empty__word">{lookup.surface}</p>
+        <p>No entry found for this word in {languageLabel}.</p>
+        <TryAlternativeForm
+          seed={tryAlternativeSeed ?? lookup.surface}
+          onTryAlternative={onTryAlternative}
+        />
+      </div>
+    );
+  }
+
+  const last = lookup.opened[lookup.opened.length - 1];
+  const pendingForLast = lookup.pendingLemmas;
+
+  const chain = lookup.opened.map((response, index) => {
+    const nextLemma = lookup.opened[index + 1]?.word ?? null;
+    return partitionForNextLemma(response, nextLemma);
+  });
+
+  return (
+    <div className="definition-stack">
+      <p className="definition-surface">
+        Clicked: <strong>{lookup.surface}</strong>
+        {lookup.lemma ? (
+          <>
+            <span aria-hidden="true"> → </span>
+            <strong>{lookup.lemma}</strong>
+          </>
+        ) : null}
+      </p>
+      {chain.map((part, index) => (
+        <EntryBlock
+          key={`${part.retained.word}-${index}`}
+          response={part.retained}
+          bridgeSenses={index > 0 ? chain[index - 1]!.bridgeSenses : []}
+          pendingLemmas={index === chain.length - 1 ? pendingForLast : []}
+          onOpenLemma={onOpenLemma}
+        />
+      ))}
+      {last && pendingForLast.length > 1 ? (
+        <p className="field__hint">
+          This form points to several lemmas — open the ones you want above.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function DefinitionAttribution() {
+  return (
+    <p className="attribution">
+      All definitions from{" "}
+      <a href="https://en.wiktionary.org/" target="_blank" rel="noreferrer">
+        Wiktionary
+      </a>
+      ,{" "}
+      <a
+        href="https://creativecommons.org/licenses/by-sa/4.0/"
+        target="_blank"
+        rel="noreferrer"
+      >
+        CC BY-SA 4.0
+      </a>{" "}
+      (simplified)
+    </p>
+  );
+}

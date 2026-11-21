@@ -77,7 +77,10 @@ function trimSense(value: unknown): TrimmedSense | null {
   if (!record) return null;
 
   const sense: TrimmedSense = {};
-  const glosses = asStringArray(record.glosses);
+  // Prefer raw_glosses: they keep dialect labels, hapax notes, etc.
+  // that the cleaned `glosses` field often strips.
+  const glosses =
+    asStringArray(record.raw_glosses) ?? asStringArray(record.glosses);
   if (glosses) sense.glosses = glosses;
 
   const tags = asStringArray(record.tags);
@@ -166,7 +169,8 @@ function trimEntry(value: unknown, lang: string): TrimmedEntry | null {
 
 /**
  * Keep only fields Glossamer uses. Drops categories, translations,
- * raw_glosses, and inflection-table metadata rows.
+ * and inflection-table metadata rows. Sense gloss text prefers
+ * raw_glosses over glosses when both are present.
  */
 export function trimWordResponse(
   raw: unknown,

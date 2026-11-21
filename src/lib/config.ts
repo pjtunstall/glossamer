@@ -20,5 +20,12 @@ export const DEFINITIONS_MAX_MB = 100;
 /** Max steps followed automatically from an inflected form towards its lemma. */
 export const FORM_OF_MAX_DEPTH = 3;
 
+/**
+ * Language codes where Wiktapi indexes headwords without diacritics
+ * (e.g. length macrons). Lookups strip marks for these only; other
+ * languages keep diacritics as significant (Swedish, etc.).
+ */
+export const LOOKUP_STRIP_DIACRITICS_LANGS = ["ang", "la"] as const;
+
 /** Maximum rows per request when saving history to the server. */
 export const SYNC_BATCH = 500;

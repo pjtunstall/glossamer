@@ -1,44 +1,94 @@
 "use client";
 
 import {
+  DefinitionAttribution,
+  DefinitionPanel,
+} from "@/components/DefinitionPanel";
+import { LanguageList } from "@/components/LanguageList";
+import { ReaderPage } from "@/components/ReaderPage";
+import { MAX_TEXT_CHARS } from "@/lib/config";
+import { findExactCodeMatch, findExactLabelMatch } from "@/lib/languages/match";
+import type { LanguageOption } from "@/lib/languages/types";
+import { useLanguages } from "@/lib/languages/useLanguages";
+import {
+  openLemmaLink,
+  runLookup,
+  type LookupResult,
+} from "@/lib/lookup/runLookup";
+import { paginateText } from "@/lib/text/paginate";
+import {
   FormEvent,
   useEffect,
   useId,
+  useMemo,
   useState,
   type KeyboardEvent,
 } from "react";
-import { LanguageList } from "@/components/LanguageList";
-import {
-  findExactCodeMatch,
-  findExactLabelMatch,
-} from "@/lib/languages/match";
-import { useLanguages } from "@/lib/languages/useLanguages";
-import type { LanguageOption } from "@/lib/languages/types";
 
-type OpenText = {
+type SavedText = {
+  id: string;
   title: string;
   language: string;
   languageLabel: string;
   content: string;
 };
 
+function newId(): string {
+  return crypto.randomUUID();
+}
+
+const UNTITLED_TITLE = /^Untitled text(?: (\d+))?$/;
+
+function nextUntitledTitle(existing: SavedText[]): string {
+  let max = 0;
+  for (const text of existing) {
+    const match = text.title.match(UNTITLED_TITLE);
+    if (!match) continue;
+    const n = match[1] ? Number(match[1]) : 1;
+    if (n > max) max = n;
+  }
+  return `Untitled text ${max + 1}`;
+}
+
 export function AppShell() {
   const formTitleId = useId();
   const languageFieldId = useId();
   const languageListId = useId();
+  const textSwitcherId = useId();
 
-  const [openText, setOpenText] = useState<OpenText | null>(null);
+  const [texts, setTexts] = useState<SavedText[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [showForm, setShowForm] = useState(true);
+  const [pageIndex, setPageIndex] = useState(0);
+
   const [draftTitle, setDraftTitle] = useState("");
   const [draftLanguage, setDraftLanguage] = useState("es");
   const [draftLanguageLabel, setDraftLanguageLabel] = useState("Spanish");
   const [draftContent, setDraftContent] = useState("");
-  const [showForm, setShowForm] = useState(true);
   const [languageQuery, setLanguageQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const choosingLanguage = showForm || !openText;
+  const [lookup, setLookup] = useState<LookupResult | null>(null);
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lastClicked, setLastClicked] = useState<string | null>(null);
+  /** Last alternative the user typed on a not-found form (survives loading remount). */
+  const [tryAlternativeSeed, setTryAlternativeSeed] = useState<string | null>(
+    null,
+  );
+
+  const choosingLanguage = showForm;
   const { languages, matches, loadError, findByCode } =
     useLanguages(languageQuery);
+
+  const activeText = texts.find((text) => text.id === activeId) ?? null;
+
+  const pages = useMemo(() => {
+    if (!activeText) return [];
+    return paginateText(activeText.content, activeText.language);
+  }, [activeText]);
+
+  const currentPage = pages[pageIndex] ?? null;
 
   useEffect(() => {
     setActiveIndex(0);
@@ -51,6 +101,18 @@ export function AppShell() {
     if (selected) setDraftLanguageLabel(selected.label);
   }, [draftLanguage, languages]);
 
+  useEffect(() => {
+    setPageIndex(0);
+    setLookup(null);
+    setLastClicked(null);
+  }, [activeId]);
+
+  useEffect(() => {
+    if (pageIndex >= pages.length && pages.length > 0) {
+      setPageIndex(pages.length - 1);
+    }
+  }, [pageIndex, pages.length]);
+
   function chooseLanguage(language: LanguageOption) {
     setDraftLanguage(language.code);
     setDraftLanguageLabel(language.label);
@@ -58,20 +120,16 @@ export function AppShell() {
   }
 
   function languageFromEnter(): LanguageOption | null {
-    // Full display name wins (e.g. "Old English", "Ōgami").
     if (languages) {
       const byLabel = findExactLabelMatch(languages, languageQuery);
       if (byLabel) return byLabel;
     }
 
-    // Otherwise take the highlighted row — never let a short code like
-    // Moçî's `old` steal Enter from a highlighted "Old English".
     const highlighted = matches[activeIndex] ?? null;
     if (highlighted) return highlighted;
 
     if (matches.length === 1) return matches[0];
 
-    // Bare code only when nothing is highlighted (e.g. exact "ang").
     if (languages) {
       return findExactCodeMatch(languages, languageQuery);
     }
@@ -86,7 +144,6 @@ export function AppShell() {
     }
 
     if (event.key === "Enter") {
-      // Never submit the add-text form from the language field.
       event.preventDefault();
       const language = languageFromEnter();
       if (language) chooseLanguage(language);
@@ -100,10 +157,20 @@ export function AppShell() {
       setActiveIndex((index) => (index + 1) % matches.length);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActiveIndex(
-        (index) => (index - 1 + matches.length) % matches.length,
-      );
+      setActiveIndex((index) => (index - 1 + matches.length) % matches.length);
     }
+  }
+
+  function resetDraft() {
+    setDraftTitle("");
+    setDraftContent("");
+    setLanguageQuery("");
+    setFormError(null);
+  }
+
+  function startNewText() {
+    resetDraft();
+    setShowForm(true);
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -111,22 +178,81 @@ export function AppShell() {
     const content = draftContent.trim();
     if (!content || !draftLanguage) return;
 
-    setOpenText({
-      title: draftTitle.trim() || "Untitled text",
+    if (content.length > MAX_TEXT_CHARS) {
+      setFormError(
+        `Text is too long (${content.length.toLocaleString()} characters). Maximum is ${MAX_TEXT_CHARS.toLocaleString()}.`,
+      );
+      return;
+    }
+
+    const saved: SavedText = {
+      id: newId(),
+      title: draftTitle.trim() || nextUntitledTitle(texts),
       language: draftLanguage,
       languageLabel: draftLanguageLabel,
       content,
-    });
+    };
+
+    setTexts((current) => [...current, saved]);
+    setActiveId(saved.id);
     setShowForm(false);
-    setLanguageQuery("");
+    resetDraft();
   }
 
-  function startNewText() {
-    setShowForm(true);
+  function removeActiveText() {
+    if (!activeId) return;
+    const remaining = texts.filter((text) => text.id !== activeId);
+    setTexts(remaining);
+    if (remaining.length === 0) {
+      setActiveId(null);
+      startNewText();
+    } else {
+      setActiveId(remaining[remaining.length - 1]!.id);
+      setShowForm(false);
+    }
+  }
+
+  async function handleWordClick(word: string) {
+    if (!activeText) return;
+    setLastClicked(word);
+    setTryAlternativeSeed(null);
+    setLookupLoading(true);
+    const result = await runLookup(word, activeText.language);
+    setLookup(result);
+    setLookupLoading(false);
+  }
+
+  async function handleOpenLemma(word: string) {
+    if (!activeText || !lookup) return;
+    setLookupLoading(true);
+    const result = await openLemmaLink(lookup, word, activeText.language);
+    setLookup(result);
+    setLookupLoading(false);
+  }
+
+  async function handleRetry() {
+    if (!lastClicked || !activeText) return;
+    await handleWordClick(lastClicked);
+  }
+
+  async function handleTryAlternative(word: string) {
+    if (!activeText) return;
+    const trimmed = word.trim();
+    if (!trimmed) return;
+    setTryAlternativeSeed(trimmed);
+    setLookupLoading(true);
+    const result = await runLookup(trimmed, activeText.language);
+    // Keep the originally clicked word as surface (and for highlighting);
+    // the alternative is what we actually resolved.
+    setLookup({
+      ...result,
+      surface: lastClicked ?? result.surface,
+    });
+    setLookupLoading(false);
   }
 
   const selected = findByCode(draftLanguage);
-  const languageInputValue = languageQuery;
+  const reading = Boolean(activeText && !showForm);
 
   return (
     <div className="app">
@@ -150,9 +276,7 @@ export function AppShell() {
                   <span className="language-list__sep" aria-hidden="true">
                     |
                   </span>
-                  <span className="language-list__code">
-                    {draftLanguage}
-                  </span>
+                  <span className="language-list__code">{draftLanguage}</span>
                 </p>
                 <LanguageList
                   listId={languageListId}
@@ -171,37 +295,50 @@ export function AppShell() {
                 ) : null}
               </div>
             ) : (
-              <div className="definition-empty">
-                <p className="definition-empty__word">word</p>
-                <p>
-                  Click a word in the text to see its English Wiktionary
-                  definition here.
-                </p>
-              </div>
+              <DefinitionPanel
+                languageLabel={activeText?.languageLabel ?? ""}
+                lookup={lookup}
+                loading={lookupLoading}
+                tryAlternativeSeed={tryAlternativeSeed}
+                onOpenLemma={(word) => {
+                  void handleOpenLemma(word);
+                }}
+                onRetry={() => {
+                  void handleRetry();
+                }}
+                onTryAlternative={(word) => {
+                  void handleTryAlternative(word);
+                }}
+              />
             )}
           </div>
-          <p className="attribution">
-            From{" "}
-            <a
-              href="https://en.wiktionary.org/"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Wiktionary
-            </a>
-            , CC BY-SA 4.0 (simplified)
-          </p>
+          {reading && lookup?.status === "found" ? (
+            <DefinitionAttribution />
+          ) : null}
         </section>
 
         <section className="panel panel--reader" aria-label="Text">
           <div className="reader-toolbar">
-            {openText && !showForm ? (
+            {texts.length > 0 ? (
               <>
-                <p className="reader-meta">
-                  {openText.title}
-                  <span aria-hidden="true"> · </span>
-                  {openText.languageLabel}
-                </p>
+                <label className="visually-hidden" htmlFor={textSwitcherId}>
+                  Open text
+                </label>
+                <select
+                  id={textSwitcherId}
+                  className="reader-switcher"
+                  value={activeId ?? ""}
+                  onChange={(event) => {
+                    setActiveId(event.target.value);
+                    setShowForm(false);
+                  }}
+                >
+                  {texts.map((text) => (
+                    <option key={text.id} value={text.id}>
+                      {text.title} ({text.languageLabel})
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   className="btn btn--quiet"
@@ -209,12 +346,50 @@ export function AppShell() {
                 >
                   New text
                 </button>
+                {reading ? (
+                  <button
+                    type="button"
+                    className="btn btn--quiet"
+                    onClick={removeActiveText}
+                  >
+                    Remove text
+                  </button>
+                ) : null}
               </>
+            ) : null}
+            {reading && pages.length > 1 ? (
+              <div className="reader-pager">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  disabled={pageIndex <= 0}
+                  onClick={() =>
+                    setPageIndex((index) => Math.max(0, index - 1))
+                  }
+                >
+                  Previous
+                </button>
+                <span className="reader-meta">
+                  Page {pageIndex + 1} of {pages.length}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  disabled={pageIndex >= pages.length - 1}
+                  onClick={() =>
+                    setPageIndex((index) =>
+                      Math.min(pages.length - 1, index + 1),
+                    )
+                  }
+                >
+                  Next
+                </button>
+              </div>
             ) : null}
           </div>
 
           <div className="panel__body">
-            {choosingLanguage ? (
+            {showForm ? (
               <form
                 className="text-form"
                 aria-labelledby={formTitleId}
@@ -261,7 +436,7 @@ export function AppShell() {
                         ? "Search by name or code…"
                         : "Loading languages…"
                     }
-                    value={languageInputValue}
+                    value={languageQuery}
                     onChange={(event) => setLanguageQuery(event.target.value)}
                     onKeyDown={handleLanguageKeyDown}
                   />
@@ -278,26 +453,36 @@ export function AppShell() {
                     name="content"
                     required
                     value={draftContent}
-                    onChange={(event) => setDraftContent(event.target.value)}
+                    onChange={(event) => {
+                      setDraftContent(event.target.value);
+                      setFormError(null);
+                    }}
                     aria-describedby="storage-hint"
                     placeholder="Paste a passage…"
                   />
                   <p className="field__hint" id="storage-hint">
                     Stored only in your browser — never sent to our servers.
+                    (Not saved across reloads until guest mode.)
                   </p>
+                  {formError ? (
+                    <p className="field__hint" role="alert">
+                      {formError}
+                    </p>
+                  ) : null}
                 </div>
 
                 <div className="form-actions">
                   <button type="submit" className="btn btn--primary">
                     Open text
                   </button>
-                  {openText ? (
+                  {activeText ? (
                     <button
                       type="button"
                       className="btn btn--ghost"
                       onClick={() => {
                         setShowForm(false);
                         setLanguageQuery("");
+                        setFormError(null);
                       }}
                     >
                       Cancel
@@ -305,10 +490,17 @@ export function AppShell() {
                   ) : null}
                 </div>
               </form>
+            ) : activeText && currentPage ? (
+              <ReaderPage
+                content={currentPage.content}
+                language={activeText.language}
+                highlight={lastClicked}
+                onWordClick={(word) => {
+                  void handleWordClick(word);
+                }}
+              />
             ) : (
-              <article lang={openText!.language}>
-                <p className="reader-text">{openText!.content}</p>
-              </article>
+              <p className="field__hint">No text open yet.</p>
             )}
           </div>
         </section>
