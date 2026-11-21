@@ -22,6 +22,8 @@ export type LookupResult = {
   /** Settled lemma when auto-follow reaches a single end point; else null. */
   lemma: string | null;
   errorMessage?: string;
+  /** Saved context sentences for the settled lemma (history reopen). */
+  contexts?: string[];
 };
 
 async function fetchFirstHit(

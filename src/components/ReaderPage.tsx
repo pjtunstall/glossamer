@@ -8,13 +8,15 @@ type ReaderPageProps = {
   content: string;
   language: string;
   highlight: string | null;
-  onWordClick: (word: string) => void;
+  highlighting: boolean;
+  onWordClick: (word: string, startInPage: number) => void;
 };
 
 export function ReaderPage({
   content,
   language,
   highlight,
+  highlighting,
   onWordClick,
 }: ReaderPageProps) {
   const tokens = useMemo(
@@ -22,13 +24,18 @@ export function ReaderPage({
     [content, language],
   );
 
-  const highlightFolded = highlight?.toLocaleLowerCase() ?? null;
+  const highlightFolded =
+    highlighting && highlight ? highlight.toLocaleLowerCase() : null;
 
   function handleClick(event: MouseEvent<HTMLElement>) {
     const target = (event.target as HTMLElement).closest("[data-word]");
     if (!target) return;
     const word = target.getAttribute("data-word");
-    if (word) onWordClick(word);
+    const startAttr = target.getAttribute("data-start");
+    if (!word || startAttr === null) return;
+    const startInPage = Number(startAttr);
+    if (!Number.isFinite(startInPage)) return;
+    onWordClick(word, startInPage);
   }
 
   return (
@@ -59,6 +66,7 @@ export function ReaderPage({
               active ? "reader-word reader-word--active" : "reader-word"
             }
             data-word={token.text}
+            data-start={token.start}
           >
             {token.text}
           </button>

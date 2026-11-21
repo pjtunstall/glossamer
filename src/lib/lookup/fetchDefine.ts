@@ -1,3 +1,4 @@
+import { getDefinition, putDefinition } from "@/lib/db/definitions";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 
 export class DefineError extends Error {
@@ -27,6 +28,16 @@ export async function fetchDefine(
   const key = cacheKey(lang, word);
   const cached = sessionCache.get(key);
   if (cached) return cached;
+
+  try {
+    const stored = await getDefinition(lang, word);
+    if (stored) {
+      sessionCache.set(key, stored);
+      return stored;
+    }
+  } catch {
+    // IndexedDB unavailable — fall through to network.
+  }
 
   const url = new URL("/api/define", window.location.origin);
   url.searchParams.set("word", word);
@@ -62,5 +73,14 @@ export async function fetchDefine(
 
   const data = (await response.json()) as TrimmedWordResponse;
   sessionCache.set(key, data);
+
+  if (data.entries.length > 0) {
+    try {
+      await putDefinition(lang, data);
+    } catch {
+      // Cache write failed — still return the network result.
+    }
+  }
+
   return data;
 }

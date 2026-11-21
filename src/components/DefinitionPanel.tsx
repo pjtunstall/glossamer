@@ -1,5 +1,6 @@
 "use client";
 
+import type { LookupRow } from "@/lib/db/types";
 import { isAnyLanguage } from "@/lib/languages/types";
 import { isFormOfSense } from "@/lib/lookup/lemmas";
 import type { LookupResult } from "@/lib/lookup/runLookup";
@@ -16,11 +17,14 @@ type DefinitionPanelProps = {
   languageLabel: string;
   lookup: LookupResult | null;
   loading: boolean;
+  history: LookupRow[];
   /** Prefill for the not-found alternative form (last attempt, if any). */
   tryAlternativeSeed?: string | null;
   onOpenLemma: (word: string) => void;
   onRetry: () => void;
   onTryAlternative: (word: string) => void;
+  onSelectHistory: (row: LookupRow) => void;
+  onBackToHistory: () => void;
 };
 
 /** Tags that only repeat what the gloss / form_of links already say. */
@@ -340,15 +344,70 @@ function TryAlternativeForm({
   );
 }
 
+function HistoryList({
+  history,
+  onSelectHistory,
+}: {
+  history: LookupRow[];
+  onSelectHistory: (row: LookupRow) => void;
+}) {
+  if (history.length === 0) {
+    return (
+      <div className="definition-empty">
+        <p className="definition-empty__word">word</p>
+        <p>
+          Click a word in the text to see its English Wiktionary definition
+          here. Lookups for this language will appear in a history list.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="history-panel">
+      <h2 className="history-panel__title">Lookup history</h2>
+      <ul className="history-list">
+        {history.map((row) => {
+          const dimmed = row.status === "not_found";
+          return (
+            <li key={row.id}>
+              <button
+                type="button"
+                className={
+                  dimmed
+                    ? "history-list__item history-list__item--miss"
+                    : "history-list__item"
+                }
+                onClick={() => onSelectHistory(row)}
+              >
+                <span className="history-list__surface">{row.surface}</span>
+                {row.lemma ? (
+                  <>
+                    <span aria-hidden="true"> → </span>
+                    <span className="history-list__lemma">{row.lemma}</span>
+                  </>
+                ) : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function DefinitionPanel({
   languageCode,
   languageLabel,
   lookup,
   loading,
+  history,
   tryAlternativeSeed,
   onOpenLemma,
   onRetry,
   onTryAlternative,
+  onSelectHistory,
+  onBackToHistory,
 }: DefinitionPanelProps) {
   if (loading) {
     return (
@@ -360,13 +419,7 @@ export function DefinitionPanel({
 
   if (!lookup) {
     return (
-      <div className="definition-empty">
-        <p className="definition-empty__word">word</p>
-        <p>
-          Click a word in the text to see its English Wiktionary definition
-          here.
-        </p>
-      </div>
+      <HistoryList history={history} onSelectHistory={onSelectHistory} />
     );
   }
 
@@ -377,6 +430,9 @@ export function DefinitionPanel({
         <p role="alert">{lookup.errorMessage ?? "Lookup failed."}</p>
         <button type="button" className="btn btn--ghost" onClick={onRetry}>
           Try again
+        </button>
+        <button type="button" className="btn btn--quiet" onClick={onBackToHistory}>
+          History
         </button>
       </div>
     );
@@ -395,12 +451,16 @@ export function DefinitionPanel({
           seed={tryAlternativeSeed ?? lookup.surface}
           onTryAlternative={onTryAlternative}
         />
+        <button type="button" className="btn btn--quiet" onClick={onBackToHistory}>
+          History
+        </button>
       </div>
     );
   }
 
   const last = lookup.opened[lookup.opened.length - 1];
   const pendingForLast = lookup.pendingLemmas;
+  const contexts = lookup.contexts ?? [];
 
   const chain = lookup.opened.map((response, index) => {
     const nextLemma = lookup.opened[index + 1]?.word ?? null;
@@ -409,6 +469,11 @@ export function DefinitionPanel({
 
   return (
     <div className="definition-stack">
+      <div className="definition-toolbar">
+        <button type="button" className="btn btn--quiet" onClick={onBackToHistory}>
+          History
+        </button>
+      </div>
       <p className="definition-surface">
         Clicked: <strong>{lookup.surface}</strong>
         {lookup.lemma ? (
@@ -431,6 +496,16 @@ export function DefinitionPanel({
         <p className="field__hint">
           This form points to several lemmas — open the ones you want above.
         </p>
+      ) : null}
+      {contexts.length > 0 ? (
+        <section className="def-contexts" aria-label="Context sentences">
+          <h3 className="def-contexts__title">Contexts</h3>
+          <ul>
+            {contexts.map((sentence, index) => (
+              <li key={`${sentence}-${index}`}>{sentence}</li>
+            ))}
+          </ul>
+        </section>
       ) : null}
     </div>
   );

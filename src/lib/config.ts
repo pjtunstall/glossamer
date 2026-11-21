@@ -29,3 +29,6 @@ export const LOOKUP_STRIP_DIACRITICS_LANGS = ["ang", "la"] as const;
 
 /** Maximum rows per request when saving history to the server. */
 export const SYNC_BATCH = 500;
+
+/** Bump when the trimmed definition shape changes (forces refetch). */
+export const DEFINITION_SCHEMA_VERSION = 1;
