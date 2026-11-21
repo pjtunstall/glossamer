@@ -851,8 +851,8 @@ export function AppShell() {
                 </p>
                 <p>
                   When not logged in, everything is stored only in this browser.
-                  Safari and some others may clear that storage after a while
-                  without visits, so you might want to keep a backup:
+                  Browsers may clear that storage after a while without visits,
+                  so you might want to keep a backup:
                 </p>
                 <p>
                   <strong>Export</strong> downloads a JSON file with your saved
