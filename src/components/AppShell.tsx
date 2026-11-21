@@ -839,20 +839,20 @@ export function AppShell() {
                   How to use Glossamer
                 </h2>
                 <p>
-                  Choose a language, paste a passage, and open it. Click any
-                  word to look it up — definitions appear in the other panel,
-                  and recent lookups stay in your history.
+                  Choose a language, paste a passage, and open the reader. Click
+                  any word to look it up.
                 </p>
                 <p>
-                  <strong>Highlight</strong> (in the menu) marks the last word
-                  you looked up in the text. Turn it off if you prefer a quieter
-                  page.
+                  Review previously found definitions in your lookup history.
                 </p>
                 <p>
-                  Everything is stored only in this browser. Safari and some
-                  others may clear that storage after a while without visits, so
-                  use <strong>Export</strong> and <strong>Import</strong> to
-                  keep a backup.
+                  <strong>Highlight</strong> (in the menu) marks each instance
+                  of the last word you looked up.
+                </p>
+                <p>
+                  When not logged in, everything is stored only in this browser.
+                  Safari and some others may clear that storage after a while
+                  without visits, so you might want to keep a backup:
                 </p>
                 <p>
                   <strong>Export</strong> downloads a JSON file with your saved
