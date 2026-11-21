@@ -116,7 +116,7 @@ The server accepts only requests from a logged-in user, scopes every query to th
 
 ## Attribution
 
-Wiktionary content is CC BY-SA. Every definition shows "From Wiktionary, CC BY-SA 4.0 (simplified)", with links to the entry's Wiktionary page and to the licence. The page is built from the language and word, so nothing extra is stored. An About page credits:
+Wiktionary content is CC BY-SA. Whenever a definition is shown in the definitions panel, include a footer to the panel, containing the text "From Wiktionary, CC BY-SA 4.0", with a link to the entry's Wiktionary page and to the licence. The page is built from the language and word, so nothing extra is stored. An About page credits:
 
 - Alex Lichter, for Wiktapi
 - Kaikki, for processing the Wiktionary data
