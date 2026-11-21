@@ -34,7 +34,7 @@ The layout depends on the window shape. Both layouts have a button to log in, re
 - **Landscape:** definition panel on the left, reader panel on the right.
 - **Portrait:** definition panel on top, reader panel below.
 
-**Reader panel:** the current page of the source text, with previous/next page controls, and a way to switch between saved texts or paste a new one. Each text has a language. When pasting, the user is told that the text is stored only in their browser.
+**Reader panel:** the current page of the source text, with previous/next page controls, and a way to switch between saved texts, paste a new one, or remove a saved text. Removing a text deletes only that text from the browser; lookup history and context sentences for its language are left alone. Each text has a language. When pasting, the user is told that the text is stored only in their browser.
 
 **Definition panel:**
 
@@ -127,7 +127,7 @@ Wiktionary content is CC BY-SA. Every definition shows "From Wiktionary, CC BY-S
 1. **Skeleton.** `create-next-app` with TypeScript and the App Router, pushed to GitHub and connected to Vercel straight away. Add the config file.
 2. **Definition route.** The route handler that fetches and trims a word from Wiktapi, with cache headers.
 3. **Reader and definitions.** Paste text, paginate, click a word, show the definition (and lemma and forms list), with no storage yet.
-4. **Guest mode.** Dexie stores, lookup history panel, context sentences, preferences, highlighting, text list, language switching, export/import, size limits. This is the MVP.
+4. **Guest mode.** Dexie stores, lookup history panel, context sentences, preferences, highlighting, text list (open, new, remove), language switching, export/import, size limits. This is the MVP.
 5. **Accounts.** Neon and Drizzle schema, sign-in, saving history to the server, and the register/login steps above.
 6. **Before public launch.** A privacy notice (registered users' context sentences are stored on the server), an option to delete the account and all its server data, a rate limit on the define and sync routes using Vercel's firewall rules, and fonts for more scripts.
 
