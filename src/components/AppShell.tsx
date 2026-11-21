@@ -851,8 +851,9 @@ export function AppShell() {
                 </p>
                 <p>
                   When not logged in, everything is stored only in this browser.
-                  Browsers may clear that storage after a while without visits,
-                  so you might want to keep a backup:
+                  Browsers may clear that storage after a while without visits
+                  (e.g. Safari after about seven days), so you might want to
+                  keep a backup:
                 </p>
                 <p>
                   <strong>Export</strong> downloads a JSON file with your saved
@@ -934,9 +935,8 @@ export function AppShell() {
                   />
                   <p className="field__hint" id="storage-hint">
                     Stored only in your browser — never sent to our servers.
-                    Browsers may clear storage after a period without visits
-                    (Safari after about seven days). Use Export to keep a
-                    backup.
+                    Browsers may clear storage after a period without visits.
+                    Use Export to keep a backup.
                   </p>
                   {formError ? (
                     <p className="field__hint" role="alert">
