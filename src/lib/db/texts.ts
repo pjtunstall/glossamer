@@ -1,8 +1,12 @@
-import { MAX_TEXT_CHARS, MAX_TEXTS_MB } from "@/lib/config";
+import { MAX_TEXT_CHARS, MAX_TEXTS_MB, MAX_TITLE_CHARS } from "@/lib/config";
 import { getDb } from "./schema";
 import type { TextRow } from "./types";
 
 const BYTES_PER_MB = 1024 * 1024;
+
+export function truncateTitle(title: string): string {
+  return title.slice(0, MAX_TITLE_CHARS);
+}
 
 function textBytes(text: TextRow): number {
   // UTF-16-ish estimate is fine for a soft quota.
@@ -44,15 +48,20 @@ export type SaveTextError =
 export async function saveText(
   text: TextRow,
 ): Promise<{ ok: true } | { ok: false; error: SaveTextError }> {
-  if (text.content.length > MAX_TEXT_CHARS) {
+  const normalised: TextRow = {
+    ...text,
+    title: truncateTitle(text.title),
+  };
+
+  if (normalised.content.length > MAX_TEXT_CHARS) {
     return {
       ok: false,
-      error: { kind: "too_long", length: text.content.length },
+      error: { kind: "too_long", length: normalised.content.length },
     };
   }
 
   const maxBytes = MAX_TEXTS_MB * BYTES_PER_MB;
-  const wouldBytes = await totalTextsBytes(text, text.id);
+  const wouldBytes = await totalTextsBytes(normalised, normalised.id);
   if (wouldBytes > maxBytes) {
     return {
       ok: false,
@@ -60,7 +69,7 @@ export async function saveText(
     };
   }
 
-  await getDb().texts.put(text);
+  await getDb().texts.put(normalised);
   return { ok: true };
 }
 

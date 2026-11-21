@@ -133,6 +133,141 @@ body {
   gap: 0.75rem;
 }
 
+.header-info {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  border-radius: 999px;
+}
+
+.header-info[aria-pressed="true"] {
+  color: var(--color-plum);
+  background: color-mix(in oklch, var(--color-fawn) 55%, transparent);
+}
+
+.header-info__glyph {
+  display: grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border: 1.5px solid currentColor;
+  border-radius: 999px;
+  font-family: var(--font-serif);
+  font-size: 0.95rem;
+  font-weight: 600;
+  font-style: italic;
+  line-height: 1;
+}
+
+.header-menu__trigger {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  border-radius: 0.35rem;
+}
+
+.header-menu__trigger[aria-expanded="true"] {
+  background: color-mix(in oklch, var(--color-fawn) 55%, transparent);
+  color: var(--color-plum);
+}
+
+.header-menu__icon {
+  display: grid;
+  gap: 0.28rem;
+  width: 1.15rem;
+}
+
+.header-menu__icon span {
+  display: block;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.header-menu {
+  margin: 0;
+  inset: unset;
+  top: calc(var(--header-height) - 0.35rem);
+  right: var(--panel-pad);
+  min-width: 11.5rem;
+  padding: 0.35rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.45rem;
+  background: color-mix(in oklch, var(--color-parchment) 92%, white);
+  box-shadow: 0 0.55rem 1.4rem color-mix(in oklch, var(--color-espresso) 16%, transparent);
+  color: var(--color-text);
+}
+
+@supports (anchor-name: --header-menu) {
+  .header-menu__trigger {
+    anchor-name: --header-menu;
+  }
+
+  .header-menu {
+    position-anchor: --header-menu;
+    top: unset;
+    right: unset;
+    inset: auto;
+    position-area: block-end span-inline-start;
+    margin-block-start: 0.35rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .header-menu {
+    opacity: 0;
+    translate: 0 -0.25rem;
+    transition:
+      opacity 150ms var(--ease-out),
+      translate 150ms var(--ease-out),
+      display 150ms var(--ease-out),
+      overlay 150ms var(--ease-out);
+    transition-behavior: allow-discrete;
+  }
+
+  .header-menu:popover-open {
+    opacity: 1;
+    translate: 0 0;
+    transition-duration: 100ms;
+  }
+
+  @starting-style {
+    .header-menu:popover-open {
+      opacity: 0;
+      translate: 0 -0.25rem;
+    }
+  }
+}
+
+.header-menu__item {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border: 0;
+  border-radius: 0.3rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.header-menu__item:hover,
+.header-menu__item:focus-visible {
+  background: color-mix(in oklch, var(--color-fawn) 55%, transparent);
+  outline: none;
+}
+
+.header-menu__item[aria-pressed="true"] {
+  color: var(--color-plum);
+}
+
 .panels {
   display: grid;
   min-height: 0;
@@ -243,13 +378,6 @@ body {
   display: grid;
   gap: 0.75rem;
   align-content: start;
-}
-
-.history-panel__title {
-  margin: 0;
-  font-size: 0.95rem;
-  font-weight: 600;
-  color: var(--color-text-muted);
 }
 
 .history-list {
@@ -548,6 +676,40 @@ body {
 }
 
 
+.info-panel__toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.25rem;
+}
+
+.info-panel {
+  display: grid;
+  gap: 1.55em;
+  max-width: 36rem;
+  padding-block: 0.35rem;
+  color: var(--color-text);
+  animation: form-in 600ms var(--ease-out) 80ms both;
+}
+
+.info-panel__title {
+  margin: 0;
+  font-size: clamp(1.35rem, 2.4vw, 1.7rem);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--color-plum);
+}
+
+.info-panel p {
+  margin: 0;
+  line-height: 1.55;
+  color: var(--color-text-muted);
+}
+
+.info-panel strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
 .text-form {
   display: grid;
   gap: 1rem;
@@ -739,6 +901,18 @@ body {
 
 .btn--quiet:hover {
   color: var(--color-plum);
+}
+
+.btn.info-panel__close {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  padding: 0;
+  font-size: 2.75rem;
+  font-weight: 400;
+  line-height: 1;
+  cursor: pointer;
 }
 
 .form-actions {

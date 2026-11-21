@@ -25,6 +25,8 @@ type DefinitionPanelProps = {
   onTryAlternative: (word: string) => void;
   onSelectHistory: (row: LookupRow) => void;
   onBackToHistory: () => void;
+  /** Restore the definition view left when opening history, if any. */
+  onBackToPrevious?: (() => void) | null;
 };
 
 /** Tags that only repeat what the gloss / form_of links already say. */
@@ -347,25 +349,42 @@ function TryAlternativeForm({
 function HistoryList({
   history,
   onSelectHistory,
+  onBackToPrevious,
 }: {
   history: LookupRow[];
   onSelectHistory: (row: LookupRow) => void;
+  onBackToPrevious?: (() => void) | null;
 }) {
+  const previousControl = onBackToPrevious ? (
+    <div className="definition-toolbar">
+      <button
+        type="button"
+        className="btn btn--quiet"
+        onClick={onBackToPrevious}
+      >
+        ← Previous
+      </button>
+    </div>
+  ) : null;
+
   if (history.length === 0) {
     return (
-      <div className="definition-empty">
-        <p className="definition-empty__word">word</p>
-        <p>
-          Click a word in the text to see its English Wiktionary definition
-          here. Lookups for this language will appear in a history list.
-        </p>
+      <div className="history-panel">
+        {previousControl}
+        <div className="definition-empty">
+          <p className="definition-empty__word">word</p>
+          <p>
+            Click a word in the text to see its English Wiktionary definition
+            here. Lookups for this language will appear in a history list.
+          </p>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="history-panel">
-      <h2 className="history-panel__title">Lookup history</h2>
+      {previousControl}
       <ul className="history-list">
         {history.map((row) => {
           const dimmed = row.status === "not_found";
@@ -381,7 +400,9 @@ function HistoryList({
                 onClick={() => onSelectHistory(row)}
               >
                 <span className="history-list__surface">{row.surface}</span>
-                {row.lemma ? (
+                {dimmed ? (
+                  <span className="history-list__note"> (not found)</span>
+                ) : row.lemma ? (
                   <>
                     <span aria-hidden="true"> → </span>
                     <span className="history-list__lemma">{row.lemma}</span>
@@ -408,6 +429,7 @@ export function DefinitionPanel({
   onTryAlternative,
   onSelectHistory,
   onBackToHistory,
+  onBackToPrevious,
 }: DefinitionPanelProps) {
   if (loading) {
     return (
@@ -419,7 +441,11 @@ export function DefinitionPanel({
 
   if (!lookup) {
     return (
-      <HistoryList history={history} onSelectHistory={onSelectHistory} />
+      <HistoryList
+        history={history}
+        onSelectHistory={onSelectHistory}
+        onBackToPrevious={onBackToPrevious}
+      />
     );
   }
 
@@ -432,7 +458,7 @@ export function DefinitionPanel({
           Try again
         </button>
         <button type="button" className="btn btn--quiet" onClick={onBackToHistory}>
-          History
+          ← History
         </button>
       </div>
     );
@@ -440,20 +466,28 @@ export function DefinitionPanel({
 
   if (lookup.status === "not_found") {
     return (
-      <div className="definition-empty">
-        <p className="definition-empty__word">{lookup.surface}</p>
-        <p>
-          {isAnyLanguage(languageCode)
-            ? "No entry found for this word in any language."
-            : `No entry found for this word in ${languageLabel}.`}
-        </p>
-        <TryAlternativeForm
-          seed={tryAlternativeSeed ?? lookup.surface}
-          onTryAlternative={onTryAlternative}
-        />
-        <button type="button" className="btn btn--quiet" onClick={onBackToHistory}>
-          History
-        </button>
+      <div className="definition-stack">
+        <div className="definition-toolbar">
+          <button
+            type="button"
+            className="btn btn--quiet"
+            onClick={onBackToHistory}
+          >
+            ← History
+          </button>
+        </div>
+        <div className="definition-empty">
+          <p className="definition-empty__word">{lookup.surface}</p>
+          <p>
+            {isAnyLanguage(languageCode)
+              ? "No entry found for this word in any language."
+              : `No entry found for this word in ${languageLabel}.`}
+          </p>
+          <TryAlternativeForm
+            seed={tryAlternativeSeed ?? lookup.surface}
+            onTryAlternative={onTryAlternative}
+          />
+        </div>
       </div>
     );
   }
@@ -471,7 +505,7 @@ export function DefinitionPanel({
     <div className="definition-stack">
       <div className="definition-toolbar">
         <button type="button" className="btn btn--quiet" onClick={onBackToHistory}>
-          History
+          ← History
         </button>
       </div>
       <p className="definition-surface">

@@ -8,6 +8,9 @@ export const PAGE_SIZE = 5000;
 /** Maximum length of a saved context sentence, in characters. */
 export const CONTEXT_MAX = 300;
 
+/** Maximum length of a text title, in characters. */
+export const MAX_TITLE_CHARS = 100;
+
 /** Maximum length of one source text. */
 export const MAX_TEXT_CHARS = 500_000;
 

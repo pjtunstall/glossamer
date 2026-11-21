@@ -6,11 +6,11 @@ import {
 } from "@/components/DefinitionPanel";
 import { LanguageList } from "@/components/LanguageList";
 import { ReaderPage } from "@/components/ReaderPage";
-import { MAX_TEXT_CHARS, MAX_TEXTS_MB } from "@/lib/config";
+import { MAX_TEXT_CHARS, MAX_TEXTS_MB, MAX_TITLE_CHARS } from "@/lib/config";
 import { addContextIfNew, listContextsForLemma } from "@/lib/db/contexts";
 import { exportGuestData, importGuestData } from "@/lib/db/exportImport";
 import { addLookup, listLookupsForLanguage } from "@/lib/db/lookups";
-import { deleteText, listTexts, saveText } from "@/lib/db/texts";
+import { deleteText, listTexts, saveText, truncateTitle } from "@/lib/db/texts";
 import type { LookupRow, TextRow } from "@/lib/db/types";
 import { findExactCodeMatch, findExactLabelMatch } from "@/lib/languages/match";
 import {
@@ -19,16 +19,13 @@ import {
   type LanguageOption,
 } from "@/lib/languages/types";
 import { useLanguages } from "@/lib/languages/useLanguages";
+import { reopenHistoryLookup } from "@/lib/lookup/reopenHistory";
 import {
   openLemmaLink,
   runLookup,
   type LookupResult,
 } from "@/lib/lookup/runLookup";
-import { reopenHistoryLookup } from "@/lib/lookup/reopenHistory";
-import {
-  readPreferences,
-  updatePreferences,
-} from "@/lib/preferences";
+import { readPreferences, updatePreferences } from "@/lib/preferences";
 import { requestPersistentStorage } from "@/lib/storagePersist";
 import { contextSentenceForOffset } from "@/lib/text/contextSentence";
 import { paginateText } from "@/lib/text/paginate";
@@ -41,6 +38,7 @@ import {
   useState,
   type ChangeEvent,
   type KeyboardEvent,
+  type ToggleEvent,
 } from "react";
 
 function nextUntitledTitle(existing: TextRow[]): string {
@@ -61,7 +59,9 @@ export function AppShell() {
   const languageListId = useId();
   const textSwitcherId = useId();
   const importInputId = useId();
+  const menuId = useId();
   const importInputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   const initialPrefs = useMemo(() => readPreferences(), []);
 
@@ -85,6 +85,8 @@ export function AppShell() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const [lookup, setLookup] = useState<LookupResult | null>(null);
+  /** Kept while the history list is open so ← Previous can restore it. */
+  const [stashedLookup, setStashedLookup] = useState<LookupResult | null>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lastClicked, setLastClicked] = useState<string | null>(null);
   const [lastSentence, setLastSentence] = useState("");
@@ -93,6 +95,8 @@ export function AppShell() {
   );
   const [history, setHistory] = useState<LookupRow[]>([]);
   const [highlighting, setHighlighting] = useState(initialPrefs.highlighting);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
   const [storageNote, setStorageNote] = useState<string | null>(null);
 
   const choosingLanguage = showForm;
@@ -147,6 +151,7 @@ export function AppShell() {
   useEffect(() => {
     setPageIndex(0);
     setLookup(null);
+    setStashedLookup(null);
     setLastClicked(null);
     setLastSentence("");
     setTryAlternativeSeed(null);
@@ -239,7 +244,16 @@ export function AppShell() {
 
   function startNewText() {
     resetDraft();
+    setShowInfo(false);
     setShowForm(true);
+  }
+
+  function openInfo() {
+    setShowInfo(true);
+  }
+
+  function closeInfo() {
+    setShowInfo(false);
   }
 
   async function refreshHistory(language: string) {
@@ -302,7 +316,7 @@ export function AppShell() {
 
     const saved: TextRow = {
       id: crypto.randomUUID(),
-      title: draftTitle.trim() || nextUntitledTitle(texts),
+      title: truncateTitle(draftTitle.trim()) || nextUntitledTitle(texts),
       language: draftLanguage,
       languageLabel: draftLanguageLabel,
       content,
@@ -335,6 +349,7 @@ export function AppShell() {
 
     setTexts((current) => [...current, saved]);
     setActiveId(saved.id);
+    setShowInfo(false);
     setShowForm(false);
     resetDraft();
   }
@@ -470,6 +485,10 @@ export function AppShell() {
     setLookupLoading(false);
   }
 
+  function closeMenu() {
+    menuRef.current?.hidePopover();
+  }
+
   function toggleHighlighting() {
     const next = !highlighting;
     setHighlighting(next);
@@ -477,6 +496,7 @@ export function AppShell() {
   }
 
   async function handleExport() {
+    closeMenu();
     try {
       const data = await exportGuestData();
       const blob = new Blob([JSON.stringify(data, null, 2)], {
@@ -552,20 +572,73 @@ export function AppShell() {
         <div className="header-actions">
           <button
             type="button"
-            className="btn btn--quiet"
+            className="btn btn--quiet header-info"
+            aria-pressed={showInfo}
+            aria-label={showInfo ? "Close info" : "About Glossamer"}
             onClick={() => {
-              void handleExport();
+              if (showInfo) closeInfo();
+              else openInfo();
             }}
           >
-            Export
+            <span className="header-info__glyph" aria-hidden="true">
+              i
+            </span>
+          </button>
+          <button type="button" className="btn btn--ghost" disabled>
+            Log in
           </button>
           <button
             type="button"
-            className="btn btn--quiet"
-            onClick={() => importInputRef.current?.click()}
+            className="btn btn--quiet header-menu__trigger"
+            popoverTarget={menuId}
+            aria-expanded={menuOpen}
+            aria-controls={menuId}
+            aria-label="Open menu"
           >
-            Import
+            <span className="header-menu__icon" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </span>
           </button>
+          <div
+            ref={menuRef}
+            id={menuId}
+            popover="auto"
+            className="header-menu"
+            aria-label="App menu"
+            onToggle={(event: ToggleEvent<HTMLDivElement>) => {
+              setMenuOpen(event.newState === "open");
+            }}
+          >
+            <button
+              type="button"
+              className="header-menu__item"
+              aria-pressed={highlighting}
+              onClick={toggleHighlighting}
+            >
+              {highlighting ? "Don't highlight" : "Highlight"}
+            </button>
+            <button
+              type="button"
+              className="header-menu__item"
+              onClick={() => {
+                void handleExport();
+              }}
+            >
+              Export
+            </button>
+            <button
+              type="button"
+              className="header-menu__item"
+              onClick={() => {
+                closeMenu();
+                importInputRef.current?.click();
+              }}
+            >
+              Import
+            </button>
+          </div>
           <input
             ref={importInputRef}
             id={importInputId}
@@ -576,9 +649,6 @@ export function AppShell() {
               void handleImportFile(event);
             }}
           />
-          <button type="button" className="btn btn--ghost" disabled>
-            Log in
-          </button>
         </div>
       </header>
 
@@ -645,9 +715,18 @@ export function AppShell() {
                   void handleSelectHistory(row);
                 }}
                 onBackToHistory={() => {
+                  if (lookup) setStashedLookup(lookup);
                   setLookup(null);
                   setTryAlternativeSeed(null);
                 }}
+                onBackToPrevious={
+                  stashedLookup
+                    ? () => {
+                        setLookup(stashedLookup);
+                        setStashedLookup(null);
+                      }
+                    : null
+                }
               />
             )}
           </div>
@@ -656,98 +735,133 @@ export function AppShell() {
           ) : null}
         </section>
 
-        <section className="panel panel--reader" aria-label="Text">
-          <div className="reader-toolbar">
-            {texts.length > 0 ? (
-              <>
-                <label className="visually-hidden" htmlFor={textSwitcherId}>
-                  Open text
-                </label>
-                <select
-                  id={textSwitcherId}
-                  className="reader-switcher"
-                  value={showForm ? "" : (activeId ?? "")}
-                  onChange={(event) => {
-                    const id = event.target.value;
-                    if (!id) return;
-                    setActiveId(id);
-                    setShowForm(false);
-                  }}
-                >
-                  {showForm ? (
-                    <option value="" disabled>
-                      Back to a text…
-                    </option>
-                  ) : null}
-                  {texts.map((text) => (
-                    <option key={text.id} value={text.id}>
-                      {text.title} ({text.languageLabel})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn btn--quiet"
-                  onClick={startNewText}
-                >
-                  New text
-                </button>
-                {reading ? (
-                  <button
-                    type="button"
-                    className="btn btn--quiet"
-                    onClick={() => {
-                      void removeActiveText();
+        <section
+          className="panel panel--reader"
+          aria-label={showInfo ? "About Glossamer" : "Text"}
+        >
+          {showInfo ? (
+            <div className="info-panel__toolbar">
+              <button
+                type="button"
+                className="btn btn--quiet info-panel__close"
+                aria-label="Close"
+                onClick={closeInfo}
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </div>
+          ) : null}
+          {!showInfo ? (
+            <div className="reader-toolbar">
+              {texts.length > 0 ? (
+                <>
+                  <label className="visually-hidden" htmlFor={textSwitcherId}>
+                    Open text
+                  </label>
+                  <select
+                    id={textSwitcherId}
+                    className="reader-switcher"
+                    value={showForm ? "" : (activeId ?? "")}
+                    onChange={(event) => {
+                      const id = event.target.value;
+                      if (!id) return;
+                      setActiveId(id);
+                      setShowForm(false);
                     }}
                   >
-                    Remove text
-                  </button>
-                ) : null}
-                {reading ? (
+                    {showForm ? (
+                      <option value="" disabled>
+                        Back to a text…
+                      </option>
+                    ) : null}
+                    {texts.map((text) => (
+                      <option key={text.id} value={text.id}>
+                        {text.title} ({text.languageLabel})
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
                     className="btn btn--quiet"
-                    aria-pressed={highlighting}
-                    onClick={toggleHighlighting}
+                    onClick={startNewText}
                   >
-                    {highlighting ? "Highlight on" : "Highlight off"}
+                    New text
                   </button>
-                ) : null}
-              </>
-            ) : null}
-            {reading && pages.length > 1 ? (
-              <div className="reader-pager">
-                <button
-                  type="button"
-                  className="btn btn--ghost"
-                  disabled={pageIndex <= 0}
-                  onClick={() =>
-                    setPageIndex((index) => Math.max(0, index - 1))
-                  }
-                >
-                  Previous
-                </button>
-                <span className="reader-meta">
-                  Page {pageIndex + 1} of {pages.length}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn--ghost"
-                  disabled={pageIndex >= pages.length - 1}
-                  onClick={() =>
-                    setPageIndex((index) =>
-                      Math.min(pages.length - 1, index + 1),
-                    )
-                  }
-                >
-                  Next
-                </button>
-              </div>
-            ) : null}
-          </div>
+                  {reading ? (
+                    <button
+                      type="button"
+                      className="btn btn--quiet"
+                      onClick={() => {
+                        void removeActiveText();
+                      }}
+                    >
+                      Remove text
+                    </button>
+                  ) : null}
+                </>
+              ) : null}
+              {reading && pages.length > 1 ? (
+                <div className="reader-pager">
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    disabled={pageIndex <= 0}
+                    onClick={() =>
+                      setPageIndex((index) => Math.max(0, index - 1))
+                    }
+                  >
+                    Previous
+                  </button>
+                  <span className="reader-meta">
+                    Page {pageIndex + 1} of {pages.length}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    disabled={pageIndex >= pages.length - 1}
+                    onClick={() =>
+                      setPageIndex((index) =>
+                        Math.min(pages.length - 1, index + 1),
+                      )
+                    }
+                  >
+                    Next
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="panel__body">
-            {showForm ? (
+            {showInfo ? (
+              <article className="info-panel" aria-labelledby="info-heading">
+                <h2 id="info-heading" className="info-panel__title">
+                  How to use Glossamer
+                </h2>
+                <p>
+                  Choose a language, paste a passage, and open it. Click any
+                  word to look it up — definitions appear in the other panel,
+                  and recent lookups stay in your history.
+                </p>
+                <p>
+                  <strong>Highlight</strong> (in the menu) marks the last word
+                  you looked up in the text. Turn it off if you prefer a quieter
+                  page.
+                </p>
+                <p>
+                  Everything is stored only in this browser. Safari and some
+                  others may clear that storage after a while without visits, so
+                  use <strong>Export</strong> and <strong>Import</strong> to
+                  keep a backup.
+                </p>
+                <p>
+                  <strong>Export</strong> downloads a JSON file with your saved
+                  texts, lookup history, context sentences, and preferences.{" "}
+                  <strong>Import</strong> replaces the data in this browser with
+                  a previously exported file.
+                </p>
+              </article>
+            ) : showForm ? (
               <form
                 className="text-form"
                 aria-labelledby={formTitleId}
@@ -766,8 +880,11 @@ export function AppShell() {
                     name="title"
                     type="text"
                     autoComplete="off"
+                    maxLength={MAX_TITLE_CHARS}
                     value={draftTitle}
-                    onChange={(event) => setDraftTitle(event.target.value)}
+                    onChange={(event) =>
+                      setDraftTitle(truncateTitle(event.target.value))
+                    }
                     placeholder="Optional"
                   />
                 </div>

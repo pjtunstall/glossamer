@@ -1,5 +1,6 @@
 import { readPreferences, writePreferences } from "@/lib/preferences";
 import { getDb } from "./schema";
+import { truncateTitle } from "./texts";
 import type { GuestExport, TextRow } from "./types";
 
 export async function exportGuestData(): Promise<GuestExport> {
@@ -59,6 +60,7 @@ export async function importGuestData(raw: unknown): Promise<ImportResult> {
 
   const texts = data.texts.filter(isTextRow).map((text) => ({
     ...text,
+    title: truncateTitle(text.title),
     languageLabel:
       typeof (text as TextRow).languageLabel === "string"
         ? (text as TextRow).languageLabel
