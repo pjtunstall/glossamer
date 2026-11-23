@@ -1231,7 +1231,7 @@ export function AppShell({ oauth }: AppShellProps) {
                           <path
                             fill="none"
                             stroke="currentColor"
-                            strokeWidth="1.75"
+                            strokeWidth="2.25"
                             strokeLinecap="round"
                             strokeLinejoin="round"
                             d="M3.5 5.5 8 10l4.5-4.5"
