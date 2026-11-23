@@ -8,11 +8,20 @@ export const PAGE_SIZE = 5000;
 /** Maximum length of a saved context sentence, in characters. */
 export const CONTEXT_MAX = 300;
 
-/** Maximum length of a text title, in characters. */
-export const MAX_TITLE_CHARS = 100;
+/**
+ * Maximum length of a text title, in characters.
+ * Sized to fit a phone-width dropdown with a language label beside it.
+ */
+export const MAX_TITLE_CHARS = 48;
 
-/** Maximum length of one source text. */
-export const MAX_TEXT_CHARS = 500_000;
+/**
+ * Maximum length of one source text (paste and account sync).
+ * ~4 reader pages.
+ */
+export const MAX_TEXT_CHARS = 20_000;
+
+/** @deprecated Use {@link MAX_TEXT_CHARS}; kept as an alias for sync code. */
+export const SYNC_TEXT_CHARS = MAX_TEXT_CHARS;
 
 /** Maximum total size of saved texts per user, in megabytes. */
 export const MAX_TEXTS_MB = 20;

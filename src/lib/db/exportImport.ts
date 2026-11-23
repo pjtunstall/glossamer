@@ -65,6 +65,10 @@ export async function importGuestData(raw: unknown): Promise<ImportResult> {
       typeof (text as TextRow).languageLabel === "string"
         ? (text as TextRow).languageLabel
         : text.language,
+    synced_at:
+      typeof (text as TextRow).synced_at === "string"
+        ? (text as TextRow).synced_at
+        : "",
   }));
 
   const db = getDb();

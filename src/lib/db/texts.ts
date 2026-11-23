@@ -51,6 +51,7 @@ export async function saveText(
   const normalised: TextRow = {
     ...text,
     title: truncateTitle(text.title),
+    synced_at: text.synced_at ?? "",
   };
 
   if (normalised.content.length > MAX_TEXT_CHARS) {

@@ -13,8 +13,8 @@ export type GlossamerDB = Dexie & {
   definitions: Table<DefinitionRow, [string, string, string]>;
 };
 
-function createGuestDb(): GlossamerDB {
-  const db = new Dexie("glossamer-guest") as GlossamerDB;
+function createDb(name: string): GlossamerDB {
+  const db = new Dexie(name) as GlossamerDB;
 
   db.version(1).stores({
     texts: "id, language, created_at",
@@ -27,12 +27,41 @@ function createGuestDb(): GlossamerDB {
 }
 
 let guestDb: GlossamerDB | null = null;
+const userDbs = new Map<string, GlossamerDB>();
+let activeUserId: string | null = null;
 
-/** Guest IndexedDB. (Per-user DBs come with accounts.) */
+function getGuestDbInstance(): GlossamerDB {
+  if (!guestDb) guestDb = createDb("glossamer-guest");
+  return guestDb;
+}
+
+/** Guest IndexedDB (also used when logged out). */
+export function getGuestDb(): GlossamerDB {
+  if (typeof indexedDB === "undefined") {
+    throw new Error("IndexedDB is not available in this environment.");
+  }
+  return getGuestDbInstance();
+}
+
+/**
+ * Point subsequent {@link getDb} calls at the guest DB or a per-user DB.
+ * Call when the auth session changes (before reading/writing rows).
+ */
+export function setDbUser(userId: string | null): void {
+  activeUserId = userId;
+}
+
+/** Active IndexedDB: guest, or `glossamer-user-{id}` when logged in. */
 export function getDb(): GlossamerDB {
   if (typeof indexedDB === "undefined") {
     throw new Error("IndexedDB is not available in this environment.");
   }
-  if (!guestDb) guestDb = createGuestDb();
-  return guestDb;
+  if (!activeUserId) return getGuestDbInstance();
+
+  let db = userDbs.get(activeUserId);
+  if (!db) {
+    db = createDb(`glossamer-user-${activeUserId}`);
+    userDbs.set(activeUserId, db);
+  }
+  return db;
 }

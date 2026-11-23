@@ -1,0 +1,75 @@
+import { MAX_TITLE_CHARS } from "@/lib/config";
+import { getDb } from "./schema";
+import { truncateTitle } from "./texts";
+import type { TextRow } from "./types";
+
+const FALLBACK_TITLE = "Untitled text";
+
+/** Trim and truncate; empty becomes {@link FALLBACK_TITLE}. */
+export function normalizeTitle(raw: string): string {
+  const trimmed = truncateTitle(raw.trim());
+  return trimmed || FALLBACK_TITLE;
+}
+
+/**
+ * Pick a title not already in `taken`, appending " 2", " 3", … on collision.
+ * Adds the result to `taken`.
+ */
+export function allocateUniqueTitle(
+  desired: string,
+  taken: Set<string>,
+): string {
+  const base = normalizeTitle(desired);
+  if (!taken.has(base)) {
+    taken.add(base);
+    return base;
+  }
+
+  for (let n = 2; n < 10_000; n += 1) {
+    const suffix = ` ${n}`;
+    const candidate = truncateTitle(
+      `${base.slice(0, Math.max(0, MAX_TITLE_CHARS - suffix.length))}${suffix}`,
+    );
+    if (!taken.has(candidate)) {
+      taken.add(candidate);
+      return candidate;
+    }
+  }
+
+  const fallback = truncateTitle(`${base} ${Date.now()}`);
+  taken.add(fallback);
+  return fallback;
+}
+
+/**
+ * Ensure every local text has a non-empty, unique title.
+ * Synced rows are assigned first (so remotes keep their names when possible);
+ * unsynced locals that collide get a serial suffix and stay unsynced if renamed.
+ */
+export async function disambiguateTextTitles(): Promise<number> {
+  const db = getDb();
+  const all = await db.texts.orderBy("created_at").toArray();
+  const synced = all.filter((row) => Boolean(row.synced_at));
+  const unsynced = all.filter((row) => !row.synced_at);
+
+  const taken = new Set<string>();
+  let updated = 0;
+
+  async function assign(row: TextRow): Promise<void> {
+    const next = allocateUniqueTitle(row.title, taken);
+    if (next === row.title) return;
+    const patched: TextRow = {
+      ...row,
+      title: next,
+      // Renamed rows need another upload so the account sees the new title.
+      synced_at: "",
+    };
+    await db.texts.put(patched);
+    updated += 1;
+  }
+
+  for (const row of synced) await assign(row);
+  for (const row of unsynced) await assign(row);
+
+  return updated;
+}

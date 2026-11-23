@@ -1,17 +1,30 @@
 "use client";
 
+import { AuthControls } from "@/components/AuthControls";
+import { BrandMark } from "@/components/BrandMark";
 import {
   DefinitionAttribution,
   DefinitionPanel,
 } from "@/components/DefinitionPanel";
 import { LanguageList } from "@/components/LanguageList";
 import { ReaderPage } from "@/components/ReaderPage";
+import { ConfirmDialog, LoginSyncDialog } from "@/components/SyncDialogs";
+import { deleteUser, signOut, useSession } from "@/lib/auth-client";
 import { MAX_TEXT_CHARS, MAX_TEXTS_MB, MAX_TITLE_CHARS } from "@/lib/config";
+import { clearActiveDatabase, clearGuestDatabase } from "@/lib/db/clearAll";
 import { addContextIfNew, listContextsForLemma } from "@/lib/db/contexts";
 import { exportGuestData, importGuestData } from "@/lib/db/exportImport";
 import { addLookup, listLookupsForLanguage } from "@/lib/db/lookups";
+import {
+  countGuestData,
+  guestHasData,
+  mergeGuestIntoActiveDb,
+  type GuestDataCounts,
+} from "@/lib/db/mergeGuest";
+import { setDbUser } from "@/lib/db/schema";
 import { deleteText, listTexts, saveText, truncateTitle } from "@/lib/db/texts";
 import type { LookupRow, TextRow } from "@/lib/db/types";
+import { textLimitLabel } from "@/lib/formatSyncLimit";
 import { findExactCodeMatch, findExactLabelMatch } from "@/lib/languages/match";
 import {
   ANY_LANGUAGE_CODE,
@@ -27,6 +40,11 @@ import {
 } from "@/lib/lookup/runLookup";
 import { readPreferences, updatePreferences } from "@/lib/preferences";
 import { requestPersistentStorage } from "@/lib/storagePersist";
+import {
+  deleteRemoteText,
+  pushPreferencesOnly,
+  runAccountSync,
+} from "@/lib/sync/runSync";
 import { contextSentenceForOffset } from "@/lib/text/contextSentence";
 import { paginateText } from "@/lib/text/paginate";
 import {
@@ -40,28 +58,34 @@ import {
   type KeyboardEvent,
   type ToggleEvent,
 } from "react";
+import { createPortal } from "react-dom";
 
-function nextUntitledTitle(existing: TextRow[]): string {
-  const UNTITLED_TITLE = /^Untitled text(?: (\d+))?$/;
-  let max = 0;
-  for (const text of existing) {
-    const match = text.title.match(UNTITLED_TITLE);
-    if (!match) continue;
-    const n = match[1] ? Number(match[1]) : 1;
-    if (n > max) max = n;
-  }
-  return `Untitled text ${max + 1}`;
-}
+type AppShellProps = {
+  oauth: { github: boolean; google: boolean };
+};
 
-export function AppShell() {
+export function AppShell({ oauth }: AppShellProps) {
+  const { data: session, isPending: sessionPending } = useSession();
   const formTitleId = useId();
   const languageFieldId = useId();
   const languageListId = useId();
   const textSwitcherId = useId();
+  const textSwitcherMenuId = useId();
   const importInputId = useId();
   const menuId = useId();
   const importInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const textSwitcherRef = useRef<HTMLDivElement>(null);
+  const textSwitcherTriggerRef = useRef<HTMLButtonElement>(null);
+  const textSwitcherMenuRef = useRef<HTMLDivElement>(null);
+  const [textSwitcherOpen, setTextSwitcherOpen] = useState(false);
+  const [textSwitcherMenuPos, setTextSwitcherMenuPos] = useState({
+    top: 0,
+    left: 0,
+    width: 0,
+  });
+  const syncQueueRef = useRef(Promise.resolve());
+  const previousUserIdRef = useRef<string | null>(null);
 
   const initialPrefs = useMemo(() => readPreferences(), []);
 
@@ -95,6 +119,13 @@ export function AppShell() {
   );
   const [history, setHistory] = useState<LookupRow[]>([]);
   const [highlighting, setHighlighting] = useState(initialPrefs.highlighting);
+  const [showLoginSyncPrompt, setShowLoginSyncPrompt] = useState(false);
+  const [showClearBrowserPrompt, setShowClearBrowserPrompt] = useState(false);
+  const [showClearAccountPrompt, setShowClearAccountPrompt] = useState(false);
+  const [showCloseAccountPrompt, setShowCloseAccountPrompt] = useState(false);
+  const [loginGuestCounts, setLoginGuestCounts] =
+    useState<GuestDataCounts | null>(null);
+  const limitLabel = useMemo(() => textLimitLabel(), []);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [storageNote, setStorageNote] = useState<string | null>(null);
@@ -112,16 +143,92 @@ export function AppShell() {
 
   const currentPage = pages[pageIndex] ?? null;
 
+  async function reloadTextsFromDb() {
+    const rows = await listTexts();
+    setTexts(rows);
+    if (rows.length > 0) {
+      setActiveId(rows[rows.length - 1]!.id);
+      setShowForm(false);
+    } else {
+      setActiveId(null);
+      setShowForm(true);
+    }
+    setLookup(null);
+    setStashedLookup(null);
+  }
+
+  function performSync(quiet = false): Promise<void> {
+    const task = async () => {
+      if (!session?.user) return;
+      const result = await runAccountSync();
+      if (!result.ok) {
+        if (!quiet) {
+          setStorageNote(result.error ?? "Sync failed.");
+        }
+        return;
+      }
+      const prefs = readPreferences();
+      setHighlighting(prefs.highlighting);
+      setDraftLanguage(prefs.language);
+      setDraftLanguageLabel(prefs.languageLabel || prefs.language);
+      await reloadTextsFromDb();
+      if (
+        !quiet &&
+        (result.pulled.texts > 0 ||
+          result.pulled.lookups > 0 ||
+          result.pulled.contexts > 0)
+      ) {
+        setStorageNote(
+          `Synced from account: ${result.pulled.texts} texts, ${result.pulled.lookups} lookups, ${result.pulled.contexts} contexts.`,
+        );
+      }
+    };
+    const queued = syncQueueRef.current.then(task, task);
+    syncQueueRef.current = queued.then(
+      () => undefined,
+      () => undefined,
+    );
+    return queued;
+  }
+
   useEffect(() => {
+    if (sessionPending) return;
+
     let cancelled = false;
+    const userId = session?.user?.id ?? null;
+    const previousUserId = previousUserIdRef.current;
+    const justLoggedIn = Boolean(userId && userId !== previousUserId);
+
     async function load() {
       try {
+        setDbUser(userId);
+        previousUserIdRef.current = userId;
+
         const rows = await listTexts();
         if (cancelled) return;
         setTexts(rows);
         if (rows.length > 0) {
           setActiveId(rows[rows.length - 1]!.id);
           setShowForm(false);
+        } else {
+          setActiveId(null);
+          setShowForm(true);
+        }
+
+        const prefs = readPreferences();
+        setHighlighting(prefs.highlighting);
+
+        if (justLoggedIn && userId) {
+          const guestData = await guestHasData();
+          if (guestData) {
+            // One-time choice: bring guest rows into the account, or discard.
+            setLoginGuestCounts(await countGuestData());
+            setShowLoginSyncPrompt(true);
+          } else {
+            await performSync(true);
+          }
+        } else if (userId) {
+          void performSync(true);
         }
       } catch {
         if (!cancelled) {
@@ -133,11 +240,23 @@ export function AppShell() {
         if (!cancelled) setReady(true);
       }
     }
+
     void load();
     return () => {
       cancelled = true;
     };
-  }, []);
+    // performSync is stable enough via refs; re-run on auth identity only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionPending, session?.user?.id]);
+
+  useEffect(() => {
+    function onOnline() {
+      if (session?.user) void performSync(true);
+    }
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.user?.id]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -187,10 +306,13 @@ export function AppShell() {
     setDraftLanguage(language.code);
     setDraftLanguageLabel(language.label);
     setLanguageQuery(language.label);
-    updatePreferences({
-      language: language.code,
-      languageLabel: language.label,
-    });
+    {
+      const prefs = updatePreferences({
+        language: language.code,
+        languageLabel: language.label,
+      });
+      if (session?.user) void pushPreferencesOnly(prefs);
+    }
   }
 
   function languageFromEnter(): LanguageOption | null {
@@ -295,6 +417,7 @@ export function AppShell() {
       }
       await requestPersistentStorage();
       await refreshHistory(input.language);
+      if (session?.user) void performSync(true);
       return contextsForLemma(input.language, input.lemma);
     } catch {
       // Storage failure shouldn’t block the definition view.
@@ -305,22 +428,28 @@ export function AppShell() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = draftContent.trim();
+    const title = truncateTitle(draftTitle.trim());
+    if (!title) {
+      setFormError("Please enter a title.");
+      return;
+    }
     if (!content || !draftLanguage) return;
 
     if (content.length > MAX_TEXT_CHARS) {
       setFormError(
-        `Text is too long (${content.length.toLocaleString()} characters). Maximum is ${MAX_TEXT_CHARS.toLocaleString()}.`,
+        `Text is too long (${content.length.toLocaleString()} characters). Maximum is ${limitLabel}.`,
       );
       return;
     }
 
     const saved: TextRow = {
       id: crypto.randomUUID(),
-      title: truncateTitle(draftTitle.trim()) || nextUntitledTitle(texts),
+      title,
       language: draftLanguage,
       languageLabel: draftLanguageLabel,
       content,
       created_at: Date.now(),
+      synced_at: "",
     };
 
     try {
@@ -328,7 +457,7 @@ export function AppShell() {
       if (!result.ok) {
         if (result.error.kind === "too_long") {
           setFormError(
-            `Text is too long (${result.error.length.toLocaleString()} characters). Maximum is ${MAX_TEXT_CHARS.toLocaleString()}.`,
+            `Text is too long (${result.error.length.toLocaleString()} characters). Maximum is ${limitLabel}.`,
           );
         } else {
           setFormError(
@@ -342,23 +471,31 @@ export function AppShell() {
       return;
     }
 
-    updatePreferences({
+    const prefs = updatePreferences({
       language: draftLanguage,
       languageLabel: draftLanguageLabel,
     });
-
     setTexts((current) => [...current, saved]);
     setActiveId(saved.id);
     setShowInfo(false);
     setShowForm(false);
     resetDraft();
+
+    if (session?.user) {
+      await pushPreferencesOnly(prefs);
+      await performSync(true);
+    }
   }
 
   async function removeActiveText() {
     if (!activeId) return;
     const id = activeId;
+    const removing = texts.find((text) => text.id === id);
     try {
       await deleteText(id);
+      if (session?.user && removing?.synced_at) {
+        void deleteRemoteText(id);
+      }
     } catch {
       // Still drop from UI if the row is already gone.
     }
@@ -489,10 +626,178 @@ export function AppShell() {
     menuRef.current?.hidePopover();
   }
 
+  useEffect(() => {
+    if (!textSwitcherOpen) return;
+
+    function placeMenu() {
+      const trigger = textSwitcherTriggerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const margin = 8;
+      const width = Math.min(
+        Math.max(rect.width, 16 * 16),
+        window.innerWidth - margin * 2,
+      );
+      let left = rect.left;
+      if (left + width > window.innerWidth - margin) {
+        left = rect.right - width;
+      }
+      left = Math.max(margin, left);
+
+      let top = rect.bottom + 6;
+      const estimatedMaxHeight = Math.min(window.innerHeight * 0.5, 20 * 16);
+      if (top + estimatedMaxHeight > window.innerHeight - margin) {
+        top = Math.max(margin, rect.top - 6 - estimatedMaxHeight);
+      }
+
+      setTextSwitcherMenuPos({ top, left, width });
+    }
+
+    placeMenu();
+
+    function onPointerDown(event: PointerEvent) {
+      const target = event.target as Node;
+      const inTrigger = textSwitcherRef.current?.contains(target);
+      const inMenu = textSwitcherMenuRef.current?.contains(target);
+      if (!inTrigger && !inMenu) setTextSwitcherOpen(false);
+    }
+
+    function onKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === "Escape") setTextSwitcherOpen(false);
+    }
+
+    window.addEventListener("resize", placeMenu);
+    window.addEventListener("scroll", placeMenu, true);
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("resize", placeMenu);
+      window.removeEventListener("scroll", placeMenu, true);
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [textSwitcherOpen]);
+
+  useEffect(() => {
+    setTextSwitcherOpen(false);
+  }, [activeId, showForm]);
+
   function toggleHighlighting() {
     const next = !highlighting;
     setHighlighting(next);
-    updatePreferences({ highlighting: next });
+    const prefs = updatePreferences({ highlighting: next });
+    if (session?.user) void pushPreferencesOnly(prefs);
+  }
+
+  async function handleLoginBringGuest() {
+    setShowLoginSyncPrompt(false);
+    setLoginGuestCounts(null);
+
+    if (await guestHasData()) {
+      try {
+        const merged = await mergeGuestIntoActiveDb();
+        await reloadTextsFromDb();
+        setStorageNote(
+          `Moved ${merged.texts} texts, ${merged.lookups} lookups, and ${merged.contexts} context sentences into this account.`,
+        );
+      } catch {
+        setStorageNote("Could not move data from before sign-in.");
+      }
+    }
+
+    await performSync();
+  }
+
+  async function handleLoginDiscardGuest() {
+    setShowLoginSyncPrompt(false);
+    setLoginGuestCounts(null);
+
+    try {
+      await clearGuestDatabase();
+      setStorageNote("Discarded browser data from before sign-in.");
+    } catch {
+      setStorageNote("Could not discard browser data.");
+    }
+
+    await performSync(true);
+  }
+
+  async function handleLoginCancelGuest() {
+    // Leave guest data for a later visit; still load the account.
+    setShowLoginSyncPrompt(false);
+    setLoginGuestCounts(null);
+    await performSync(true);
+  }
+
+  async function requestSignOut() {
+    const userId = session?.user?.id ?? null;
+    if (userId) {
+      setDbUser(userId);
+      // Finish uploading before wiping the local account copy. Remote stays.
+      try {
+        await pushPreferencesOnly(readPreferences());
+        await performSync(true);
+      } catch {
+        // Still sign out; local clear / remote may be incomplete.
+      }
+      try {
+        await clearActiveDatabase();
+      } catch {
+        // Still sign out even if clearing fails.
+      }
+    }
+    try {
+      await signOut();
+    } catch {
+      setStorageNote("Could not sign out.");
+    }
+  }
+
+  async function confirmClearBrowser() {
+    setShowClearBrowserPrompt(false);
+    try {
+      await clearGuestDatabase();
+      await reloadTextsFromDb();
+      setStorageNote("Cleared all data stored in this browser.");
+    } catch {
+      setStorageNote("Could not clear browser data.");
+    }
+  }
+
+  async function confirmClearAccountData() {
+    setShowClearAccountPrompt(false);
+    try {
+      const response = await fetch("/api/account/data", { method: "DELETE" });
+      if (!response.ok) {
+        setStorageNote("Could not clear account data on the server.");
+        return;
+      }
+      await clearActiveDatabase();
+      await reloadTextsFromDb();
+      setStorageNote("Cleared account data from this browser and the server.");
+    } catch {
+      setStorageNote("Could not clear account data.");
+    }
+  }
+
+  async function confirmCloseAccount() {
+    setShowCloseAccountPrompt(false);
+    try {
+      await clearActiveDatabase();
+      const result = await deleteUser();
+      if (result.error) {
+        setStorageNote(
+          result.error.message ||
+            "Could not close the account. Try signing in again, then retry.",
+        );
+        return;
+      }
+      setStorageNote("Account closed and personal data removed.");
+    } catch {
+      setStorageNote(
+        "Could not close the account. Try signing in again, then retry.",
+      );
+    }
   }
 
   async function handleExport() {
@@ -551,12 +856,16 @@ export function AppShell() {
 
   const selected = findByCode(draftLanguage);
   const reading = Boolean(activeText && !showForm);
+  const isLoggedIn = Boolean(session?.user);
 
   if (!ready) {
     return (
       <div className="app">
         <header className="site-header">
-          <h1 className="brand">Glossamer</h1>
+          <h1 className="brand">
+            <BrandMark className="brand__mark" />
+            <span>Glossamer</span>
+          </h1>
         </header>
         <p className="field__hint" style={{ padding: "1.5rem" }}>
           Loading saved texts…
@@ -567,8 +876,59 @@ export function AppShell() {
 
   return (
     <div className="app">
+      {loginGuestCounts ? (
+        <LoginSyncDialog
+          open={showLoginSyncPrompt}
+          guestCounts={loginGuestCounts}
+          onBring={() => {
+            void handleLoginBringGuest();
+          }}
+          onDiscard={() => {
+            void handleLoginDiscardGuest();
+          }}
+          onCancel={() => {
+            void handleLoginCancelGuest();
+          }}
+        />
+      ) : null}
+      <ConfirmDialog
+        open={showClearBrowserPrompt}
+        title="Clear browser data?"
+        body="This permanently removes texts, lookup history, and context sentences stored in this browser. Export first if you want a backup."
+        confirmLabel="Clear browser data"
+        danger
+        onConfirm={() => {
+          void confirmClearBrowser();
+        }}
+        onCancel={() => setShowClearBrowserPrompt(false)}
+      />
+      <ConfirmDialog
+        open={showClearAccountPrompt}
+        title="Clear account data?"
+        body="This removes texts, lookup history, and context sentences from your account and from this browser. Your login stays open."
+        confirmLabel="Clear account data"
+        danger
+        onConfirm={() => {
+          void confirmClearAccountData();
+        }}
+        onCancel={() => setShowClearAccountPrompt(false)}
+      />
+      <ConfirmDialog
+        open={showCloseAccountPrompt}
+        title="Close account?"
+        body="This permanently deletes your Glossamer account and personal data on the server, and clears account data in this browser. You can sign in again later with the same provider, but it will be a new empty account."
+        confirmLabel="Close account"
+        danger
+        onConfirm={() => {
+          void confirmCloseAccount();
+        }}
+        onCancel={() => setShowCloseAccountPrompt(false)}
+      />
       <header className="site-header">
-        <h1 className="brand">Glossamer</h1>
+        <h1 className="brand">
+          <BrandMark className="brand__mark" />
+          <span>Glossamer</span>
+        </h1>
         <div className="header-actions">
           <button
             type="button"
@@ -584,9 +944,11 @@ export function AppShell() {
               i
             </span>
           </button>
-          <button type="button" className="btn btn--ghost" disabled>
-            Log in
-          </button>
+          <AuthControls
+            githubConfigured={oauth.github}
+            googleConfigured={oauth.google}
+            onSignOutRequest={requestSignOut}
+          />
           <button
             type="button"
             className="btn btn--quiet header-menu__trigger"
@@ -638,6 +1000,41 @@ export function AppShell() {
             >
               Import
             </button>
+            {isLoggedIn ? (
+              <>
+                <button
+                  type="button"
+                  className="header-menu__item"
+                  onClick={() => {
+                    closeMenu();
+                    setShowClearAccountPrompt(true);
+                  }}
+                >
+                  Clear data
+                </button>
+                <button
+                  type="button"
+                  className="header-menu__item"
+                  onClick={() => {
+                    closeMenu();
+                    setShowCloseAccountPrompt(true);
+                  }}
+                >
+                  Close account
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="header-menu__item"
+                onClick={() => {
+                  closeMenu();
+                  setShowClearBrowserPrompt(true);
+                }}
+              >
+                Clear data
+              </button>
+            )}
           </div>
           <input
             ref={importInputRef}
@@ -755,31 +1152,79 @@ export function AppShell() {
             <div className="reader-toolbar">
               {texts.length > 0 ? (
                 <>
-                  <label className="visually-hidden" htmlFor={textSwitcherId}>
-                    Open text
-                  </label>
-                  <select
-                    id={textSwitcherId}
-                    className="reader-switcher"
-                    value={showForm ? "" : (activeId ?? "")}
-                    onChange={(event) => {
-                      const id = event.target.value;
-                      if (!id) return;
-                      setActiveId(id);
-                      setShowForm(false);
-                    }}
-                  >
-                    {showForm ? (
-                      <option value="" disabled>
-                        Back to a text…
-                      </option>
-                    ) : null}
-                    {texts.map((text) => (
-                      <option key={text.id} value={text.id}>
-                        {text.title} ({text.languageLabel})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="reader-switcher" ref={textSwitcherRef}>
+                    <button
+                      type="button"
+                      ref={textSwitcherTriggerRef}
+                      id={textSwitcherId}
+                      className="reader-switcher__trigger"
+                      aria-haspopup="menu"
+                      aria-expanded={textSwitcherOpen}
+                      aria-controls={textSwitcherMenuId}
+                      title={
+                        showForm
+                          ? undefined
+                          : activeText
+                            ? `${activeText.title} (${activeText.languageLabel})`
+                            : undefined
+                      }
+                      onClick={() => {
+                        setTextSwitcherOpen((open) => !open);
+                      }}
+                    >
+                      <span className="reader-switcher__label">
+                        {showForm
+                          ? "Back to a text…"
+                          : activeText
+                            ? `${activeText.title} (${activeText.languageLabel})`
+                            : "Open text"}
+                      </span>
+                      <span
+                        className="reader-switcher__chevron"
+                        aria-hidden="true"
+                      >
+                        ▾
+                      </span>
+                    </button>
+                    {textSwitcherOpen
+                      ? createPortal(
+                          <div
+                            ref={textSwitcherMenuRef}
+                            id={textSwitcherMenuId}
+                            className="reader-switcher__menu"
+                            role="menu"
+                            aria-labelledby={textSwitcherId}
+                            style={{
+                              top: textSwitcherMenuPos.top,
+                              left: textSwitcherMenuPos.left,
+                              width: textSwitcherMenuPos.width,
+                            }}
+                          >
+                            {texts.map((text) => (
+                              <button
+                                key={text.id}
+                                type="button"
+                                role="menuitem"
+                                className="reader-switcher__item"
+                                aria-current={
+                                  !showForm && text.id === activeId
+                                    ? "true"
+                                    : undefined
+                                }
+                                onClick={() => {
+                                  setActiveId(text.id);
+                                  setShowForm(false);
+                                  setTextSwitcherOpen(false);
+                                }}
+                              >
+                                {text.title} ({text.languageLabel})
+                              </button>
+                            ))}
+                          </div>,
+                          document.body,
+                        )
+                      : null}
+                  </div>
                   <button
                     type="button"
                     className="btn btn--quiet"
@@ -802,31 +1247,33 @@ export function AppShell() {
               ) : null}
               {reading && pages.length > 1 ? (
                 <div className="reader-pager">
-                  <button
-                    type="button"
-                    className="btn btn--ghost"
-                    disabled={pageIndex <= 0}
-                    onClick={() =>
-                      setPageIndex((index) => Math.max(0, index - 1))
-                    }
-                  >
-                    Previous
-                  </button>
+                  {pageIndex > 0 ? (
+                    <button
+                      type="button"
+                      className="btn btn--ghost"
+                      onClick={() =>
+                        setPageIndex((index) => Math.max(0, index - 1))
+                      }
+                    >
+                      Previous
+                    </button>
+                  ) : null}
                   <span className="reader-meta">
                     Page {pageIndex + 1} of {pages.length}
                   </span>
-                  <button
-                    type="button"
-                    className="btn btn--ghost"
-                    disabled={pageIndex >= pages.length - 1}
-                    onClick={() =>
-                      setPageIndex((index) =>
-                        Math.min(pages.length - 1, index + 1),
-                      )
-                    }
-                  >
-                    Next
-                  </button>
+                  {pageIndex < pages.length - 1 ? (
+                    <button
+                      type="button"
+                      className="btn btn--ghost"
+                      onClick={() =>
+                        setPageIndex((index) =>
+                          Math.min(pages.length - 1, index + 1),
+                        )
+                      }
+                    >
+                      Next
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -843,23 +1290,34 @@ export function AppShell() {
                   any word to look it up.
                 </p>
                 <p>
-                  Review previously found definitions in your lookup history.
+                  See your lookup history for definitions that you found
+                  previously.
                 </p>
                 <p>
-                  <strong>Highlight</strong> (in the menu) marks each instance
-                  of the last word you looked up.
+                  <strong>Highlight / Don't highlight</strong>, in the menu,
+                  toggles whether to mark each instance of the last word you
+                  looked up.
                 </p>
                 <p>
                   When not logged in, everything is stored only in this browser.
-                  Browsers may clear that storage after a while without visits
-                  (e.g. Safari after about seven days), so you might want to
-                  keep a backup:
+                  A text may be up to {limitLabel}. After you sign in, changes
+                  are saved to your account. If this browser still has data from
+                  before sign-in, you can bring it into the account once or
+                  discard it. Logging out clears account data from this browser;
+                  it stays on the server.
                 </p>
                 <p>
-                  <strong>Export</strong> downloads a JSON file with your saved
-                  texts, lookup history, context sentences, and preferences.{" "}
-                  <strong>Import</strong> replaces the data in this browser with
-                  a previously exported file.
+                  From the menu, Clear data wipes browser storage when logged
+                  out, or account data when logged in. Close account deletes the
+                  account. Each asks for confirmation first.
+                </p>
+                <p>
+                  Browsers may clear local storage after a while without visits
+                  (e.g. Safari after about seven days), so you might want to
+                  keep a backup: <strong>Export</strong> downloads a JSON file
+                  with your saved texts, lookup history, context sentences, and
+                  preferences. <strong>Import</strong> replaces the data in this
+                  browser with a previously exported file.
                 </p>
               </article>
             ) : showForm ? (
@@ -880,13 +1338,15 @@ export function AppShell() {
                     id="text-title"
                     name="title"
                     type="text"
+                    required
                     autoComplete="off"
                     maxLength={MAX_TITLE_CHARS}
                     value={draftTitle}
-                    onChange={(event) =>
-                      setDraftTitle(truncateTitle(event.target.value))
-                    }
-                    placeholder="Optional"
+                    onChange={(event) => {
+                      setDraftTitle(truncateTitle(event.target.value));
+                      setFormError(null);
+                    }}
+                    placeholder="e.g. Beowulf excerpt"
                   />
                 </div>
 
@@ -934,9 +1394,9 @@ export function AppShell() {
                     placeholder="Paste a passage…"
                   />
                   <p className="field__hint" id="storage-hint">
-                    Stored only in your browser — never sent to our servers.
-                    Browsers may clear storage after a period without visits.
-                    Use Export to keep a backup.
+                    {!isLoggedIn
+                      ? `Stored only in this browser (max ${limitLabel}). Browsers may clear storage after a period without visits. Use Export to keep a backup.`
+                      : `Saved to your account (max ${limitLabel}). Use Export for a full local backup.`}
                   </p>
                   {formError ? (
                     <p className="field__hint" role="alert">

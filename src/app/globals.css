@@ -108,6 +108,11 @@ body {
   overflow: hidden;
 }
 
+/* Give the status banner its own row so panels don’t cover it. */
+.app:has(> .storage-banner) {
+  grid-template-rows: var(--header-height) auto minmax(0, 1fr);
+}
+
 .site-header {
   display: flex;
   align-items: center;
@@ -120,17 +125,47 @@ body {
 }
 
 .brand {
+  display: inline-flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  column-gap: 0.45rem;
   margin: 0;
   font-size: clamp(1.35rem, 2.5vw, 1.75rem);
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--color-plum);
+  white-space: nowrap;
+}
+
+.brand__mark {
+  display: block;
+  flex: 0 0 auto;
+  width: 1.15em;
+  height: 1.15em;
 }
 
 .header-actions {
   display: flex;
   align-items: center;
   gap: 0.75rem;
+}
+
+.auth-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.auth-controls__name {
+  max-width: 12rem;
+  margin-inline-end: 0.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.9rem;
+  color: var(--color-text-muted);
 }
 
 .header-info {
@@ -157,7 +192,6 @@ body {
   font-family: var(--font-serif);
   font-size: 0.95rem;
   font-weight: 600;
-  font-style: italic;
   line-height: 1;
 }
 
@@ -441,9 +475,56 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-  background: color-mix(in oklch, var(--color-fawn) 55%, var(--color-parchment));
+  background: color-mix(in oklch, var(--color-fawn) 72%, var(--color-parchment));
   color: var(--color-text);
   font-size: 0.9rem;
+  border-bottom: 1px solid var(--color-border);
+  z-index: 1;
+}
+
+.sync-dialog {
+  width: min(28rem, calc(100vw - 2rem));
+  margin: auto;
+  padding: 1.25rem 1.35rem 1.15rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.45rem;
+  background: var(--color-bg-panel);
+  color: var(--color-text);
+  box-shadow: 0 1rem 2.5rem color-mix(in oklch, var(--color-espresso) 22%, transparent);
+}
+
+.sync-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.sync-dialog::backdrop {
+  background: color-mix(in oklch, var(--color-espresso) 45%, transparent);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.sync-dialog__title {
+  margin: 0 0 0.65rem;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.sync-dialog__body {
+  margin: 0 0 1.1rem;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  color: var(--color-text-muted);
+}
+
+.sync-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.sync-dialog__actions .btn {
+  white-space: nowrap;
 }
 
 .attribution {
@@ -471,14 +552,97 @@ body {
   color: var(--color-text-muted);
 }
 
+/* Custom switcher: native <select> ignores text-overflow ellipsis. */
 .reader-switcher {
-  font: inherit;
-  color: var(--color-text);
-  background: color-mix(in oklch, var(--color-parchment) 70%, white);
+  position: relative;
+  flex: 0 1 14rem;
+  width: min(100%, 14rem);
+  min-width: 0;
+}
+
+.reader-switcher__trigger {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0.35rem 0.55rem;
   border: 1px solid var(--color-border);
   border-radius: 0.35rem;
-  padding: 0.35rem 0.55rem;
-  max-width: min(100%, 18rem);
+  background: color-mix(in oklch, var(--color-parchment) 70%, white);
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.reader-switcher__chevron {
+  flex: 0 0 auto;
+  display: block;
+  color: var(--color-plum);
+  font-size: 0.85rem;
+  line-height: 1;
+  transition: transform 150ms var(--ease-out);
+}
+
+.reader-switcher__trigger[aria-expanded="true"] .reader-switcher__chevron {
+  transform: rotate(180deg);
+}
+
+.reader-switcher__label {
+  display: block;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Fixed overlay — avoids growing the panel scroll area / pushing toolbar. */
+.reader-switcher__menu {
+  position: fixed;
+  z-index: 40;
+  max-width: min(calc(100vw - 1rem), 22rem);
+  max-height: min(50dvh, 20rem);
+  overflow: auto;
+  margin: 0;
+  padding: 0.35rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.45rem;
+  background: color-mix(in oklch, var(--color-parchment) 92%, white);
+  box-shadow: 0 0.55rem 1.4rem color-mix(in oklch, var(--color-espresso) 16%, transparent);
+  color: var(--color-text);
+}
+
+.reader-switcher__item {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border: 0;
+  border-radius: 0.3rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.reader-switcher__item:hover,
+.reader-switcher__item:focus-visible {
+  background: color-mix(in oklch, var(--color-fawn) 55%, transparent);
+  outline: none;
+}
+
+.reader-switcher__item[aria-current="true"] {
+  color: var(--color-plum);
 }
 
 .reader-pager {
@@ -875,10 +1039,12 @@ body {
 .btn--primary {
   color: var(--color-parchment);
   background: var(--color-terracotta);
+  border-color: var(--color-terracotta);
 }
 
 .btn--primary:hover {
-  background: color-mix(in oklch, var(--color-terracotta) 85%, var(--color-espresso));
+  background: color-mix(in oklch, var(--color-terracotta) 78%, var(--color-espresso));
+  border-color: color-mix(in oklch, var(--color-terracotta) 78%, var(--color-espresso));
 }
 
 .btn--ghost {
@@ -890,6 +1056,18 @@ body {
 .btn--ghost:hover {
   background: color-mix(in oklch, var(--color-fawn) 55%, transparent);
   border-color: color-mix(in oklch, var(--color-plum) 40%, var(--color-border));
+}
+
+/* Solid like primary; plum marks a destructive confirm. */
+.btn--danger {
+  color: var(--color-parchment);
+  background: var(--color-plum);
+  border-color: var(--color-plum);
+}
+
+.btn--danger:hover {
+  background: color-mix(in oklch, var(--color-plum) 78%, var(--color-espresso));
+  border-color: color-mix(in oklch, var(--color-plum) 78%, var(--color-espresso));
 }
 
 .btn--quiet {

@@ -8,6 +8,8 @@ export type TextRow = {
   languageLabel: string;
   content: string;
   created_at: number;
+  /** Empty until synced to the server (accounts). */
+  synced_at: string;
 };
 
 export type LookupRow = {
