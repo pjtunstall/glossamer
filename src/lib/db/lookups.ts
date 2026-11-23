@@ -50,6 +50,10 @@ export async function openedLemmasForLanguage(
   return lemmas;
 }
 
+export async function deleteLookup(id: string): Promise<void> {
+  await getDb().lookups.delete(id);
+}
+
 export async function clearLookups(): Promise<void> {
   await getDb().lookups.clear();
 }

@@ -14,7 +14,11 @@ import { MAX_TEXT_CHARS, MAX_TEXTS_MB, MAX_TITLE_CHARS } from "@/lib/config";
 import { clearActiveDatabase, clearGuestDatabase } from "@/lib/db/clearAll";
 import { addContextIfNew, listContextsForLemma } from "@/lib/db/contexts";
 import { exportGuestData, importGuestData } from "@/lib/db/exportImport";
-import { addLookup, listLookupsForLanguage } from "@/lib/db/lookups";
+import {
+  addLookup,
+  deleteLookup,
+  listLookupsForLanguage,
+} from "@/lib/db/lookups";
 import {
   countGuestData,
   guestHasData,
@@ -41,6 +45,7 @@ import {
 import { readPreferences, updatePreferences } from "@/lib/preferences";
 import { requestPersistentStorage } from "@/lib/storagePersist";
 import {
+  deleteRemoteLookup,
   deleteRemoteText,
   pushPreferencesOnly,
   runAccountSync,
@@ -146,15 +151,12 @@ export function AppShell({ oauth }: AppShellProps) {
   async function reloadTextsFromDb() {
     const rows = await listTexts();
     setTexts(rows);
-    if (rows.length > 0) {
-      setActiveId(rows[rows.length - 1]!.id);
-      setShowForm(false);
-    } else {
-      setActiveId(null);
-      setShowForm(true);
-    }
-    setLookup(null);
-    setStashedLookup(null);
+    setActiveId((current) => {
+      if (current && rows.some((row) => row.id === current)) return current;
+      if (rows.length > 0) return rows[rows.length - 1]!.id;
+      return null;
+    });
+    if (rows.length === 0) setShowForm(true);
   }
 
   function performSync(quiet = false): Promise<void> {
@@ -622,6 +624,18 @@ export function AppShell({ oauth }: AppShellProps) {
     setLookupLoading(false);
   }
 
+  async function handleDeleteHistory(row: LookupRow) {
+    try {
+      await deleteLookup(row.id);
+      if (session?.user && row.synced_at) {
+        void deleteRemoteLookup(row.id);
+      }
+    } catch {
+      // Still drop from UI if the row is already gone.
+    }
+    setHistory((current) => current.filter((item) => item.id !== row.id));
+  }
+
   function closeMenu() {
     menuRef.current?.hidePopover();
   }
@@ -723,10 +737,23 @@ export function AppShell({ oauth }: AppShellProps) {
   }
 
   async function handleLoginCancelGuest() {
-    // Leave guest data for a later visit; still load the account.
+    // Abort sign-in: leave guest data alone, do not sync, sign out.
     setShowLoginSyncPrompt(false);
     setLoginGuestCounts(null);
-    await performSync(true);
+    const userId = session?.user?.id ?? null;
+    if (userId) {
+      setDbUser(userId);
+      try {
+        await clearActiveDatabase();
+      } catch {
+        // Still sign out.
+      }
+    }
+    try {
+      await signOut();
+    } catch {
+      setStorageNote("Could not cancel sign-in.");
+    }
   }
 
   async function requestSignOut() {
@@ -846,9 +873,18 @@ export function AppShell({ oauth }: AppShellProps) {
         setShowForm(true);
       }
       setLookup(null);
-      setStorageNote(
-        `Imported ${result.texts} texts, ${result.lookups} lookups, ${result.contexts} contexts.`,
-      );
+
+      let note = `Imported ${result.texts} texts, ${result.lookups} lookups, ${result.contexts} contexts.`;
+      if (session?.user) {
+        try {
+          await pushPreferencesOnly(readPreferences());
+          await performSync(true);
+          note = `${note} Synced to your account.`;
+        } catch {
+          note = `${note} Could not sync to your account.`;
+        }
+      }
+      setStorageNote(note);
     } catch {
       setStorageNote("Could not read that import file.");
     }
@@ -1111,6 +1147,9 @@ export function AppShell({ oauth }: AppShellProps) {
                 onSelectHistory={(row) => {
                   void handleSelectHistory(row);
                 }}
+                onDeleteHistory={(row) => {
+                  void handleDeleteHistory(row);
+                }}
                 onBackToHistory={() => {
                   if (lookup) setStashedLookup(lookup);
                   setLookup(null);
@@ -1307,9 +1346,9 @@ export function AppShell({ oauth }: AppShellProps) {
                   it stays on the server.
                 </p>
                 <p>
-                  From the menu, Clear data wipes browser storage when logged
-                  out, or account data when logged in. Close account deletes the
-                  account. Each asks for confirmation first.
+                  From the menu, <strong>Clear data</strong> wipes browser
+                  storage when logged out, or account data when logged in. Close
+                  account deletes the account. Each asks for confirmation first.
                 </p>
                 <p>
                   Browsers may clear local storage after a while without visits
@@ -1317,7 +1356,8 @@ export function AppShell({ oauth }: AppShellProps) {
                   keep a backup: <strong>Export</strong> downloads a JSON file
                   with your saved texts, lookup history, context sentences, and
                   preferences. <strong>Import</strong> replaces the data in this
-                  browser with a previously exported file.
+                  browser with a previously exported file; when signed in, it
+                  is also synced to your account.
                 </p>
               </article>
             ) : showForm ? (

@@ -2,6 +2,7 @@
 
 export type SyncPreferencesPayload = {
   language: string;
+  languageLabel: string;
   highlighting: boolean;
 };
 

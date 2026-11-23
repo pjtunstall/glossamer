@@ -48,6 +48,7 @@ async function pushBatch(
   const body: SyncPushRequest = {
     preferences: {
       language: prefs.language,
+      languageLabel: prefs.languageLabel,
       highlighting: prefs.highlighting,
     },
     texts: texts.map((row) => ({
@@ -111,6 +112,8 @@ export async function runAccountSync(): Promise<SyncResult> {
     if (remote.preferences) {
       updatePreferences({
         language: remote.preferences.language,
+        languageLabel:
+          remote.preferences.languageLabel || remote.preferences.language,
         highlighting: remote.preferences.highlighting,
       });
     }
@@ -212,6 +215,7 @@ export async function pushPreferencesOnly(
       body: JSON.stringify({
         preferences: {
           language: prefs.language,
+          languageLabel: prefs.languageLabel,
           highlighting: prefs.highlighting,
         },
       } satisfies SyncPushRequest),
@@ -224,9 +228,21 @@ export async function pushPreferencesOnly(
 
 export async function deleteRemoteText(id: string): Promise<void> {
   try {
-    await fetch(`/api/sync?id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
+    await fetch(
+      `/api/sync?kind=text&id=${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+  } catch {
+    // Local delete already succeeded; remote cleanup can retry later.
+  }
+}
+
+export async function deleteRemoteLookup(id: string): Promise<void> {
+  try {
+    await fetch(
+      `/api/sync?kind=lookup&id=${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
   } catch {
     // Local delete already succeeded; remote cleanup can retry later.
   }

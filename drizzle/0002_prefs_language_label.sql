@@ -1,0 +1,1 @@
+ALTER TABLE "preferences" ADD COLUMN "language_label" text DEFAULT 'Any' NOT NULL;

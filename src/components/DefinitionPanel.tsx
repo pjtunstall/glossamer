@@ -24,6 +24,7 @@ type DefinitionPanelProps = {
   onRetry: () => void;
   onTryAlternative: (word: string) => void;
   onSelectHistory: (row: LookupRow) => void;
+  onDeleteHistory: (row: LookupRow) => void;
   onBackToHistory: () => void;
   /** Restore the definition view left when opening history, if any. */
   onBackToPrevious?: (() => void) | null;
@@ -346,13 +347,33 @@ function TryAlternativeForm({
   );
 }
 
+function TrashIcon() {
+  return (
+    <svg
+      className="history-list__trash-icon"
+      viewBox="0 0 16 16"
+      width="14"
+      height="14"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        fill="currentColor"
+        d="M5.5 1.5A.5.5 0 0 1 6 1h4a.5.5 0 0 1 .5.5V2h3a.5.5 0 0 1 0 1H13v10.5A1.5 1.5 0 0 1 11.5 15h-7A1.5 1.5 0 0 1 3 13.5V3H2a.5.5 0 0 1 0-1h3V1.5ZM4 3v10.5a.5.5 0 0 0 .5.5h7a.5.5 0 0 0 .5-.5V3H4Zm2.5 2a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0v-6a.5.5 0 0 1 .5-.5Zm3 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0v-6a.5.5 0 0 1 .5-.5Z"
+      />
+    </svg>
+  );
+}
+
 function HistoryList({
   history,
   onSelectHistory,
+  onDeleteHistory,
   onBackToPrevious,
 }: {
   history: LookupRow[];
   onSelectHistory: (row: LookupRow) => void;
+  onDeleteHistory: (row: LookupRow) => void;
   onBackToPrevious?: (() => void) | null;
 }) {
   const previousControl = onBackToPrevious ? (
@@ -388,8 +409,11 @@ function HistoryList({
       <ul className="history-list">
         {history.map((row) => {
           const dimmed = row.status === "not_found";
+          const label = row.lemma
+            ? `${row.surface} → ${row.lemma}`
+            : row.surface;
           return (
-            <li key={row.id}>
+            <li key={row.id} className="history-list__row">
               <button
                 type="button"
                 className={
@@ -408,6 +432,14 @@ function HistoryList({
                     <span className="history-list__lemma">{row.lemma}</span>
                   </>
                 ) : null}
+              </button>
+              <button
+                type="button"
+                className="history-list__delete"
+                aria-label={`Delete ${label} from history`}
+                onClick={() => onDeleteHistory(row)}
+              >
+                <TrashIcon />
               </button>
             </li>
           );
@@ -428,6 +460,7 @@ export function DefinitionPanel({
   onRetry,
   onTryAlternative,
   onSelectHistory,
+  onDeleteHistory,
   onBackToHistory,
   onBackToPrevious,
 }: DefinitionPanelProps) {
@@ -444,6 +477,7 @@ export function DefinitionPanel({
       <HistoryList
         history={history}
         onSelectHistory={onSelectHistory}
+        onDeleteHistory={onDeleteHistory}
         onBackToPrevious={onBackToPrevious}
       />
     );

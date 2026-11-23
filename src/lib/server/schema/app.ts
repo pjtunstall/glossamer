@@ -10,7 +10,7 @@ import {
 import { user } from "./auth";
 
 /**
- * Per-user preferences (language, highlighting). Synced while signed in.
+ * Per-user preferences (last language + highlighting). Synced while signed in.
  * `userId` matches Better Auth's `user.id`.
  */
 export const preferences = pgTable("preferences", {
@@ -18,6 +18,7 @@ export const preferences = pgTable("preferences", {
     .primaryKey()
     .references(() => user.id, { onDelete: "cascade" }),
   language: text("language").notNull().default("?"),
+  languageLabel: text("language_label").notNull().default("Any"),
   highlighting: boolean("highlighting").notNull().default(true),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()

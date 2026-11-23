@@ -51,6 +51,7 @@ export type GuestExport = {
   exported_at: string;
   preferences: {
     language: string;
+    languageLabel: string;
     highlighting: boolean;
   };
   texts: TextRow[];

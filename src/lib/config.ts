@@ -39,6 +39,12 @@ export const FORM_OF_MAX_DEPTH = 3;
  */
 export const LOOKUP_STRIP_DIACRITICS_LANGS = ["ang", "la"] as const;
 
+/**
+ * Old English: Wiktapi indexes with thorn (þ); eth (ð) in the surface
+ * is rewritten to þ for the request only. History still stores eth.
+ */
+export const LOOKUP_ETH_TO_THORN_LANG = "ang";
+
 /** Maximum rows per request when saving history to the server. */
 export const SYNC_BATCH = 500;
 

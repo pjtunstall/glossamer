@@ -15,6 +15,13 @@
       "when": 1795436452908,
       "tag": "0001_drop_sync_enabled",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795448664107,
+      "tag": "0002_prefs_language_label",
+      "breakpoints": true
     }
   ]
 }

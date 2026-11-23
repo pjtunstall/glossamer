@@ -10,14 +10,13 @@ type LoginSyncDialogProps = {
   onBring: () => void;
   /** Discard guest data and sync the account as-is. */
   onDiscard: () => void;
-  /** Esc / backdrop: leave guest data untouched and sync the account. */
+  /** Esc / backdrop: cancel sign-in; leave guest data untouched. */
   onCancel: () => void;
 };
 
 /**
  * On sign-in when this browser still has guest data: bring it into the
- * account or discard it. Esc leaves guest data for later. Sync is always on
- * while signed in.
+ * account or discard it. Esc cancels sign-in and keeps the guest data.
  */
 export function LoginSyncDialog({
   open,
@@ -95,7 +94,10 @@ type ConfirmDialogProps = {
   onCancel: () => void;
 };
 
-/** Generic confirm / cancel modal for destructive menu actions. */
+/**
+ * Confirm / cancel modal for destructive menu actions.
+ * Esc and backdrop dismiss always cancel (same as the Cancel button).
+ */
 export function ConfirmDialog({
   open,
   title,
@@ -137,7 +139,12 @@ export function ConfirmDialog({
       </h2>
       <p className="sync-dialog__body">{body}</p>
       <form method="dialog" className="sync-dialog__actions">
-        <button type="submit" value="cancel" className="btn btn--ghost">
+        <button
+          type="submit"
+          value="cancel"
+          className="btn btn--ghost"
+          autoFocus
+        >
           {cancelLabel}
         </button>
         <button

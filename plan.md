@@ -2,7 +2,7 @@
 
 A web app to help language learners read texts in another language. The user pastes in a source text, chooses the language of the text, then clicks any word to see its definition from the English Wiktionary. The source text and the definition are visible side by side.
 
-The app works with or without an account. Everything is stored in the browser. A logged-in user can opt in to sync: preferences, lookup history, context sentences, and short source texts (up to `SYNC_TEXT_CHARS`) are then also saved in a remote database so they can be restored on another device. Longer texts stay in the browser only. Sync is off until the user chooses it (on login/register or later in settings).
+The app works with or without an account. Guests keep everything in the browser. A signed-in user always syncs preferences, lookup history, context sentences, and source texts (each up to `MAX_TEXT_CHARS`) to a remote database so they can be restored on another device. There is no sync on/off setting: signing in means account storage.
 
 ## Stack
 
@@ -21,9 +21,8 @@ All tunable values live in one config file.
 | `EDITION` | `en` | Wiktionary edition used for definitions |
 | `PAGE_SIZE` | 5000 | Characters per page of source text |
 | `CONTEXT_MAX` | 300 | Maximum length of a saved context sentence, in characters |
-| `MAX_TEXT_CHARS` | 500,000 | Maximum length of one source text (browser) |
+| `MAX_TEXT_CHARS` | 20,000 | Maximum length of one source text (paste and account sync; ~4 reader pages) |
 | `MAX_TEXTS_MB` | 20 | Maximum total size of saved texts per user (browser) |
-| `SYNC_TEXT_CHARS` | 20,000 | Maximum length of one source text that may be synced to the server (~4 reader pages; longer texts stay local-only) |
 | `DEFINITIONS_MAX_MB` | 100 | Cached definitions are evicted (least recently used first) above this |
 | `FORM_OF_MAX_DEPTH` | 3 | Maximum number of steps followed automatically from an inflected form towards its lemma |
 | `SYNC_BATCH` | 500 | Maximum rows per request when saving history to the server |
@@ -35,7 +34,7 @@ The layout depends on the window shape. Both layouts have a button to log in, re
 - **Landscape:** definition panel on the left, reader panel on the right.
 - **Portrait:** definition panel on top, reader panel below.
 
-**Reader panel:** the current page of the source text, with previous/next page controls, and a way to switch between saved texts, paste a new one, or remove a saved text. Removing a text deletes only that text from the browser (and from the server if it was synced); lookup history and context sentences for its language are left alone. Each text has a language. When pasting, the storage hint reflects whether the user is logged in and whether sync is on: guests are told the text stays in the browser; with sync on, short texts may also be saved to the account.
+**Reader panel:** the current page of the source text, with previous/next page controls, and a way to switch between saved texts, paste a new one, or remove a saved text. Removing a text deletes only that text from the browser (and from the server if it was synced); lookup history and context sentences for its language are left alone. Each text has a language. When pasting, the storage hint reflects whether the user is logged in: guests are told the text stays in the browser; signed-in users are told it is saved to the account (still capped at `MAX_TEXT_CHARS`).
 
 **Definition panel:**
 
@@ -79,7 +78,7 @@ Clicking a history row adds no new row. It shows the entry for the row's word, f
 
 ### In the browser
 
-**localStorage** holds preferences: the last-used text language, whether highlighting is on, and whether account sync is enabled. Read them after the page loads, to avoid mismatches with the server-rendered page.
+**localStorage** holds preferences: the last-used text language (code and label) and whether highlighting is on. Read them after the page loads, to avoid mismatches with the server-rendered page.
 
 **IndexedDB** (via Dexie) holds everything else. There is one database for guests and one per registered user.
 
@@ -100,18 +99,17 @@ definitions  key [edition, language, headword], entry (json), fetched_at,
 - `headword` is the word the entry is for, which may be an inflected form or a lemma.
 - `edition` is always `en` for now. It stays in the stored rows and definition keys so that other editions can be added later without changing the data.
 - `definitions` are the only data that can be rebuilt, so they are evicted least recently used first when the total exceeds `DEFINITIONS_MAX_MB`. A definition whose `schema_version` is out of date is dropped and fetched again. Texts, lookups and contexts are never evicted automatically.
-- Texts are limited to `MAX_TEXT_CHARS` each and `MAX_TEXTS_MB` in total in the browser. Only texts whose content length is at most `SYNC_TEXT_CHARS` are eligible to sync; longer texts keep an empty `synced_at` and never leave the device.
+- Texts are limited to `MAX_TEXT_CHARS` each and `MAX_TEXTS_MB` in total in the browser. The same character limit applies when uploading to the account; the server rejects larger bodies.
 - After the first lookup, ask the browser to keep the storage (`navigator.storage.persist()`). Guests can export and import their texts, lookups, contexts and preferences as a JSON file, with a note that browsers may clear storage (Safari does after about seven days without a visit).
 
 ### In the remote database (registered users)
 
-Neon Postgres, through Drizzle, with tables for `preferences` (language, highlighting, sync enabled), `texts`, `lookups` and `contexts`. The last three have the same columns as in the browser plus `user_id`, with primary key (`user_id`, `id`). Definitions are never stored remotely. A synced text must be ≤ `SYNC_TEXT_CHARS`; the server rejects larger bodies.
+Neon Postgres, through Drizzle, with tables for `preferences` (language, language label, highlighting), `texts`, `lookups` and `contexts`. The last three have the same columns as in the browser plus `user_id`, with primary key (`user_id`, `id`). Definitions are never stored remotely. A text must be ≤ `MAX_TEXT_CHARS`; the server rejects larger bodies.
 
-Saving is local-first. Every change is written to IndexedDB first. When the user is logged in **and** has sync enabled, eligible rows are then sent to the server in batches of at most `SYNC_BATCH`. Rows with an empty `synced_at` are sent again on app start and when the connection returns (still only if sync is on). Texts over `SYNC_TEXT_CHARS` are never uploaded.
+Saving is local-first. Every change is written to IndexedDB first. When the user is signed in, eligible rows are then sent to the server in batches of at most `SYNC_BATCH`. Rows with an empty `synced_at` are sent again on app start and when the connection returns. Texts over `MAX_TEXT_CHARS` are never accepted (client or server).
 
-- **Register / log in:** ask whether to turn on sync for this account (default: leave sync off). The choice is stored in preferences and can be changed later. If they enable sync and the guest database has data, offer to merge it into the account (copied across, then cleared from the guest database), then exchange rows with the server. If sync stays off, the account’s remote data is left alone and the session uses only local storage (plus a per-user Dexie database as today).
-- **When sync is on:** retrieve any rows from the server that are missing locally and send any local rows missing from the server. Rows are matched by `id`, and existing rows are left alone. If the server has preferences, they replace the local ones (except that turning sync off locally is always respected until the user turns it on again).
-- **Log out:** return to the guest database. The account's local database stays in the browser.
+- **Register / log in:** if this browser still has guest data, offer to bring it into the account (copy into the account database, then clear the guest database) or discard it. Escape cancels sign-in and leaves the guest data alone. Then exchange rows with the server (pull missing remotes, push unsynced locals). Rows are matched by `id`, and existing rows are left alone. If the server has preferences, they replace the local ones.
+- **Log out:** flush any unsynced rows to the server, clear the account’s local IndexedDB, and return to the guest database. Remote data stays on the account.
 
 The server accepts only requests from a logged-in user, scopes every query to that user, and limits the size of each field and request.
 
@@ -129,8 +127,8 @@ Wiktionary content is CC BY-SA. Whenever a definition is shown in the definition
 2. **Definition route.** The route handler that fetches and trims a word from Wiktapi, with cache headers.
 3. **Reader and definitions.** Paste text, paginate, click a word, show the definition (and lemma and forms list), with no storage yet.
 4. **Guest mode.** Dexie stores, lookup history panel, context sentences, preferences, highlighting, text list (open, new, remove), language switching, export/import, size limits. This is the MVP.
-5. **Accounts.** Neon and Drizzle schema, sign-in, opt-in sync (including short texts), and the register/login steps above.
-6. **Before public launch.** A privacy notice (when sync is on, context sentences and short texts are stored on the server), an option to delete the account and all its server data, a rate limit on the define and sync routes using Vercel's firewall rules, and fonts for more scripts.
+5. **Accounts.** Neon and Drizzle schema, OAuth sign-in, always-on sync while signed in (texts ≤ `MAX_TEXT_CHARS`), and the register/login steps above (guest bring/discard; logout flush and clear local).
+6. **Before public launch.** A privacy notice (when signed in, context sentences and texts are stored on the server), an option to delete the account and all its server data, a rate limit on the define and sync routes using Vercel's firewall rules, and fonts for more scripts.
 
 ## After the MVP
 

@@ -31,6 +31,7 @@ function asPrefs(
   if (!row) return null;
   return {
     language: row.language,
+    languageLabel: row.languageLabel,
     highlighting: row.highlighting,
   };
 }
@@ -125,6 +126,11 @@ export async function POST(request: Request): Promise<Response> {
       typeof body.preferences.language === "string"
         ? body.preferences.language.slice(0, 32)
         : "?";
+    const languageLabel =
+      typeof body.preferences.languageLabel === "string" &&
+      body.preferences.languageLabel.trim()
+        ? body.preferences.languageLabel.slice(0, 120)
+        : language;
     const highlighting = Boolean(body.preferences.highlighting);
 
     await db
@@ -132,6 +138,7 @@ export async function POST(request: Request): Promise<Response> {
       .values({
         userId,
         language,
+        languageLabel,
         highlighting,
         updatedAt: syncedAt,
       })
@@ -139,12 +146,13 @@ export async function POST(request: Request): Promise<Response> {
         target: preferences.userId,
         set: {
           language,
+          languageLabel,
           highlighting,
           updatedAt: syncedAt,
         },
       });
 
-    prefsPayload = { language, highlighting };
+    prefsPayload = { language, languageLabel, highlighting };
   } else {
     const [existing] = await db
       .select()
@@ -153,6 +161,7 @@ export async function POST(request: Request): Promise<Response> {
       .limit(1);
     prefsPayload = asPrefs(existing) ?? {
       language: "?",
+      languageLabel: "Any",
       highlighting: true,
     };
   }
@@ -286,7 +295,7 @@ export async function POST(request: Request): Promise<Response> {
   return NextResponse.json(response);
 }
 
-/** Delete a synced text for the current user. */
+/** Delete a synced text or lookup for the current user. */
 export async function DELETE(request: Request): Promise<Response> {
   const userId = await getSessionUserId();
   if (!userId) {
@@ -299,10 +308,21 @@ export async function DELETE(request: Request): Promise<Response> {
     return NextResponse.json({ error: "Missing id" }, { status: 400 });
   }
 
+  const kind = url.searchParams.get("kind")?.trim() || "text";
+  if (kind !== "text" && kind !== "lookup") {
+    return NextResponse.json({ error: "Invalid kind" }, { status: 400 });
+  }
+
   const db = getSql();
-  await db
-    .delete(texts)
-    .where(and(eq(texts.userId, userId), eq(texts.id, id)));
+  if (kind === "lookup") {
+    await db
+      .delete(lookups)
+      .where(and(eq(lookups.userId, userId), eq(lookups.id, id)));
+  } else {
+    await db
+      .delete(texts)
+      .where(and(eq(texts.userId, userId), eq(texts.id, id)));
+  }
 
   return NextResponse.json({ ok: true });
 }

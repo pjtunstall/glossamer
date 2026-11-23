@@ -1,4 +1,7 @@
-import { LOOKUP_STRIP_DIACRITICS_LANGS } from "@/lib/config";
+import {
+  LOOKUP_ETH_TO_THORN_LANG,
+  LOOKUP_STRIP_DIACRITICS_LANGS,
+} from "@/lib/config";
 import { segmenterLocale } from "@/lib/languages/types";
 
 export type TextToken = {
@@ -62,10 +65,16 @@ export function lookupStripsDiacritics(lang: string): boolean {
   return STRIP_DIACRITICS_LANGS.has(lang);
 }
 
+/** Wiktapi OE headwords use þ; rewrite eth after lowercasing for the request. */
+function replaceEthWithThorn(value: string): string {
+  return value.replaceAll("ð", "þ");
+}
+
 /**
  * Candidate headwords for a Wiktapi lookup, most faithful first.
  * For languages in LOOKUP_STRIP_DIACRITICS_LANGS, also try forms with
  * diacritics removed (Wiktapi indexes those without length marks).
+ * For Old English, also try lowercase forms with eth rewritten to thorn.
  */
 export function normaliseHeadwords(surface: string, lang: string): string[] {
   const exact = surface.normalize("NFC");
@@ -78,6 +87,13 @@ export function normaliseHeadwords(surface: string, lang: string): string[] {
   if (lookupStripsDiacritics(lang)) {
     for (const candidate of [stripDiacritics(exact), stripDiacritics(lower)]) {
       if (!candidates.includes(candidate)) candidates.push(candidate);
+    }
+  }
+
+  if (lang === LOOKUP_ETH_TO_THORN_LANG) {
+    for (const base of [lower, stripDiacritics(lower)]) {
+      const thorn = replaceEthWithThorn(base);
+      if (!candidates.includes(thorn)) candidates.push(thorn);
     }
   }
 

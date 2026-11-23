@@ -11,3 +11,7 @@ Check that we warn the user if their data will be lost due to new data being add
 ## Style
 
 Decide if I actually want that parchment effect.
+
+## Errors
+
+Make sure we have appropriate console and user-facing error messages for cases where a resource is not (immediately) available. Make sure we have an appropriate re-try policy for each resource.

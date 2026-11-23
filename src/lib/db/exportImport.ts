@@ -1,7 +1,7 @@
 import { readPreferences, writePreferences } from "@/lib/preferences";
 import { getDb } from "./schema";
 import { truncateTitle } from "./texts";
-import type { GuestExport, TextRow } from "./types";
+import type { ContextRow, GuestExport, LookupRow, TextRow } from "./types";
 
 export async function exportGuestData(): Promise<GuestExport> {
   const db = getDb();
@@ -17,6 +17,7 @@ export async function exportGuestData(): Promise<GuestExport> {
     exported_at: new Date().toISOString(),
     preferences: {
       language: prefs.language,
+      languageLabel: prefs.languageLabel,
       highlighting: prefs.highlighting,
     },
     texts,
@@ -58,6 +59,7 @@ export async function importGuestData(raw: unknown): Promise<ImportResult> {
     return { ok: false, error: "Export is missing texts, lookups, or contexts." };
   }
 
+  // Imported rows are pending upload; never keep a prior synced_at.
   const texts = data.texts.filter(isTextRow).map((text) => ({
     ...text,
     title: truncateTitle(text.title),
@@ -65,10 +67,15 @@ export async function importGuestData(raw: unknown): Promise<ImportResult> {
       typeof (text as TextRow).languageLabel === "string"
         ? (text as TextRow).languageLabel
         : text.language,
-    synced_at:
-      typeof (text as TextRow).synced_at === "string"
-        ? (text as TextRow).synced_at
-        : "",
+    synced_at: "",
+  }));
+  const lookups = (data.lookups as LookupRow[]).map((row) => ({
+    ...row,
+    synced_at: "",
+  }));
+  const contexts = (data.contexts as ContextRow[]).map((row) => ({
+    ...row,
+    synced_at: "",
   }));
 
   const db = getDb();
@@ -84,10 +91,8 @@ export async function importGuestData(raw: unknown): Promise<ImportResult> {
         db.contexts.clear(),
       ]);
       if (texts.length > 0) await db.texts.bulkPut(texts);
-      if (data.lookups!.length > 0) await db.lookups.bulkPut(data.lookups!);
-      if (data.contexts!.length > 0) {
-        await db.contexts.bulkPut(data.contexts!);
-      }
+      if (lookups.length > 0) await db.lookups.bulkPut(lookups);
+      if (contexts.length > 0) await db.contexts.bulkPut(contexts);
     },
   );
 
@@ -99,6 +104,10 @@ export async function importGuestData(raw: unknown): Promise<ImportResult> {
         typeof data.preferences.language === "string"
           ? data.preferences.language
           : prefs.language,
+      languageLabel:
+        typeof data.preferences.languageLabel === "string"
+          ? data.preferences.languageLabel
+          : prefs.languageLabel,
       highlighting:
         typeof data.preferences.highlighting === "boolean"
           ? data.preferences.highlighting
@@ -109,7 +118,7 @@ export async function importGuestData(raw: unknown): Promise<ImportResult> {
   return {
     ok: true,
     texts: texts.length,
-    lookups: data.lookups.length,
-    contexts: data.contexts.length,
+    lookups: lookups.length,
+    contexts: contexts.length,
   };
 }
