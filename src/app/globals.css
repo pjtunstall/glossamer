@@ -622,9 +622,10 @@ body {
 
 .reader-switcher__chevron {
   flex: 0 0 auto;
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--color-plum);
-  font-size: 0.85rem;
   line-height: 1;
   transition: transform 150ms var(--ease-out);
 }

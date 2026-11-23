@@ -1222,7 +1222,21 @@ export function AppShell({ oauth }: AppShellProps) {
                         className="reader-switcher__chevron"
                         aria-hidden="true"
                       >
-                        ▾
+                        <svg
+                          viewBox="0 0 16 16"
+                          width="12"
+                          height="12"
+                          focusable="false"
+                        >
+                          <path
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.75"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M3.5 5.5 8 10l4.5-4.5"
+                          />
+                        </svg>
                       </span>
                     </button>
                     {textSwitcherOpen
