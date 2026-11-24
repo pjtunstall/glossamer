@@ -137,6 +137,7 @@ export function AppShell({ oauth }: AppShellProps) {
   const [showClearBrowserPrompt, setShowClearBrowserPrompt] = useState(false);
   const [showClearAccountPrompt, setShowClearAccountPrompt] = useState(false);
   const [showCloseAccountPrompt, setShowCloseAccountPrompt] = useState(false);
+  const [showRemoveTextPrompt, setShowRemoveTextPrompt] = useState(false);
   const [loginGuestCounts, setLoginGuestCounts] =
     useState<GuestDataCounts | null>(null);
   const limitLabel = useMemo(() => textLimitLabel(), []);
@@ -522,7 +523,8 @@ export function AppShell({ oauth }: AppShellProps) {
     }
   }
 
-  async function removeActiveText() {
+  async function confirmRemoveActiveText() {
+    setShowRemoveTextPrompt(false);
     if (!activeId) return;
     const id = activeId;
     const removing = texts.find((text) => text.id === id);
@@ -993,6 +995,21 @@ export function AppShell({ oauth }: AppShellProps) {
         }}
         onCancel={() => setShowCloseAccountPrompt(false)}
       />
+      <ConfirmDialog
+        open={showRemoveTextPrompt}
+        title="Remove this text?"
+        body={
+          activeText
+            ? `“${activeText.title}” will be removed from this browser${session?.user ? " and your account" : ""}. Lookup history for other texts is kept.`
+            : "This text will be removed."
+        }
+        confirmLabel="Remove text"
+        danger
+        onConfirm={() => {
+          void confirmRemoveActiveText();
+        }}
+        onCancel={() => setShowRemoveTextPrompt(false)}
+      />
       <header className="site-header">
         <h1 className="brand">
           <BrandMark className="brand__mark" />
@@ -1377,9 +1394,7 @@ export function AppShell({ oauth }: AppShellProps) {
                     <button
                       type="button"
                       className="btn btn--quiet"
-                      onClick={() => {
-                        void removeActiveText();
-                      }}
+                      onClick={() => setShowRemoveTextPrompt(true)}
                     >
                       Remove text
                     </button>
