@@ -1,6 +1,9 @@
 "use client";
 
-import { AuthControls } from "@/components/AuthControls";
+import {
+  AuthControls,
+  type AuthControlsHandle,
+} from "@/components/AuthControls";
 import { BrandMark } from "@/components/BrandMark";
 import {
   DefinitionAttribution,
@@ -84,6 +87,7 @@ export function AppShell({ oauth }: AppShellProps) {
   const importInputId = useId();
   const menuId = useId();
   const importInputRef = useRef<HTMLInputElement>(null);
+  const authControlsRef = useRef<AuthControlsHandle>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const textSwitcherRef = useRef<HTMLDivElement>(null);
   const textSwitcherTriggerRef = useRef<HTMLButtonElement>(null);
@@ -1027,6 +1031,7 @@ export function AppShell({ oauth }: AppShellProps) {
             </span>
           </button>
           <AuthControls
+            ref={authControlsRef}
             githubConfigured={oauth.github}
             googleConfigured={oauth.google}
             onSignOutRequest={requestSignOut}
@@ -1104,18 +1109,50 @@ export function AppShell({ oauth }: AppShellProps) {
                 >
                   Close account
                 </button>
+                {!sessionPending ? (
+                  <button
+                    type="button"
+                    className="header-menu__item header-menu__item--auth"
+                    onClick={() => {
+                      closeMenu();
+                      void requestSignOut();
+                    }}
+                  >
+                    Log out
+                  </button>
+                ) : null}
               </>
             ) : (
-              <button
-                type="button"
-                className="header-menu__item"
-                onClick={() => {
-                  closeMenu();
-                  setShowClearBrowserPrompt(true);
-                }}
-              >
-                Clear data
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="header-menu__item"
+                  onClick={() => {
+                    closeMenu();
+                    setShowClearBrowserPrompt(true);
+                  }}
+                >
+                  Clear data
+                </button>
+                {!sessionPending ? (
+                  <button
+                    type="button"
+                    className="header-menu__item header-menu__item--auth"
+                    disabled={!oauth.github && !oauth.google}
+                    title={
+                      oauth.github || oauth.google
+                        ? undefined
+                        : "Add GitHub or Google OAuth credentials to .env.local"
+                    }
+                    onClick={() => {
+                      closeMenu();
+                      authControlsRef.current?.openLogin();
+                    }}
+                  >
+                    Log in
+                  </button>
+                ) : null}
+              </>
             )}
           </div>
           <input

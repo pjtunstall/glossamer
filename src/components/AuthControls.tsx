@@ -1,20 +1,33 @@
 "use client";
 
 import { signIn, signOut, useSession } from "@/lib/auth-client";
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { createPortal } from "react-dom";
+
+export type AuthControlsHandle = {
+  openLogin: () => void;
+};
 
 type AuthControlsProps = {
   githubConfigured: boolean;
   googleConfigured: boolean;
   /** If set, Log out asks the parent first (e.g. clear-data prompt). */
   onSignOutRequest?: () => void;
+  ref?: Ref<AuthControlsHandle>;
 };
 
 export function AuthControls({
   githubConfigured,
   googleConfigured,
   onSignOutRequest,
+  ref,
 }: AuthControlsProps) {
   const { data: session, isPending } = useSession();
   const [error, setError] = useState<string | null>(null);
@@ -27,6 +40,13 @@ export function AuthControls({
   loginOpenRef.current = loginOpen;
 
   const anyProvider = githubConfigured || googleConfigured;
+
+  useImperativeHandle(ref, () => ({
+    openLogin: () => {
+      if (!anyProvider || session?.user) return;
+      setLoginOpen(true);
+    },
+  }));
 
   useEffect(() => {
     setMounted(true);
@@ -62,55 +82,10 @@ export function AuthControls({
     }
   }
 
-  if (isPending) {
-    return (
-      <button type="button" className="btn btn--ghost" disabled>
-        …
-      </button>
-    );
-  }
-
-  if (session?.user) {
-    return (
-      <div className="auth-controls">
-        <span className="auth-controls__name" title={session.user.email}>
-          {session.user.name || session.user.email}
-        </span>
-        <button
-          type="button"
-          className="btn btn--ghost"
-          disabled={busy}
-          onClick={() => {
-            if (onSignOutRequest) onSignOutRequest();
-            else void handleSignOut();
-          }}
-        >
-          Log out
-        </button>
-        {error ? (
-          <p className="field__hint" role="alert">
-            {error}
-          </p>
-        ) : null}
-      </div>
-    );
-  }
-
-  if (!anyProvider) {
-    return (
-      <button
-        type="button"
-        className="btn btn--ghost"
-        disabled
-        title="Add GitHub or Google OAuth credentials to .env.local"
-      >
-        Log in
-      </button>
-    );
-  }
-
   const loginDialog =
     mounted &&
+    !session?.user &&
+    anyProvider &&
     createPortal(
       <dialog
         ref={dialogRef}
@@ -174,6 +149,58 @@ export function AuthControls({
       </dialog>,
       document.body,
     );
+
+  if (isPending) {
+    return (
+      <div className="auth-controls">
+        <button type="button" className="btn btn--ghost" disabled>
+          …
+        </button>
+        {loginDialog}
+      </div>
+    );
+  }
+
+  if (session?.user) {
+    return (
+      <div className="auth-controls">
+        <span className="auth-controls__name" title={session.user.email}>
+          {session.user.name || session.user.email}
+        </span>
+        <button
+          type="button"
+          className="btn btn--ghost"
+          disabled={busy}
+          onClick={() => {
+            if (onSignOutRequest) onSignOutRequest();
+            else void handleSignOut();
+          }}
+        >
+          Log out
+        </button>
+        {error ? (
+          <p className="field__hint" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (!anyProvider) {
+    return (
+      <div className="auth-controls">
+        <button
+          type="button"
+          className="btn btn--ghost"
+          disabled
+          title="Add GitHub or Google OAuth credentials to .env.local"
+        >
+          Log in
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="auth-controls">

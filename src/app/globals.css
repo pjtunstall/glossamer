@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-:root {
+:root { /* auth-compact-v2 */
   /* #4F3130 #753742 #AA5042 #D8BD8A #D8D78F */
   --color-espresso: oklch(34.9% 0.044 21.6);
   --color-plum: oklch(42.1% 0.088 10.4);
@@ -352,6 +352,21 @@ body {
   color: var(--color-plum);
 }
 
+/* Too narrow for “Log in/out” on one line — use the hamburger item instead. */
+.header-menu__item.header-menu__item--auth {
+  display: none;
+}
+
+@media (max-width: 36rem) {
+  .auth-controls {
+    display: none;
+  }
+
+  .header-menu__item.header-menu__item--auth {
+    display: block;
+  }
+}
+
 .panels {
   display: grid;
   min-height: 0;
@@ -365,8 +380,8 @@ body {
 @media (orientation: portrait) {
   .panels {
     grid-template-columns: 1fr;
-    /* Equal panel heights; each scrolls on its own */
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    /* Favor the reader, matching the landscape 2fr/3fr bias */
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
   }
 }
 
