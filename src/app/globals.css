@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-:root { /* auth-compact-v2 */
+:root {
   /* #4F3130 #753742 #AA5042 #D8BD8A #D8D78F */
   --color-espresso: oklch(34.9% 0.044 21.6);
   --color-plum: oklch(42.1% 0.088 10.4);
