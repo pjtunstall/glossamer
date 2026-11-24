@@ -1,9 +1,12 @@
 import { MAX_TITLE_CHARS } from "@/lib/config";
 import { getDb } from "./schema";
-import { truncateTitle } from "./texts";
 import type { TextRow } from "./types";
 
 const FALLBACK_TITLE = "Untitled text";
+
+export function truncateTitle(title: string): string {
+  return title.slice(0, MAX_TITLE_CHARS);
+}
 
 /** Trim and truncate; empty becomes {@link FALLBACK_TITLE}. */
 export function normalizeTitle(raw: string): string {

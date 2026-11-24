@@ -132,6 +132,7 @@ Wiktionary content is CC BY-SA. Whenever a definition is shown in the definition
 
 ## After the MVP
 
+- Consider supporting other Wiktionary language editions, as listed here at [Kaikki](https://kaikki.org/dictionary/rawdata.html).
 - Highlight all forms of the latest lemma: build a set of single-word forms from the lemma's entry, tokenise each page on demand, and mark matches on the current page. Nothing is stored.
 - Highlight the last few lemmas with decreasing emphasis (use styled spans if font weight is used as part of this emphasis, since the CSS Custom Highlight API can't set font weight).
 - At click time, check an IndexedDB index of inflected forms to avoid a network request for forms of lemmas already saved.

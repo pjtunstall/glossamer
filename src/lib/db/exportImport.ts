@@ -1,6 +1,6 @@
 import { readPreferences, writePreferences } from "@/lib/preferences";
 import { getDb } from "./schema";
-import { truncateTitle } from "./texts";
+import { allocateUniqueTitle } from "./titles";
 import type { ContextRow, GuestExport, LookupRow, TextRow } from "./types";
 
 export async function exportGuestData(): Promise<GuestExport> {
@@ -60,9 +60,11 @@ export async function importGuestData(raw: unknown): Promise<ImportResult> {
   }
 
   // Imported rows are pending upload; never keep a prior synced_at.
+  // Titles collide within the file get serial suffixes (same as save/sync).
+  const taken = new Set<string>();
   const texts = data.texts.filter(isTextRow).map((text) => ({
     ...text,
-    title: truncateTitle(text.title),
+    title: allocateUniqueTitle(text.title, taken),
     languageLabel:
       typeof (text as TextRow).languageLabel === "string"
         ? (text as TextRow).languageLabel

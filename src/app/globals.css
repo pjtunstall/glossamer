@@ -24,6 +24,24 @@
 
   --font-serif: var(--font-literata), "Literata", "Iowan Old Style", "Palatino Linotype",
     Palatino, Georgia, serif;
+  --font-arabic: var(--font-noto-arabic), "Noto Naskh Arabic", "Noto Sans Arabic",
+    "Segoe UI", Tahoma, sans-serif;
+  --font-hebrew: var(--font-noto-hebrew), "Noto Serif Hebrew", "Times New Roman", serif;
+  --font-devanagari: var(--font-noto-devanagari), "Noto Serif Devanagari",
+    "Noto Sans Devanagari", serif;
+  --font-thai: var(--font-noto-thai), "Noto Serif Thai", "Thonburi", "Tahoma", sans-serif;
+  /* CJK not self-hosted (multi‑MB); prefer installed Noto / Source Han / platform faces. */
+  --font-cjk-sc: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "STSong",
+    "SimSun", serif;
+  --font-cjk-tc: "Noto Serif CJK TC", "Source Han Serif TC", "Songti TC", "MingLiU",
+    "PMingLiU", serif;
+  --font-cjk-jp: "Noto Serif CJK JP", "Source Han Serif JP", "Hiragino Mincho ProN",
+    "Yu Mincho", "MS PMincho", serif;
+  --font-cjk-kr: "Noto Serif CJK KR", "Source Han Serif KR", "AppleMyungjo", "Batang",
+    "Nanum Myeongjo", serif;
+  --font-reader-multi: var(--font-serif), var(--font-arabic), var(--font-hebrew),
+    var(--font-devanagari), var(--font-thai), var(--font-cjk-sc), var(--font-cjk-jp),
+    var(--font-cjk-kr), serif;
 
   --header-height: 3.25rem;
   --panel-pad: clamp(1rem, 2.5vw, 1.75rem);
@@ -728,9 +746,47 @@ body {
 
 .reader-page {
   max-width: 42rem;
+  font-family: var(--font-serif);
   font-size: clamp(1.05rem, 1.4vw, 1.2rem);
+  font-size-adjust: from-font;
   line-height: 1.75;
   overflow-wrap: anywhere;
+}
+
+.reader-page[data-script="arabic"] {
+  font-family: var(--font-arabic);
+}
+
+.reader-page[data-script="hebrew"] {
+  font-family: var(--font-hebrew);
+}
+
+.reader-page[data-script="devanagari"] {
+  font-family: var(--font-devanagari);
+}
+
+.reader-page[data-script="thai"] {
+  font-family: var(--font-thai);
+}
+
+.reader-page[data-script="cjk-sc"] {
+  font-family: var(--font-cjk-sc), var(--font-serif);
+}
+
+.reader-page[data-script="cjk-tc"] {
+  font-family: var(--font-cjk-tc), var(--font-serif);
+}
+
+.reader-page[data-script="cjk-jp"] {
+  font-family: var(--font-cjk-jp), var(--font-serif);
+}
+
+.reader-page[data-script="cjk-kr"] {
+  font-family: var(--font-cjk-kr), var(--font-serif);
+}
+
+.reader-page[data-script="auto"] {
+  font-family: var(--font-reader-multi);
 }
 
 .reader-word {
@@ -936,10 +992,22 @@ body {
   color: var(--color-plum);
 }
 
+.info-panel__subtitle {
+  margin: 0.35rem 0 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--color-plum);
+}
+
 .info-panel p {
   margin: 0;
   line-height: 1.55;
   color: var(--color-text-muted);
+}
+
+.info-panel code {
+  font-size: 0.9em;
+  color: var(--color-text);
 }
 
 .info-panel strong {

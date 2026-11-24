@@ -1,12 +1,6 @@
 import type { Metadata } from "next";
-import { Literata } from "next/font/google";
+import { fontVariables } from "@/lib/fonts";
 import "./globals.css";
-
-const literata = Literata({
-  subsets: ["latin", "latin-ext"],
-  variable: "--font-literata",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: "Glossamer",
@@ -16,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={literata.variable}>
+    <html lang="en" className={fontVariables}>
       <body>{children}</body>
     </html>
   );

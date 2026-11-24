@@ -1,12 +1,11 @@
-import { MAX_TEXT_CHARS, MAX_TEXTS_MB, MAX_TITLE_CHARS } from "@/lib/config";
+import { MAX_TEXT_CHARS, MAX_TEXTS_MB } from "@/lib/config";
 import { getDb } from "./schema";
+import { allocateUniqueTitle, normalizeTitle, truncateTitle } from "./titles";
 import type { TextRow } from "./types";
 
-const BYTES_PER_MB = 1024 * 1024;
+export { truncateTitle };
 
-export function truncateTitle(title: string): string {
-  return title.slice(0, MAX_TITLE_CHARS);
-}
+const BYTES_PER_MB = 1024 * 1024;
 
 function textBytes(text: TextRow): number {
   // UTF-16-ish estimate is fine for a soft quota.
@@ -47,10 +46,18 @@ export type SaveTextError =
 
 export async function saveText(
   text: TextRow,
-): Promise<{ ok: true } | { ok: false; error: SaveTextError }> {
+): Promise<{ ok: true; text: TextRow } | { ok: false; error: SaveTextError }> {
+  const db = getDb();
+  const existing = await db.texts.toArray();
+  const taken = new Set<string>();
+  for (const row of existing) {
+    if (row.id === text.id) continue;
+    taken.add(normalizeTitle(row.title));
+  }
+
   const normalised: TextRow = {
     ...text,
-    title: truncateTitle(text.title),
+    title: allocateUniqueTitle(text.title, taken),
     synced_at: text.synced_at ?? "",
   };
 
@@ -70,8 +77,8 @@ export async function saveText(
     };
   }
 
-  await getDb().texts.put(normalised);
-  return { ok: true };
+  await db.texts.put(normalised);
+  return { ok: true, text: normalised };
 }
 
 export async function deleteText(id: string): Promise<void> {

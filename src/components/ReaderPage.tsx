@@ -1,6 +1,7 @@
 "use client";
 
 import { textDirection } from "@/lib/text/dir";
+import { textScript } from "@/lib/text/script";
 import { segmentWords } from "@/lib/text/words";
 import { useMemo, type MouseEvent } from "react";
 
@@ -43,6 +44,7 @@ export function ReaderPage({
       className="reader-page"
       lang={language}
       dir={textDirection(language)}
+      data-script={textScript(language)}
       onClick={handleClick}
     >
       {tokens.map((token, index) => {

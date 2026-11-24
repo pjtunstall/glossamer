@@ -318,6 +318,18 @@ export function AppShell({ oauth }: AppShellProps) {
     }
   }
 
+  useEffect(() => {
+    // Wait for the full list so a temporary single hit while loading
+    // (e.g. only "Any") is not committed.
+    if (!languages) return;
+    if (!languageQuery.trim() || matches.length !== 1) return;
+    const only = matches[0];
+    if (only.code === draftLanguage) return;
+    chooseLanguage(only);
+    // chooseLanguage closes over session; selection only depends on matches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [languages, matches, languageQuery, draftLanguage]);
+
   function languageFromEnter(): LanguageOption | null {
     if (languages) {
       const byLabel = findExactLabelMatch(languages, languageQuery);
@@ -468,6 +480,7 @@ export function AppShell({ oauth }: AppShellProps) {
       synced_at: "",
     };
 
+    let stored = saved;
     try {
       const result = await saveText(saved);
       if (!result.ok) {
@@ -482,6 +495,7 @@ export function AppShell({ oauth }: AppShellProps) {
         }
         return;
       }
+      stored = result.text;
     } catch {
       setFormError("Could not save the text in this browser.");
       return;
@@ -491,8 +505,8 @@ export function AppShell({ oauth }: AppShellProps) {
       language: draftLanguage,
       languageLabel: draftLanguageLabel,
     });
-    setTexts((current) => [...current, saved]);
-    setActiveId(saved.id);
+    setTexts((current) => [...current, stored]);
+    setActiveId(stored.id);
     setShowInfo(false);
     setShowLegal(false);
     setShowForm(false);
@@ -1417,6 +1431,7 @@ export function AppShell({ oauth }: AppShellProps) {
                 <h2 id="legal-heading" className="info-panel__title">
                   Legal notice
                 </h2>
+                <h3 className="info-panel__subtitle">Definitions</h3>
                 <p>
                   Dictionary definitions shown in Glossamer come from{" "}
                   <a
@@ -1443,15 +1458,62 @@ export function AppShell({ oauth }: AppShellProps) {
                   made, and distribute any adaptations under the same licence.
                 </p>
                 <p>
-                  This summary is not a substitute for the{" "}
+                  Glossamer uses{" "}
                   <a
-                    href="https://creativecommons.org/licenses/by-sa/4.0/legalcode"
+                    href="https://kaikki.org/dictionary/rawdata.html"
                     target="_blank"
                     rel="noreferrer"
                   >
-                    full licence text
+                    Kaikki
                   </a>
-                  .
+                  's rendering of the Wiktionary data via Alex Lichter's{" "}
+                  <a
+                    href="https://wiktapi.dev/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Wiktapi
+                  </a>{" "}
+                  API.
+                </p>
+                <p></p>
+                <h3 className="info-panel__subtitle">Fonts</h3>
+                <p>
+                  Glossamer uses{" "}
+                  <a
+                    href="https://fonts.google.com/specimen/Literata"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Literata
+                  </a>{" "}
+                  for Latin, Cyrillic, Greek, and Vietnamese text, and{" "}
+                  <a
+                    href="https://fonts.google.com/noto"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Noto
+                  </a>{" "}
+                  families for Arabic (Noto Naskh Arabic), Hebrew (Noto Serif
+                  Hebrew), Devanagari (Noto Serif Devanagari), and Thai (Noto
+                  Serif Thai). Those fonts are self-hosted with the app.
+                  Chinese, Japanese, and Korean fall back to Noto / Source Han
+                  or other serif faces installed on the device (full CJK
+                  webfonts are too large to ship with the app).
+                </p>
+                <p>
+                  Literata and Noto are licensed under the{" "}
+                  <a
+                    href="https://openfontlicense.org/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    SIL Open Font License 1.1
+                  </a>
+                  . Copyright notices are retained in the font files, and a copy
+                  of the licence is included with the Glossamer source as{" "}
+                  <code>licenses/OFL-1.1.txt</code>.
                 </p>
               </article>
             ) : showForm ? (
@@ -1508,8 +1570,8 @@ export function AppShell({ oauth }: AppShellProps) {
                     onKeyDown={handleLanguageKeyDown}
                   />
                   <p className="field__hint" id="language-hint">
-                    Type a name or code, then Enter to select, or click a result
-                    in the other panel.
+                    Type a name or code — selects when one match remains, or
+                    press Enter / click a result in the other panel.
                   </p>
                 </div>
 
