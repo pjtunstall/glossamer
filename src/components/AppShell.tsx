@@ -10,7 +10,12 @@ import { LanguageList } from "@/components/LanguageList";
 import { ReaderPage } from "@/components/ReaderPage";
 import { ConfirmDialog, LoginSyncDialog } from "@/components/SyncDialogs";
 import { deleteUser, signOut, useSession } from "@/lib/auth-client";
-import { MAX_TEXT_CHARS, MAX_TEXTS_MB, MAX_TITLE_CHARS } from "@/lib/config";
+import {
+  MAX_TEXT_CHARS,
+  MAX_TEXTS_MB,
+  MAX_TITLE_CHARS,
+  WIKTAPI_RATE_PER_MINUTE,
+} from "@/lib/config";
 import { clearActiveDatabase, clearGuestDatabase } from "@/lib/db/clearAll";
 import { addContextIfNew, listContextsForLemma } from "@/lib/db/contexts";
 import { exportGuestData, importGuestData } from "@/lib/db/exportImport";
@@ -456,11 +461,6 @@ export function AppShell({ oauth }: AppShellProps) {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const content = draftContent.trim();
-    const title = truncateTitle(draftTitle.trim());
-    if (!title) {
-      setFormError("Please enter a title.");
-      return;
-    }
     if (!content || !draftLanguage) return;
 
     if (content.length > MAX_TEXT_CHARS) {
@@ -472,7 +472,7 @@ export function AppShell({ oauth }: AppShellProps) {
 
     const saved: TextRow = {
       id: crypto.randomUUID(),
-      title,
+      title: truncateTitle(draftTitle.trim()),
       language: draftLanguage,
       languageLabel: draftLanguageLabel,
       content,
@@ -1425,6 +1425,20 @@ export function AppShell({ oauth }: AppShellProps) {
                   a previously exported file; when signed in, it's also synced
                   to your account.
                 </p>
+                <p>
+                  Definitions are fetched from{" "}
+                  <a
+                    href="https://api.wiktapi.dev"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Wiktapi
+                  </a>
+                  . Glossamer limits requests to that service to about{" "}
+                  {WIKTAPI_RATE_PER_MINUTE} per minute so we don’t overload the
+                  hosted API. If you look up many words in quick succession, a
+                  lookup may need a short pause or ask you to try again.
+                </p>
               </article>
             ) : showLegal ? (
               <article className="info-panel" aria-labelledby="legal-heading">
@@ -1466,7 +1480,7 @@ export function AppShell({ oauth }: AppShellProps) {
                   >
                     Kaikki
                   </a>
-                  's rendering of the Wiktionary data via Alex Lichter's{" "}
+                  's pre-processing of the Wiktionary data via Alex Lichter's{" "}
                   <a
                     href="https://wiktapi.dev/"
                     target="_blank"
@@ -1529,12 +1543,11 @@ export function AppShell({ oauth }: AppShellProps) {
                 </h3>
 
                 <div className="field">
-                  <label htmlFor="text-title">Title</label>
+                  <label htmlFor="text-title">Title (optional)</label>
                   <input
                     id="text-title"
                     name="title"
                     type="text"
-                    required
                     autoComplete="off"
                     maxLength={MAX_TITLE_CHARS}
                     value={draftTitle}
@@ -1542,7 +1555,11 @@ export function AppShell({ oauth }: AppShellProps) {
                       setDraftTitle(truncateTitle(event.target.value));
                       setFormError(null);
                     }}
-                    placeholder="e.g. Beowulf excerpt"
+                    placeholder={
+                      draftLanguageLabel
+                        ? `Untitled ${draftLanguageLabel}`
+                        : "Untitled…"
+                    }
                   />
                 </div>
 

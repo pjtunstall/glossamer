@@ -60,17 +60,20 @@ export async function importGuestData(raw: unknown): Promise<ImportResult> {
   }
 
   // Imported rows are pending upload; never keep a prior synced_at.
-  // Titles collide within the file get serial suffixes (same as save/sync).
+  // Empty / colliding titles get the same defaults and serials as save/sync.
   const taken = new Set<string>();
-  const texts = data.texts.filter(isTextRow).map((text) => ({
-    ...text,
-    title: allocateUniqueTitle(text.title, taken),
-    languageLabel:
+  const texts = data.texts.filter(isTextRow).map((text) => {
+    const languageLabel =
       typeof (text as TextRow).languageLabel === "string"
         ? (text as TextRow).languageLabel
-        : text.language,
-    synced_at: "",
-  }));
+        : text.language;
+    return {
+      ...text,
+      title: allocateUniqueTitle(text.title, taken, languageLabel),
+      languageLabel,
+      synced_at: "",
+    };
+  });
   const lookups = (data.lookups as LookupRow[]).map((row) => ({
     ...row,
     synced_at: "",

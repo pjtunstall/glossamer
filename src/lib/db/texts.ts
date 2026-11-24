@@ -52,12 +52,12 @@ export async function saveText(
   const taken = new Set<string>();
   for (const row of existing) {
     if (row.id === text.id) continue;
-    taken.add(normalizeTitle(row.title));
+    taken.add(normalizeTitle(row.title, row.languageLabel));
   }
 
   const normalised: TextRow = {
     ...text,
-    title: allocateUniqueTitle(text.title, taken),
+    title: allocateUniqueTitle(text.title, taken, text.languageLabel),
     synced_at: text.synced_at ?? "",
   };
 

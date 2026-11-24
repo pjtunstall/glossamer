@@ -26,6 +26,9 @@ All tunable values live in one config file.
 | `DEFINITIONS_MAX_MB` | 100 | Cached definitions are evicted (least recently used first) above this |
 | `FORM_OF_MAX_DEPTH` | 3 | Maximum number of steps followed automatically from an inflected form towards its lemma |
 | `SYNC_BATCH` | 500 | Maximum rows per request when saving history to the server |
+| `WIKTAPI_RATE_PER_MINUTE` | 30 | Sustained outbound requests to hosted Wiktapi |
+| `WIKTAPI_RATE_BURST` | 8 | Short burst above that rate (one lookup chain) |
+| `WIKTAPI_RATE_WAIT_MS` | 5,000 | Max wait for a rate-limit slot before returning 429 |
 
 ## Layout
 
@@ -132,7 +135,6 @@ Wiktionary content is CC BY-SA. Whenever a definition is shown in the definition
 
 ## After the MVP
 
-- Consider supporting other Wiktionary language editions, as listed here at [Kaikki](https://kaikki.org/dictionary/rawdata.html).
 - Highlight all forms of the latest lemma: build a set of single-word forms from the lemma's entry, tokenise each page on demand, and mark matches on the current page. Nothing is stored.
 - Highlight the last few lemmas with decreasing emphasis (use styled spans if font weight is used as part of this emphasis, since the CSS Custom Highlight API can't set font weight).
 - At click time, check an IndexedDB index of inflected forms to avoid a network request for forms of lemmas already saved.
@@ -142,5 +144,5 @@ Wiktionary content is CC BY-SA. Whenever a definition is shown in the definition
 
 ## Open questions
 
-- What are Wiktapi's rate limits and terms for the hosted instance? Ask the author or check the repository; this also decides whether self-hosting is needed.
+- Wiktapi’s hosted instance has no published rate limit; Glossamer caps outbound calls at `WIKTAPI_RATE_PER_MINUTE` (with `WIKTAPI_RATE_BURST`). Revisit if Alex publishes official limits, or if self-hosting is needed.
 - What do real Wiktapi responses look like in the other languages we want to support, especially the forms list of lemmas, whose tags look inconsistent for Old English? (`form_of` and `alt_of` name the lemmas; checked for Spanish _dichas_ and Old English _biworpen_.) Inspect them (and measure a typical entry's size, to confirm `DEFINITIONS_MAX_MB`) before finalising the lookup steps and the forms list.

@@ -48,5 +48,19 @@ export const LOOKUP_ETH_TO_THORN_LANG = "ang";
 /** Maximum rows per request when saving history to the server. */
 export const SYNC_BATCH = 500;
 
+/**
+ * Courtesy limit for outbound Wiktapi requests (hosted instance has no
+ * published cap). Sustained rate; a short burst is allowed separately.
+ */
+export const WIKTAPI_RATE_PER_MINUTE = 30;
+
+/** Burst size for one lookup (headword variants + form-of chain). */
+export const WIKTAPI_RATE_BURST = 8;
+
+/**
+ * How long to wait for a Wiktapi rate-limit token before failing with 429.
+ */
+export const WIKTAPI_RATE_WAIT_MS = 5_000;
+
 /** Bump when the trimmed definition shape changes (forces refetch). */
 export const DEFINITION_SCHEMA_VERSION = 1;

@@ -46,8 +46,8 @@ export async function mergeGuestIntoActiveDb(): Promise<GuestDataCounts> {
 
   const taken = new Set<string>();
   for (const row of existingUserTexts) {
-    // Reserve existing titles (empties count as "Untitled text").
-    allocateUniqueTitle(row.title, taken);
+    // Reserve existing titles (empties count as "Untitled {language}").
+    allocateUniqueTitle(row.title, taken, row.languageLabel);
   }
 
   let texts = 0;
@@ -65,7 +65,7 @@ export async function mergeGuestIntoActiveDb(): Promise<GuestDataCounts> {
         if (existing) continue;
         const next: TextRow = {
           ...row,
-          title: allocateUniqueTitle(row.title, taken),
+          title: allocateUniqueTitle(row.title, taken, row.languageLabel),
           synced_at: "",
         };
         await user.texts.put(next);

@@ -1,4 +1,5 @@
 import { EDITION } from "@/lib/config";
+import { acquireWiktapiSlot } from "./rateLimit";
 import {
   WIKTAPI_USER_AGENT,
   WiktapiError,
@@ -17,6 +18,8 @@ export async function fetchTrimmedWord(
   word: string,
   lang: string | null,
 ): Promise<TrimmedWordResponse> {
+  await acquireWiktapiSlot();
+
   const url = new URL(
     `${wiktapiBaseUrl()}/v1/${EDITION}/word/${encodeURIComponent(word)}`,
   );

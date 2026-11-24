@@ -2,27 +2,32 @@ import { MAX_TITLE_CHARS } from "@/lib/config";
 import { getDb } from "./schema";
 import type { TextRow } from "./types";
 
-const FALLBACK_TITLE = "Untitled text";
-
 export function truncateTitle(title: string): string {
   return title.slice(0, MAX_TITLE_CHARS);
 }
 
-/** Trim and truncate; empty becomes {@link FALLBACK_TITLE}. */
-export function normalizeTitle(raw: string): string {
+/** Default title when the user leaves the field blank: "Untitled {language}". */
+export function defaultUntitledTitle(languageLabel: string): string {
+  const label = languageLabel.trim() || "text";
+  return truncateTitle(`Untitled ${label}`);
+}
+
+/** Trim and truncate; empty becomes {@link defaultUntitledTitle}. */
+export function normalizeTitle(raw: string, languageLabel = ""): string {
   const trimmed = truncateTitle(raw.trim());
-  return trimmed || FALLBACK_TITLE;
+  return trimmed || defaultUntitledTitle(languageLabel);
 }
 
 /**
  * Pick a title not already in `taken`, appending " 2", " 3", … on collision.
- * Adds the result to `taken`.
+ * Empty `desired` becomes "Untitled {languageLabel}". Adds the result to `taken`.
  */
 export function allocateUniqueTitle(
   desired: string,
   taken: Set<string>,
+  languageLabel = "",
 ): string {
-  const base = normalizeTitle(desired);
+  const base = normalizeTitle(desired, languageLabel);
   if (!taken.has(base)) {
     taken.add(base);
     return base;
@@ -59,7 +64,7 @@ export async function disambiguateTextTitles(): Promise<number> {
   let updated = 0;
 
   async function assign(row: TextRow): Promise<void> {
-    const next = allocateUniqueTitle(row.title, taken);
+    const next = allocateUniqueTitle(row.title, taken, row.languageLabel);
     if (next === row.title) return;
     const patched: TextRow = {
       ...row,

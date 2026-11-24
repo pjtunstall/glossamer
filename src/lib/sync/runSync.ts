@@ -154,7 +154,7 @@ export async function runAccountSync(): Promise<SyncResult> {
       contexts: contextRows,
     });
 
-    // Empty titles → "Untitled text"; colliding locals get " 2", " 3", …
+    // Empty titles → "Untitled {language}"; colliding locals get " 2", " 3", …
     await disambiguateTextTitles();
 
     const pushed = { texts: 0, lookups: 0, contexts: 0 };

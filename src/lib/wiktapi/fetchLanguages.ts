@@ -1,5 +1,6 @@
 import { labelLanguage } from "@/lib/languages/label";
 import type { LanguageOption } from "@/lib/languages/types";
+import { acquireWiktapiSlot } from "./rateLimit";
 import {
   WIKTAPI_USER_AGENT,
   WiktapiError,
@@ -23,6 +24,8 @@ function isPlausibleCode(code: string): boolean {
 }
 
 export async function fetchLanguageOptions(): Promise<LanguageOption[]> {
+  await acquireWiktapiSlot();
+
   const url = `${wiktapiBaseUrl()}/v1/languages`;
 
   let upstream: Response;
