@@ -128,7 +128,7 @@ Wiktionary content is CC BY-SA. Whenever a definition is shown in the definition
 3. **Reader and definitions.** Paste text, paginate, click a word, show the definition (and lemma and forms list), with no storage yet.
 4. **Guest mode.** Dexie stores, lookup history panel, context sentences, preferences, highlighting, text list (open, new, remove), language switching, export/import, size limits. This is the MVP.
 5. **Accounts.** Neon and Drizzle schema, OAuth sign-in, always-on sync while signed in (texts ≤ `MAX_TEXT_CHARS`), and the register/login steps above (guest bring/discard; logout flush and clear local).
-6. **Before public launch.** A privacy notice (when signed in, context sentences and texts are stored on the server), an option to delete the account and all its server data, a rate limit on the define and sync routes using Vercel's firewall rules, and fonts for more scripts.
+6. **Before public launch.** A privacy notice shown in the login dialog before OAuth (when signed in, texts, lookups, and context sentences are stored on the server), plus a fuller privacy page linked from the app; an option to delete the account and all its server data; a rate limit on the define and sync routes using Vercel's firewall rules; and fonts for more scripts.
 
 ## After the MVP
 

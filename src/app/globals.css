@@ -168,6 +168,21 @@ body {
   color: var(--color-text-muted);
 }
 
+.login-dialog__actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.75rem;
+}
+
+.login-dialog__actions .btn {
+  width: 100%;
+}
+
+.login-dialog__actions form {
+  margin: 0.25rem 0 0;
+}
+
 .header-info {
   display: grid;
   place-items: center;
@@ -193,6 +208,23 @@ body {
   font-size: 0.95rem;
   font-weight: 600;
   line-height: 1;
+}
+
+.header-info__glyph--scales {
+  font-family: "Segoe UI Symbol", "Noto Sans Symbols", "Apple Symbols",
+    "DejaVu Sans", sans-serif;
+  font-size: 0.85rem;
+  font-weight: 400;
+  line-height: 1;
+}
+
+.info-panel a {
+  color: var(--color-plum);
+  text-underline-offset: 0.12em;
+}
+
+.info-panel a:hover {
+  text-decoration-thickness: 2px;
 }
 
 .header-menu__trigger {

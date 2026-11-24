@@ -133,6 +133,7 @@ export function AppShell({ oauth }: AppShellProps) {
   const limitLabel = useMemo(() => textLimitLabel(), []);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
+  const [showLegal, setShowLegal] = useState(false);
   const [storageNote, setStorageNote] = useState<string | null>(null);
 
   const choosingLanguage = showForm;
@@ -369,16 +370,29 @@ export function AppShell({ oauth }: AppShellProps) {
   function startNewText() {
     resetDraft();
     setShowInfo(false);
+    setShowLegal(false);
     setShowForm(true);
   }
 
   function openInfo() {
+    setShowLegal(false);
     setShowInfo(true);
   }
 
   function closeInfo() {
     setShowInfo(false);
   }
+
+  function openLegal() {
+    setShowInfo(false);
+    setShowLegal(true);
+  }
+
+  function closeLegal() {
+    setShowLegal(false);
+  }
+
+  const showOverlay = showInfo || showLegal;
 
   async function refreshHistory(language: string) {
     try {
@@ -480,6 +494,7 @@ export function AppShell({ oauth }: AppShellProps) {
     setTexts((current) => [...current, saved]);
     setActiveId(saved.id);
     setShowInfo(false);
+    setShowLegal(false);
     setShowForm(false);
     resetDraft();
 
@@ -980,6 +995,23 @@ export function AppShell({ oauth }: AppShellProps) {
               i
             </span>
           </button>
+          <button
+            type="button"
+            className="btn btn--quiet header-info"
+            aria-pressed={showLegal}
+            aria-label={showLegal ? "Close legal notice" : "Legal notice"}
+            onClick={() => {
+              if (showLegal) closeLegal();
+              else openLegal();
+            }}
+          >
+            <span
+              className="header-info__glyph header-info__glyph--scales"
+              aria-hidden="true"
+            >
+              ⚖
+            </span>
+          </button>
           <AuthControls
             githubConfigured={oauth.github}
             googleConfigured={oauth.google}
@@ -1173,21 +1205,26 @@ export function AppShell({ oauth }: AppShellProps) {
 
         <section
           className="panel panel--reader"
-          aria-label={showInfo ? "About Glossamer" : "Text"}
+          aria-label={
+            showInfo ? "About Glossamer" : showLegal ? "Legal notice" : "Text"
+          }
         >
-          {showInfo ? (
+          {showOverlay ? (
             <div className="info-panel__toolbar">
               <button
                 type="button"
                 className="btn btn--quiet info-panel__close"
                 aria-label="Close"
-                onClick={closeInfo}
+                onClick={() => {
+                  if (showInfo) closeInfo();
+                  else closeLegal();
+                }}
               >
                 <span aria-hidden="true">×</span>
               </button>
             </div>
           ) : null}
-          {!showInfo ? (
+          {!showOverlay ? (
             <div className="reader-toolbar">
               {texts.length > 0 ? (
                 <>
@@ -1353,7 +1390,7 @@ export function AppShell({ oauth }: AppShellProps) {
                 </p>
                 <p>
                   When not logged in, everything is stored only in this browser.
-                  A text may be up to {limitLabel}. After you sign in, changes
+                  A text may be up to {limitLabel}. After you log in, changes
                   are saved to your account. If this browser still has data from
                   before sign-in, you can bring it into the account once or
                   discard it. Logging out clears account data from this browser;
@@ -1365,13 +1402,56 @@ export function AppShell({ oauth }: AppShellProps) {
                   account deletes the account. Each asks for confirmation first.
                 </p>
                 <p>
-                  Browsers may clear local storage after a while without visits
-                  (e.g. Safari after about seven days), so you might want to
-                  keep a backup: <strong>Export</strong> downloads a JSON file
-                  with your saved texts, lookup history, context sentences, and
-                  preferences. <strong>Import</strong> replaces the data in this
-                  browser with a previously exported file; when signed in, it
-                  is also synced to your account.
+                  If you prefer not to log in, be aware that browsers may clear
+                  local storage after a while without visits (e.g. Safari after
+                  about seven days), so you might want to keep a backup:{" "}
+                  <strong>Export</strong> downloads a JSON file with your saved
+                  texts, lookup history, context sentences, and preferences.{" "}
+                  <strong>Import</strong> replaces the data in this browser with
+                  a previously exported file; when signed in, it's also synced
+                  to your account.
+                </p>
+              </article>
+            ) : showLegal ? (
+              <article className="info-panel" aria-labelledby="legal-heading">
+                <h2 id="legal-heading" className="info-panel__title">
+                  Legal notice
+                </h2>
+                <p>
+                  Dictionary definitions shown in Glossamer come from{" "}
+                  <a
+                    href="https://en.wiktionary.org/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Wiktionary
+                  </a>
+                  , and are available under the{" "}
+                  <a
+                    href="https://creativecommons.org/licenses/by-sa/4.0/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Creative Commons Attribution-ShareAlike 4.0 International
+                  </a>{" "}
+                  licence (CC BY-SA 4.0).
+                </p>
+                <p>
+                  Under that licence you are free to share and adapt the
+                  material, including commercially, as long as you give
+                  appropriate credit, link to the licence, say if changes were
+                  made, and distribute any adaptations under the same licence.
+                </p>
+                <p>
+                  This summary is not a substitute for the{" "}
+                  <a
+                    href="https://creativecommons.org/licenses/by-sa/4.0/legalcode"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    full licence text
+                  </a>
+                  .
                 </p>
               </article>
             ) : showForm ? (
@@ -1449,8 +1529,8 @@ export function AppShell({ oauth }: AppShellProps) {
                   />
                   <p className="field__hint" id="storage-hint">
                     {!isLoggedIn
-                      ? `Stored only in this browser (max ${limitLabel}). Browsers may clear storage after a period without visits. Use Export to keep a backup.`
-                      : `Saved to your account (max ${limitLabel}). Use Export for a full local backup.`}
+                      ? `Stored only in this browser (max ${limitLabel}). Browsers may clear storage after a period without visits. Use Export to keep a backup, or log in.`
+                      : `Saved to your account (max ${limitLabel}).`}
                   </p>
                   {formError ? (
                     <p className="field__hint" role="alert">
