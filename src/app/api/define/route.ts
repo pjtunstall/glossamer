@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAnyLanguage } from "@/lib/languages/types";
+import { defineQueryError } from "@/lib/wiktapi/defineQuery";
 import { fetchTrimmedWord } from "@/lib/wiktapi/fetchWord";
 import { WiktapiError } from "@/lib/wiktapi/shared";
 
@@ -12,10 +13,11 @@ export async function GET(request: Request) {
   const word = searchParams.get("word")?.trim() ?? "";
   const langParam = searchParams.get("lang")?.trim() ?? "";
 
-  if (!word) {
+  const queryError = defineQueryError(word, langParam);
+  if (queryError) {
     return NextResponse.json(
-      { error: "Query param `word` is required." },
-      { status: 400 },
+      { error: queryError },
+      { status: 400, headers: { "Cache-Control": "no-store" } },
     );
   }
 
@@ -37,12 +39,11 @@ export async function GET(request: Request) {
     });
   } catch (error) {
     if (error instanceof WiktapiError) {
-      const noStore = error.status === 429 || error.status === 504;
       return NextResponse.json(
         { error: error.message },
         {
           status: error.status,
-          headers: noStore ? { "Cache-Control": "no-store" } : undefined,
+          headers: { "Cache-Control": "no-store" },
         },
       );
     }

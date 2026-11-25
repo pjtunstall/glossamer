@@ -25,7 +25,7 @@ import { getSessionUserId } from "@/lib/server/session";
 import { preferencePushVerdict } from "@/lib/preferences/reconcile";
 import { clampLookupChain } from "@/lib/lookup/chain";
 import { sliceDeletionPage, sliceIdPage } from "@/lib/sync/paging";
-import { insertAgainstTombstone } from "@/lib/sync/protocol";
+import { insertAgainstTombstone, syncDeleteRequest, tombstoneIdsForPush } from "@/lib/sync/protocol";
 import type {
   PreferencePushStatus,
   SyncContextPayload,
@@ -38,8 +38,15 @@ import type {
   SyncRejection,
   SyncTextPayload,
 } from "@/lib/sync/types";
-import { and, asc, eq, gt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
+
+function syncJson(body: unknown, status = 200): Response {
+  return NextResponse.json(body, {
+    status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+}
 
 function asPrefs(
   row: typeof preferences.$inferSelect | undefined,
@@ -79,7 +86,7 @@ function queryCursor(url: URL, name: string): string | null {
 export async function GET(request: Request): Promise<Response> {
   const userId = await getSessionUserId();
   if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return syncJson({ error: "Unauthorized" }, 401);
   }
 
   const url = new URL(request.url);
@@ -243,20 +250,20 @@ export async function GET(request: Request): Promise<Response> {
     },
   };
 
-  return NextResponse.json(body);
+  return syncJson(body);
 }
 
 export async function POST(request: Request): Promise<Response> {
   const userId = await getSessionUserId();
   if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return syncJson({ error: "Unauthorized" }, 401);
   }
 
   let body: SyncPushRequest;
   try {
     body = (await request.json()) as SyncPushRequest;
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    return syncJson({ error: "Invalid JSON" }, 400);
   }
 
   const db = getSql();
@@ -371,10 +378,21 @@ export async function POST(request: Request): Promise<Response> {
     accepted.deletions.push({ kind, id });
   }
 
-  const tombstoneRows = await db
-    .select({ kind: deletions.kind, id: deletions.id })
-    .from(deletions)
-    .where(eq(deletions.userId, userId));
+  const tombstoneIds = tombstoneIdsForPush({
+    deletions: (body.deletions ?? []).slice(0, SYNC_BATCH),
+    texts: (body.texts ?? []).slice(0, SYNC_BATCH),
+    lookups: (body.lookups ?? []).slice(0, SYNC_BATCH),
+    contexts: (body.contexts ?? []).slice(0, SYNC_BATCH),
+    lookupUpdates: (body.lookupUpdates ?? []).slice(0, SYNC_BATCH),
+    titleUpdates: (body.titleUpdates ?? []).slice(0, SYNC_BATCH),
+  });
+  const tombstoneRows =
+    tombstoneIds.length === 0
+      ? []
+      : await db
+          .select({ kind: deletions.kind, id: deletions.id })
+          .from(deletions)
+          .where(and(eq(deletions.userId, userId), inArray(deletions.id, tombstoneIds)));
   const deadTexts = new Set(
     tombstoneRows.filter((row) => row.kind === "text").map((row) => row.id),
   );
@@ -716,26 +734,22 @@ export async function POST(request: Request): Promise<Response> {
     rejected,
     syncedAt: syncedAt.toISOString(),
   };
-  return NextResponse.json(response);
+  return syncJson(response);
 }
 
 /** Delete a synced text or lookup for the current user. */
 export async function DELETE(request: Request): Promise<Response> {
   const userId = await getSessionUserId();
   if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return syncJson({ error: "Unauthorized" }, 401);
   }
 
   const url = new URL(request.url);
-  const id = url.searchParams.get("id")?.trim();
-  if (!id) {
-    return NextResponse.json({ error: "Missing id" }, { status: 400 });
+  const parsed = syncDeleteRequest(url.searchParams.get("kind"), url.searchParams.get("id"));
+  if (!parsed.ok) {
+    return syncJson({ error: parsed.error }, parsed.status);
   }
-
-  const kind = url.searchParams.get("kind")?.trim() || "text";
-  if (kind !== "text" && kind !== "lookup") {
-    return NextResponse.json({ error: "Invalid kind" }, { status: 400 });
-  }
+  const { kind, id } = parsed;
 
   const db = getSql();
   if (kind === "lookup") {
@@ -752,5 +766,5 @@ export async function DELETE(request: Request): Promise<Response> {
     .values({ userId, kind, id, deletedAt: new Date() })
     .onConflictDoNothing();
 
-  return NextResponse.json({ ok: true });
+  return syncJson({ ok: true });
 }

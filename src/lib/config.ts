@@ -96,6 +96,18 @@ export const LOOKUP_ETH_TO_THORN_LANG = "ang";
 export const SYNC_BATCH = 500;
 
 /**
+ * Max tombstones kept per user. A further delete drops the oldest tombstone
+ * so the new id is still recorded. An evicted id can be inserted again.
+ */
+export const MAX_DELETIONS = 30_000;
+
+/** Close-account is accepted only while the session is younger than this. */
+export const SESSION_FRESH_AGE_SECONDS = 600;
+
+/** Process memory of the Wiktapi language list. Matches the public cache lifetime. */
+export const LANGUAGE_LIST_TTL_MS = 86_400_000;
+
+/**
  * Courtesy limit for outbound Wiktapi requests (hosted instance has no
  * published cap). Sustained rate; a short burst is allowed separately.
  */
@@ -109,6 +121,12 @@ export const WIKTAPI_RATE_BURST = 8;
  * That wait is not a retry. The lookup deadline below is a separate abort.
  */
 export const WIKTAPI_RATE_WAIT_MS = 5_000;
+
+/**
+ * Largest Wiktapi response body this server will buffer. A larger body is
+ * refused before it is parsed. Sync downloads are not subject to this cap.
+ */
+export const WIKTAPI_MAX_BODY_BYTES = 8 * 1024 * 1024;
 
 /**
  * One attempt for a definition or language-list fetch. The client and the

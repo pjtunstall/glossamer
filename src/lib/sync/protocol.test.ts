@@ -8,7 +8,9 @@ import {
   titleAfterPull,
   titleUpdatesToPush,
   tombstoneIdSet,
+  tombstoneIdsForPush,
   tombstonesForImport,
+  syncDeleteRequest,
   withoutTombstoned,
   type TitleRow,
   type TombstoneRef,
@@ -118,5 +120,45 @@ describe("guest id collision", () => {
       () => "unused",
     );
     expect(same).toEqual({ action: "skip" });
+  });
+});
+
+describe("tombstones in one push", () => {
+  it("names only the valid ids in that request", () => {
+    expect(
+      tombstoneIdsForPush({
+        deletions: [{ id: "del" }],
+        texts: [{ id: "text" }, { id: "x".repeat(65) }],
+        lookups: [{ id: "text" }],
+        contexts: [{ id: "" }],
+        lookupUpdates: [{ id: "look" }],
+        titleUpdates: [{ id: "title" }],
+      }),
+    ).toEqual(["del", "text", "look", "title"]);
+  });
+});
+
+describe("delete one row", () => {
+  it("rejects a missing or overlong id and a kind that is not text or lookup", () => {
+    expect(syncDeleteRequest("text", null)).toEqual({
+      ok: false,
+      status: 400,
+      error: "Missing id",
+    });
+    expect(syncDeleteRequest("text", "x".repeat(65))).toEqual({
+      ok: false,
+      status: 400,
+      error: "Missing id",
+    });
+    expect(syncDeleteRequest("context", "ok-id")).toEqual({
+      ok: false,
+      status: 400,
+      error: "Invalid kind",
+    });
+    expect(syncDeleteRequest(null, "ok-id")).toEqual({
+      ok: true,
+      kind: "text",
+      id: "ok-id",
+    });
   });
 });

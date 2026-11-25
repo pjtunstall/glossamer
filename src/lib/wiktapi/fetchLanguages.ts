@@ -1,8 +1,10 @@
-import { LOOKUP_FETCH_TIMEOUT_MS } from "@/lib/config";
+import { LANGUAGE_LIST_TTL_MS, LOOKUP_FETCH_TIMEOUT_MS, WIKTAPI_MAX_BODY_BYTES } from "@/lib/config";
 import { labelLanguage } from "@/lib/languages/label";
 import { fetchWithDeadline, isTimeoutError } from "@/lib/net/fetchWithDeadline";
 import type { LanguageOption } from "@/lib/languages/types";
+import { createLanguageCache } from "./languageCache";
 import { acquireWiktapiSlot } from "./rateLimit";
+import { readCappedJson } from "./readBody";
 import {
   WIKTAPI_USER_AGENT,
   WiktapiError,
@@ -21,11 +23,12 @@ type RawLanguage = {
 function isPlausibleCode(code: string): boolean {
   if (!CODE_PATTERN.test(code)) return false;
   if (SKIP_CODES.has(code)) return false;
-  // Reject Cyrillic or other non-Latin codes from bad dump rows.
   return /^[a-z0-9-]+$/i.test(code);
 }
 
-export async function fetchLanguageOptions(): Promise<LanguageOption[]> {
+export async function loadLanguageOptions(
+  fetchImpl: typeof fetch = fetch,
+): Promise<LanguageOption[]> {
   await acquireWiktapiSlot();
 
   const url = `${wiktapiBaseUrl()}/v1/languages`;
@@ -35,6 +38,7 @@ export async function fetchLanguageOptions(): Promise<LanguageOption[]> {
     upstream = await fetchWithDeadline(
       url,
       {
+        redirect: "error",
         headers: {
           Accept: "application/json",
           "User-Agent": WIKTAPI_USER_AGENT,
@@ -42,11 +46,18 @@ export async function fetchLanguageOptions(): Promise<LanguageOption[]> {
         next: { revalidate: 86_400 },
       },
       LOOKUP_FETCH_TIMEOUT_MS,
+      fetchImpl,
     );
   } catch (error) {
+    if (error instanceof WiktapiError) throw error;
     if (isTimeoutError(error)) {
       throw new WiktapiError("Timed out waiting for Wiktapi", 504);
     }
+    throw new WiktapiError("Failed to reach Wiktapi", 502);
+  }
+
+  if (upstream.status >= 300 && upstream.status < 400) {
+    await upstream.body?.cancel();
     throw new WiktapiError("Failed to reach Wiktapi", 502);
   }
 
@@ -57,7 +68,7 @@ export async function fetchLanguageOptions(): Promise<LanguageOption[]> {
     );
   }
 
-  const raw: unknown = await upstream.json();
+  const raw = await readCappedJson(upstream, WIKTAPI_MAX_BODY_BYTES);
   if (
     raw === null ||
     typeof raw !== "object" ||
@@ -81,6 +92,16 @@ export async function fetchLanguageOptions(): Promise<LanguageOption[]> {
     });
   }
 
-  // Upstream is frequency-sorted; keep that order after filtering.
   return options;
+}
+
+const languageCache = createLanguageCache({
+  ttlMs: LANGUAGE_LIST_TTL_MS,
+  now: () => Date.now(),
+  load: () => loadLanguageOptions(),
+});
+
+/** Language list for this process. A fresh list does not take a Wiktapi token. */
+export function fetchLanguageOptions(): Promise<LanguageOption[]> {
+  return languageCache.get();
 }

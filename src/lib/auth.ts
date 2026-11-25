@@ -1,8 +1,13 @@
+import { SESSION_FRESH_AGE_SECONDS } from "@/lib/config";
+import { withoutOAuthTokens } from "@/lib/authTokens";
+import { assertProductionAuthUrl } from "@/lib/authUrl";
 import { getSql } from "@/lib/server/postgres";
 import * as schema from "@/lib/server/schema";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { betterAuth } from "better-auth";
 import { nextCookies } from "better-auth/next-js";
+
+assertProductionAuthUrl(process.env);
 
 function optionalSocial(
   idKey: string,
@@ -29,6 +34,19 @@ export const auth = betterAuth({
   socialProviders: {
     ...(github ? { github } : {}),
     ...(google ? { google } : {}),
+  },
+  session: {
+    freshAge: SESSION_FRESH_AGE_SECONDS,
+  },
+  databaseHooks: {
+    account: {
+      create: {
+        before: async (account) => ({ data: withoutOAuthTokens(account) }),
+      },
+      update: {
+        before: async (account) => ({ data: withoutOAuthTokens(account) }),
+      },
+    },
   },
   user: {
     deleteUser: {

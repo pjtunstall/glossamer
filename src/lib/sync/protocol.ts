@@ -1,4 +1,5 @@
 import { allocateUniqueTitle } from "@/lib/db/titles";
+import { isValidId } from "@/lib/validateLimits";
 
 export type RowKind = "text" | "lookup" | "context";
 
@@ -181,4 +182,48 @@ export function decideGuestRow<T extends { id: string }>(
   while (takenIds.has(id)) id = mintId();
   takenIds.add(id);
   return { action: "reassign", row: { ...guest, id } };
+}
+
+export function syncDeleteRequest(
+  kind: string | null,
+  id: string | null,
+):
+  | { ok: true; kind: "text" | "lookup"; id: string }
+  | { ok: false; status: 400; error: string } {
+  const trimmedId = id?.trim() ?? "";
+  if (!isValidId(trimmedId)) {
+    return { ok: false, status: 400, error: "Missing id" };
+  }
+  const trimmedKind = kind?.trim() || "text";
+  if (trimmedKind !== "text" && trimmedKind !== "lookup") {
+    return { ok: false, status: 400, error: "Invalid kind" };
+  }
+  return { ok: true, kind: trimmedKind, id: trimmedId };
+}
+
+function addValidId(ids: Set<string>, value: unknown): void {
+  if (isValidId(value)) ids.add(value);
+}
+
+/** Ids in this push that a tombstone could suppress. Invalid ids are omitted. */
+export function tombstoneIdsForPush(body: {
+  deletions?: readonly { id?: unknown }[] | null;
+  texts?: readonly { id?: unknown }[] | null;
+  lookups?: readonly { id?: unknown }[] | null;
+  contexts?: readonly { id?: unknown }[] | null;
+  lookupUpdates?: readonly { id?: unknown }[] | null;
+  titleUpdates?: readonly { id?: unknown }[] | null;
+}): string[] {
+  const ids = new Set<string>();
+  for (const list of [
+    body.deletions,
+    body.texts,
+    body.lookups,
+    body.contexts,
+    body.lookupUpdates,
+    body.titleUpdates,
+  ]) {
+    for (const row of list ?? []) addValidId(ids, row?.id);
+  }
+  return [...ids];
 }

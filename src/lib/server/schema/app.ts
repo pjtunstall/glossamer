@@ -65,7 +65,8 @@ export const preferences = pgTable(
 /**
  * Ids the user has deleted. Kept so a later insert of the same id cannot
  * restore the row, and so other devices can delete it. Absence from a pull
- * is not a delete.
+ * is not a delete. At most 30,000 rows per user (`MAX_DELETIONS`). A further
+ * insert drops the oldest tombstone first (`drizzle/0007_deletion_cap.sql`).
  */
 export const deletions = pgTable(
   "deletions",

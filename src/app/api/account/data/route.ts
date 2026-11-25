@@ -14,7 +14,10 @@ import { NextResponse } from "next/server";
 export async function DELETE(): Promise<Response> {
   const userId = await getSessionUserId();
   if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return NextResponse.json(
+      { error: "Unauthorized" },
+      { status: 401, headers: { "Cache-Control": "private, no-store" } },
+    );
   }
 
   const db = getSql();
@@ -26,5 +29,8 @@ export async function DELETE(): Promise<Response> {
     await tx.delete(deletions).where(eq(deletions.userId, userId));
   });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json(
+    { ok: true },
+    { headers: { "Cache-Control": "private, no-store" } },
+  );
 }
