@@ -144,9 +144,13 @@ export function AppShell({ oauth }: AppShellProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [showLegal, setShowLegal] = useState(false);
+  /** Portrait only: definitions drawer open. Landscape always shows both panels. */
+  const [defsOpen, setDefsOpen] = useState(false);
   const [storageNote, setStorageNote] = useState<string | null>(null);
 
   const choosingLanguage = showForm;
+  // Keep the language list reachable while pasting a text on portrait.
+  const defsVisible = defsOpen || choosingLanguage;
   const { languages, matches, loadError, findByCode } =
     useLanguages(languageQuery);
 
@@ -557,6 +561,7 @@ export function AppShell({ oauth }: AppShellProps) {
       word.length,
     );
 
+    setDefsOpen(true);
     setLastClicked(word);
     setLastSentence(sentence);
     setTryAlternativeSeed(null);
@@ -1018,6 +1023,35 @@ export function AppShell({ oauth }: AppShellProps) {
         <div className="header-actions">
           <button
             type="button"
+            className="btn btn--quiet header-info header-defs-toggle"
+            aria-pressed={defsVisible}
+            aria-controls="definitions-panel"
+            aria-label={
+              defsVisible ? "Hide definitions" : "Show definitions"
+            }
+            onClick={() => setDefsOpen((open) => !open)}
+          >
+            <span className="header-info__glyph" aria-hidden="true">
+              <svg
+                className="header-defs-toggle__icon"
+                viewBox="0 0 16 16"
+                width="12"
+                height="12"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.35"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M8 3.5v9.25" />
+                <path d="M8 3.5C6.2 2.6 3.8 2.7 2.5 3.4v8.3c1.5-.8 3.8-.9 5.5.1" />
+                <path d="M8 3.5c1.8-.9 4.2-.8 5.5-.1v8.3c-1.5-.8-3.8-.9-5.5.1" />
+              </svg>
+            </span>
+          </button>
+          <button
+            type="button"
             className="btn btn--quiet header-info"
             aria-pressed={showInfo}
             aria-label={showInfo ? "Close info" : "About Glossamer"}
@@ -1198,8 +1232,28 @@ export function AppShell({ oauth }: AppShellProps) {
         </p>
       ) : null}
 
-      <div className="panels">
-        <section className="panel panel--definition" aria-label="Definitions">
+      <div
+        className={
+          defsVisible ? "panels" : "panels panels--defs-closed"
+        }
+      >
+        <section
+          id="definitions-panel"
+          className="panel panel--definition"
+          aria-label="Definitions"
+        >
+          {!choosingLanguage ? (
+            <div className="panel-defs__toolbar">
+              <button
+                type="button"
+                className="btn btn--quiet info-panel__close panel-defs__close"
+                aria-label="Hide definitions"
+                onClick={() => setDefsOpen(false)}
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </div>
+          ) : null}
           <div className="panel__body">
             {choosingLanguage ? (
               <div className="language-panel">

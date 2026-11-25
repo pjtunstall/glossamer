@@ -35,7 +35,7 @@ All tunable values live in one config file.
 The layout depends on the window shape. Both layouts have a button to log in, register or log out.
 
 - **Landscape:** definition panel on the left, reader panel on the right.
-- **Portrait:** definition panel on top, reader panel below.
+- **Portrait:** reader on top; definitions below, hidden by default. A header control (left of Info) toggles definitions; clicking a word opens them. The definitions panel has its own close control.
 
 **Reader panel:** the current page of the source text, with previous/next page controls, and a way to switch between saved texts, paste a new one, or remove a saved text. Removing a text deletes only that text from the browser (and from the server if it was synced); lookup history and context sentences for its language are left alone. Each text has a language. When pasting, the storage hint reflects whether the user is logged in: guests are told the text stays in the browser; signed-in users are told it is saved to the account (still capped at `MAX_TEXT_CHARS`).
 
