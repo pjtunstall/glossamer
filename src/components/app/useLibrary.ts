@@ -1,0 +1,452 @@
+"use client";
+
+import { useSession } from "@/lib/auth-client";
+import { MAX_TEXT_CHARS } from "@/lib/config";
+import { charLength } from "@/lib/charLength";
+import { clearSyncErrors, hasParkedRows } from "@/lib/db/unsynced";
+import { listLookupsForLanguage } from "@/lib/db/lookups";
+import { countGuestData, guestHasData, type GuestDataCounts } from "@/lib/db/mergeGuest";
+import { getActiveUserId, getDb, setDbUser } from "@/lib/db/schema";
+import { captureScope, scopeWritable, type DbScope } from "@/lib/db/scope";
+import {
+  LIBRARY_CHANNEL,
+  acceptsLibrarySignal,
+  announceLibraryChange,
+  libraryTabId,
+  type LibrarySignal,
+} from "@/lib/db/tabSignal";
+import { deleteText, listTexts, saveText, truncateTitle } from "@/lib/db/texts";
+import type { TextRow } from "@/lib/db/types";
+import { textTooLongMessage } from "@/lib/limitMessages";
+import { clearDefineCache } from "@/lib/lookup/fetchDefine";
+import {
+  editPreferences,
+  readPreferences,
+  type LocalPreferences,
+} from "@/lib/preferences";
+import {
+  currentSyncHold,
+  holdSync,
+  releaseSyncHold,
+  syncAcceptsNewWork,
+} from "@/lib/sync/epoch";
+import { enqueueAccountWork } from "@/lib/sync/queue";
+import { runAccountSync } from "@/lib/sync/runSync";
+import { paginateText } from "@/lib/text/paginate";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type RefObject,
+} from "react";
+import type { ChromeApi } from "./useChrome";
+import { useDraft } from "./useDraft";
+import type { StorageNoteApi } from "./useStorageNote";
+
+export type RemoteLibrarySink = {
+  onTextMissing: () => void;
+  onHistory: (rows: Awaited<ReturnType<typeof listLookupsForLanguage>>) => void;
+};
+
+type UseLibraryOptions = {
+  note: StorageNoteApi;
+  chrome: ChromeApi;
+  remoteLibrary: RefObject<RemoteLibrarySink | null>;
+};
+
+export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
+  const { data: session, isPending: sessionPending } = useSession();
+  const previousUserIdRef = useRef<string | null | undefined>(undefined);
+  const activeIdRef = useRef<string | null>(null);
+  const showFormRef = useRef(true);
+  const loginPrefSnapshotRef = useRef<LocalPreferences | null>(null);
+
+  const initialPrefs = useMemo(() => readPreferences(), []);
+
+  const [ready, setReady] = useState(false);
+  const [texts, setTexts] = useState<TextRow[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [showForm, setShowForm] = useState(true);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [highlighting, setHighlighting] = useState(initialPrefs.highlighting);
+  const [showLoginSyncPrompt, setShowLoginSyncPrompt] = useState(false);
+  const [loginGuestCounts, setLoginGuestCounts] =
+    useState<GuestDataCounts | null>(null);
+  const [showRemoveTextPrompt, setShowRemoveTextPrompt] = useState(false);
+
+  const draft = useDraft({
+    initialPrefs,
+    onLanguageCommitted() {
+      if (session?.user && syncAcceptsNewWork()) void performSync(true);
+    },
+  });
+
+  const activeText = texts.find((text) => text.id === activeId) ?? null;
+
+  const pages = useMemo(() => {
+    if (!activeText) return [];
+    return paginateText(activeText.content, activeText.language);
+  }, [activeText]);
+
+  const [pagedTextId, setPagedTextId] = useState(activeId);
+
+  const currentPage = pages[pageIndex] ?? null;
+  const isLoggedIn = Boolean(session?.user);
+
+  function applyPreferencesToUi(prefs: LocalPreferences, forceDraft = false) {
+    setHighlighting(prefs.highlighting);
+    draft.applyLanguage(prefs, forceDraft || !showFormRef.current);
+  }
+
+  async function reloadTextsFromDb(db: DbScope["db"], userId: string | null) {
+    const rows = await listTexts(db);
+    if (getActiveUserId() !== userId) return;
+    setTexts(rows);
+    setActiveId((current) => {
+      if (current && rows.some((row) => row.id === current)) return current;
+      if (rows.length > 0) return rows[rows.length - 1]!.id;
+      return null;
+    });
+    if (rows.length === 0) setShowForm(true);
+  }
+
+  /** Apply one sync. Caller must already be on the account queue, or be the queue. */
+  async function syncNow(quiet: boolean, scope: DbScope): Promise<void> {
+    if (!scope.userId || getActiveUserId() !== scope.userId) return;
+    const result = await runAccountSync(scope.db, scope.epoch);
+    if (result.aborted || getActiveUserId() !== scope.userId) return;
+    announceLibraryChange(scope.userId);
+    applyPreferencesToUi(readPreferences());
+    await reloadTextsFromDb(scope.db, scope.userId);
+    if (result.limitError && result.error) {
+      note.showParkedNote(result.error);
+      return;
+    }
+    if (result.parkedNote) {
+      note.showParkedNote(result.parkedNote);
+      return;
+    }
+    if (result.ok && result.pullFailed) {
+      note.setStorageNote(
+        "Could not download account data. Local changes were still uploaded.",
+      );
+      return;
+    }
+    if (!result.ok) {
+      if (!quiet) note.setStorageNote(result.error ?? "Sync failed.");
+      return;
+    }
+    if (
+      !quiet &&
+      (result.pulled.texts > 0 ||
+        result.pulled.lookups > 0 ||
+        result.pulled.contexts > 0)
+    ) {
+      note.setStorageNote(
+        `Synced from account: ${result.pulled.texts} texts, ${result.pulled.lookups} lookups, ${result.pulled.contexts} contexts.`,
+      );
+    }
+  }
+
+  async function releaseParkedNote(db: DbScope["db"]) {
+    if (!note.noteRetryRef.current) return;
+    if (await hasParkedRows(db)) return;
+    note.setStorageNote(null);
+  }
+
+  async function retryParked() {
+    const scope = captureScope();
+    note.setStorageNote(null);
+    await enqueueAccountWork(async () => {
+      if (!scopeWritable(scope)) return;
+      await clearSyncErrors(scope.db);
+      if (scope.userId) await syncNow(false, scope);
+    });
+  }
+
+  function performSync(quiet = false): Promise<void> {
+    if (!syncAcceptsNewWork()) return Promise.resolve();
+    const scope = captureScope();
+    if (!scope.userId) return Promise.resolve();
+    return enqueueAccountWork(() => syncNow(quiet, scope));
+  }
+
+  function toggleHighlighting() {
+    const next = !highlighting;
+    setHighlighting(next);
+    editPreferences({ highlighting: next });
+    if (session?.user && syncAcceptsNewWork()) void performSync(true);
+  }
+
+  function startNewText() {
+    draft.resetDraft();
+    chrome.closeReaderNotices();
+    chrome.setShowWordSearch(false);
+    setShowForm(true);
+  }
+
+  function cancelDraft() {
+    setShowForm(false);
+    draft.setLanguageQuery("");
+    draft.setFormError(null);
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const content = draft.draftContent.trim();
+    if (!content || !draft.draftLanguage) return;
+
+    const contentChars = charLength(content);
+    if (contentChars > MAX_TEXT_CHARS) {
+      draft.setFormError(textTooLongMessage(contentChars));
+      return;
+    }
+
+    const saved: TextRow = {
+      id: crypto.randomUUID(),
+      title: truncateTitle(draft.draftTitle.trim()),
+      language: draft.draftLanguage,
+      languageLabel: draft.draftLanguageLabel,
+      content,
+      created_at: Date.now(),
+      synced_at: "",
+    };
+
+    const scope = captureScope();
+    let stored = saved;
+    try {
+      const result = await saveText(scope.db, saved);
+      if (!result.ok) {
+        draft.setFormError(result.error.message);
+        return;
+      }
+      stored = result.text;
+      announceLibraryChange(scope.userId);
+    } catch {
+      draft.setFormError("Could not save the text in this browser.");
+      return;
+    }
+
+    editPreferences({
+      language: draft.draftLanguage,
+      languageLabel: draft.draftLanguageLabel,
+    });
+    setTexts((current) => [...current, stored]);
+    setActiveId(stored.id);
+    chrome.closeReaderNotices();
+    setShowForm(false);
+    draft.resetDraft();
+
+    if (
+      scope.userId &&
+      getActiveUserId() === scope.userId &&
+      syncAcceptsNewWork()
+    ) {
+      await performSync(true);
+    }
+  }
+
+  async function confirmRemoveActiveText() {
+    setShowRemoveTextPrompt(false);
+    if (!activeId) return;
+    const id = activeId;
+    const scope = captureScope();
+    try {
+      await deleteText(scope.db, id);
+      announceLibraryChange(scope.userId);
+      await releaseParkedNote(scope.db);
+      if (
+        scope.userId &&
+        getActiveUserId() === scope.userId &&
+        syncAcceptsNewWork()
+      ) {
+        void performSync(true);
+      }
+    } catch {
+      // Still drop from UI if the row is already gone.
+    }
+    const remaining = texts.filter((text) => text.id !== id);
+    setTexts(remaining);
+    if (remaining.length === 0) {
+      setActiveId(null);
+      startNewText();
+    } else {
+      setActiveId(remaining[remaining.length - 1]!.id);
+      setShowForm(false);
+    }
+  }
+
+  useEffect(() => {
+    if (sessionPending) return;
+
+    let cancelled = false;
+    const userId = session?.user?.id ?? null;
+    const previousUserId = previousUserIdRef.current;
+    const justLoggedIn = Boolean(userId && userId !== previousUserId);
+
+    const userChanged = userId !== previousUserId;
+    if (userChanged) clearDefineCache();
+
+    async function load() {
+      try {
+        // Hold before the first await so "online" cannot sync before the choice.
+        if (justLoggedIn && userId) holdSync("login-choice");
+        setDbUser(userId);
+        const db = captureScope().db;
+
+        const rows = await listTexts(db);
+        if (cancelled || getActiveUserId() !== userId) return;
+        previousUserIdRef.current = userId;
+        setTexts(rows);
+        if (userChanged) {
+          if (rows.length > 0) {
+            setActiveId(rows[rows.length - 1]!.id);
+            setShowForm(false);
+          } else {
+            setActiveId(null);
+            setShowForm(true);
+          }
+        } else {
+          setActiveId((current) => {
+            if (current && rows.some((row) => row.id === current)) return current;
+            if (rows.length > 0) return rows[rows.length - 1]!.id;
+            return null;
+          });
+          if (rows.length === 0) setShowForm(true);
+        }
+
+        const prefs = readPreferences();
+        setHighlighting(prefs.highlighting);
+
+        if (justLoggedIn && userId) {
+          const guestData = await guestHasData();
+          if (cancelled || getActiveUserId() !== userId) return;
+          if (guestData) {
+            // One-time choice: bring guest rows into the account, or discard.
+            loginPrefSnapshotRef.current = readPreferences();
+            setLoginGuestCounts(await countGuestData());
+            setShowLoginSyncPrompt(true);
+          } else {
+            if (currentSyncHold() === "login-choice") releaseSyncHold();
+            await performSync(true);
+          }
+        } else if (userId) {
+          void performSync(true);
+        }
+      } catch {
+        if (!cancelled) {
+          note.setStorageNote(
+            "Browser storage is unavailable — texts won’t persist across reloads.",
+          );
+        }
+      } finally {
+        if (!cancelled) setReady(true);
+      }
+    }
+
+    void load();
+    return () => {
+      cancelled = true;
+    };
+    // Re-run on auth identity only. performSync reads the latest scope when it runs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionPending, session?.user?.id]);
+
+  useEffect(() => {
+    function onOnline() {
+      if (session?.user && syncAcceptsNewWork()) void performSync(true);
+    }
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.user?.id]);
+
+  useEffect(() => {
+    showFormRef.current = showForm;
+  }, [showForm]);
+
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(LIBRARY_CHANNEL);
+    channel.onmessage = (event: MessageEvent<LibrarySignal>) => {
+      if (!acceptsLibrarySignal(getActiveUserId(), libraryTabId(), event.data)) {
+        return;
+      }
+      const userId = getActiveUserId();
+      const db = getDb();
+      void (async () => {
+        await reloadTextsFromDb(db, userId);
+        if (getActiveUserId() !== userId) return;
+        const rows = await listTexts(db);
+        const open = rows.find((row) => row.id === activeIdRef.current);
+        const sink = remoteLibrary.current;
+        if (!open) {
+          sink?.onTextMissing();
+          return;
+        }
+        const historyRows = await listLookupsForLanguage(db, open.language);
+        if (getActiveUserId() !== userId) return;
+        sink?.onHistory(historyRows);
+      })();
+    };
+    return () => channel.close();
+    // The sink is read from the ref when a message arrives. reloadTextsFromDb only writes state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (activeId !== pagedTextId) {
+    setPagedTextId(activeId);
+    setPageIndex(0);
+  } else if (pages.length > 0 && pageIndex >= pages.length) {
+    setPageIndex(pages.length - 1);
+  }
+
+  return {
+    ready,
+    sessionPending,
+    isLoggedIn,
+    texts,
+    setTexts,
+    activeId,
+    setActiveId,
+    showForm,
+    setShowForm,
+    activeText,
+    pages,
+    pageIndex,
+    setPageIndex,
+    currentPage,
+    highlighting,
+    toggleHighlighting,
+    storageNote: note.storageNote,
+    noteRetry: note.noteRetry,
+    setStorageNote: note.setStorageNote,
+    retryParked,
+    showLoginSyncPrompt,
+    setShowLoginSyncPrompt,
+    loginGuestCounts,
+    setLoginGuestCounts,
+    loginPrefSnapshotRef,
+    activeIdRef,
+    showRemoveTextPrompt,
+    setShowRemoveTextPrompt,
+    startNewText,
+    cancelDraft,
+    confirmRemoveActiveText,
+    handleSubmit,
+    reloadTextsFromDb,
+    syncNow,
+    applyPreferencesToUi,
+    performSync,
+    releaseParkedNote,
+    draft,
+  };
+}
+
+export type LibraryModel = ReturnType<typeof useLibrary>;

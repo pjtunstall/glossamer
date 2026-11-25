@@ -1,0 +1,1625 @@
+openapi: 3.1.0
+info:
+  title: Glossamer API
+  version: 0.1.0
+  description: |
+    HTTP API for Glossamer, a reading app that looks up English Wiktionary
+    definitions and, when the user is signed in, stores texts, lookups, and
+    context sentences on the server.
+
+    The browser calls these routes on the same origin. It does not call
+    Wiktapi itself. Definitions and the language list are proxied, trimmed,
+    and cached here. Account rows are stored in Postgres and addressed only
+    by the signed-in user.
+
+    Every response sends `Content-Security-Policy: frame-ancestors 'none'`,
+    `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and
+    `Referrer-Policy: no-referrer`. Production responses also send
+    `Strict-Transport-Security: max-age=63072000; includeSubDomains`.
+
+    Length limits count Unicode code points. A session is the Better Auth
+    cookie (`better-auth.session_token`, or
+    `__Secure-better-auth.session_token` in production). State-changing
+    requests are same-origin and send that cookie. This app does not add a
+    separate CSRF token.
+
+    `/api/auth/*` is Better Auth. Email and password sign-in is not
+    configured. GitHub and Google are registered only when that provider's
+    client id and secret are set. The auth operations below are the ones
+    this app uses. Other Better Auth routes are still mounted on the
+    catch-all.
+servers:
+  - url: /
+    description: The Glossamer origin
+tags:
+  - name: Dictionary
+    description: Public proxies of the English Wiktionary edition (`en`).
+  - name: Sync
+    description: Account storage for the signed-in user. One page per pull; one batch per push.
+  - name: Account
+    description: Account data that is not the auth user.
+  - name: Auth
+    description: Better Auth session, OAuth, and account deletion.
+
+paths:
+  /api/define:
+    get:
+      tags: [Dictionary]
+      operationId: defineWord
+      summary: Look up one word
+      description: |
+        Fetches one English Wiktionary headword from Wiktapi and returns a
+        trimmed entry. `lang` omitted, blank, or `?` searches every language.
+        An unknown word is `404` with an empty `entries` array.
+
+        A hit is cached publicly for a day (`s-maxage=86400`,
+        `stale-while-revalidate=604800`). A miss and every error use
+        `Cache-Control: no-store`.
+
+        Outbound Wiktapi calls share a process-local token bucket (30 per
+        minute, burst 8, wait up to 5 seconds). A caller past the burst, or
+        one that waits out the window, receives `429`.
+      parameters:
+        - name: word
+          in: query
+          required: true
+          description: Headword. Trimmed. Required and at most 500 code points.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 500
+          example: run
+        - name: lang
+          in: query
+          required: false
+          description: |
+            Wiktionary language code. Omit, leave blank, or pass `?` to
+            include every language. Any other value is at most 32 code points.
+          schema:
+            type: string
+            maxLength: 32
+          example: en
+      responses:
+        "200":
+          description: At least one trimmed entry.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: public, s-maxage=86400, stale-while-revalidate=604800
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrimmedWord"
+              example:
+                word: run
+                edition: en
+                entries:
+                  - pos: verb
+                    lang: English
+                    lang_code: en
+                    senses:
+                      - glosses: ["To move quickly on foot."]
+                        tags: ["intransitive"]
+                    sounds:
+                      - ipa: /ɹʌn/
+                    forms:
+                      - form: ran
+                        tags: ["past"]
+        "400":
+          description: Missing word, word longer than 500 code points, or language code longer than 32.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                missing:
+                  value:
+                    error: Query param `word` is required.
+                word:
+                  value:
+                    error: That word is too long to look up.
+                lang:
+                  value:
+                    error: That language code is too long.
+        "404":
+          description: Wiktapi has no entry. The body is a trimmed word with `entries` empty, not an error object.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TrimmedWord"
+              example:
+                word: run
+                edition: en
+                entries: []
+        "429":
+          description: This server's Wiktapi bucket is exhausted, or Wiktapi itself returned 429.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                local:
+                  value:
+                    error: Glossamer is sending lookups too quickly. Try again in a moment.
+                upstream:
+                  value:
+                    error: Wiktapi rate limit exceeded
+        "502":
+          description: |
+            Wiktapi could not be used. Covers an unreachable host, a redirect,
+            a 5xx from Wiktapi, a body over 8 MiB, or a response this server
+            does not understand. A 4xx from Wiktapi other than 404 or 429 is
+            forwarded with that status.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                unreachable:
+                  value:
+                    error: Failed to reach Wiktapi
+                shape:
+                  value:
+                    error: Unexpected Wiktapi response shape
+                large:
+                  value:
+                    error: Wiktapi response was too large
+        "504":
+          description: The Wiktapi request timed out.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: Timed out waiting for Wiktapi
+        "500":
+          description: "`WIKTAPI_BASE_URL` is unset, or the failure was not a Wiktapi error."
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                config:
+                  value:
+                    error: WIKTAPI_BASE_URL is not configured
+                unexpected:
+                  value:
+                    error: Unexpected error fetching definition.
+
+  /api/languages:
+    get:
+      tags: [Dictionary]
+      operationId: listLanguages
+      summary: List Wiktionary languages
+      description: |
+        Returns language codes this process will accept for a lookup.
+        Codes that are not plausible Wiktionary codes, or that have no
+        entries, are dropped. The synthetic "Any" choice (`?`) is not in
+        this list; the client adds it.
+
+        A list already held by this process is served without another
+        Wiktapi request (kept for 24 hours). A fresh fetch uses the same
+        token bucket as `/api/define`. A hit uses the public day-long
+        cache. Errors use `Cache-Control: no-store`.
+      responses:
+        "200":
+          description: Language options, unordered relative to the picker UI.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: public, s-maxage=86400, stale-while-revalidate=604800
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LanguageList"
+              example:
+                languages:
+                  - code: en
+                    label: English
+                    entryCount: 1000000
+                  - code: la
+                    label: Latin
+                    entryCount: 50000
+        "429":
+          description: The Wiktapi token bucket refused this fetch.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: Glossamer is sending lookups too quickly. Try again in a moment.
+        "502":
+          description: Wiktapi could not be used, or its language list was not the expected shape.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                unreachable:
+                  value:
+                    error: Failed to reach Wiktapi
+                shape:
+                  value:
+                    error: Unexpected Wiktapi languages response
+        "504":
+          description: The Wiktapi request timed out.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: Timed out waiting for Wiktapi
+        "500":
+          description: "`WIKTAPI_BASE_URL` is unset, or the failure was not a Wiktapi error."
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: Unexpected error fetching languages.
+
+  /api/sync:
+    get:
+      tags: [Sync]
+      operationId: pullSync
+      summary: Pull one page of account data
+      description: |
+        Returns this user's preferences and one page of texts, lookups,
+        contexts, and tombstones. Each kind is ordered by id (tombstones by
+        kind, then id) and capped at 500 rows. Ask again with the `next`
+        cursor until `page.<kind>.done` is true. A kind left off a page is
+        not a deletion. Tombstones are the deletions.
+
+        Pass `textsDone=1` (and the same for `lookups`, `contexts`,
+        `deletions`) to skip a kind that is already finished. That kind
+        comes back empty with `done: true`.
+
+        `deletionsAfterKind` is applied only when it is `text`, `lookup`,
+        or `context` and `deletionsAfterId` is non-empty. Otherwise the
+        tombstone page starts at the beginning.
+
+        `Cache-Control` is `private, no-store`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: "#/components/parameters/textsAfter"
+        - $ref: "#/components/parameters/lookupsAfter"
+        - $ref: "#/components/parameters/contextsAfter"
+        - $ref: "#/components/parameters/deletionsAfterKind"
+        - $ref: "#/components/parameters/deletionsAfterId"
+        - $ref: "#/components/parameters/textsDone"
+        - $ref: "#/components/parameters/lookupsDone"
+        - $ref: "#/components/parameters/contextsDone"
+        - $ref: "#/components/parameters/deletionsDone"
+      responses:
+        "200":
+          description: One page. Preferences are the full row, or null when this user has none.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncPull"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [Sync]
+      operationId: pushSync
+      summary: Push a batch of account changes
+      description: |
+        Upserts preferences when the client's `updatedAt` is not older than
+        the server row. Inserts texts, lookups, and contexts. Applies
+        deletions, title edits, and lookup upgrades from `not_found` to
+        `found`.
+
+        Each array is read only up to 500 items. Further items are ignored.
+        A row that fails validation or a quota is listed in `rejected` and
+        the rest of the batch is still applied. The response is `200` unless
+        the body is not JSON or there is no session.
+
+        Preferences: a missing server row is inserted. A client `updatedAt`
+        that is missing, unparseable, or older than the server row is
+        rejected (`preferencesStatus: rejected`) and the server row is
+        returned. On accept, `updatedAt` becomes this request's server time.
+        Omitted preferences leave the row unchanged. Missing preference
+        fields are coerced: language `?`, highlighting `false`.
+
+        Texts, lookups, and contexts are inserted with
+        `ON CONFLICT DO NOTHING`. An id that already exists is accepted and
+        not overwritten. An id that already has a tombstone is suppressed;
+        the client should drop that local row. A context whose sentence is
+        already stored under another id is settled: drop `droppedId` and
+        keep `canonicalId`.
+
+        Over-long titles, language codes, labels, surfaces, lemmas,
+        sentences, editions, and chain entries are truncated to the schema
+        maxima. Content over 20,000 code points is rejected. Empty required
+        fields are rejected. Title updates and lookup updates with an
+        invalid id are skipped and do not appear in `rejected`.
+
+        Per user: about 20 MB of texts (estimated as the sum of title,
+        language, label, and content code points, times 2), 10,000 lookups,
+        and 10,000 contexts. A new row past a cap is rejected. Older rows
+        stay. Tombstones are capped at 30,000; a further delete drops the
+        oldest tombstone.
+
+        `Cache-Control` is `private, no-store`.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SyncPush"
+      responses:
+        "200":
+          description: The batch was processed. Inspect `rejected`, `suppressed`, and `settled`.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncPushResult"
+        "400":
+          description: The body is not JSON.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: Invalid JSON
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    delete:
+      tags: [Sync]
+      operationId: deleteSyncRow
+      summary: Delete one text or lookup
+      description: |
+        Deletes one text or one lookup for this user and writes a tombstone.
+        `kind` defaults to `text` when it is omitted or blank. `context` is
+        not accepted here; context deletions go through `POST /api/sync`.
+
+        A missing, blank, or over-long id is `400` and writes nothing. A
+        kind other than `text` or `lookup` is `400` and writes nothing.
+        Deleting an id that is already gone still records the tombstone.
+
+        `Cache-Control` is `private, no-store`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: "`text` (default) or `lookup`."
+          schema:
+            type: string
+            enum: [text, lookup]
+            default: text
+        - name: id
+          in: query
+          required: true
+          description: Client-generated row id. Trimmed. 1 to 64 code points.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+      responses:
+        "200":
+          description: The row was deleted, or was already absent, and the tombstone was stored.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ok"
+        "400":
+          description: The id is missing or too long, or `kind` is not `text` or `lookup`.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                id:
+                  value:
+                    error: Missing id
+                kind:
+                  value:
+                    error: Invalid kind
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/account/data:
+    delete:
+      tags: [Account]
+      operationId: deleteAccountData
+      summary: Delete this user's app data
+      description: |
+        Deletes this user's preferences, texts, lookups, contexts, and
+        tombstones. Does not delete the Better Auth user. The session stays.
+
+        `Cache-Control` is `private, no-store`.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: App rows for this user were deleted.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Ok"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/auth/sign-in/social:
+    post:
+      tags: [Auth]
+      operationId: signInSocial
+      summary: Start GitHub or Google sign-in
+      description: |
+        Starts OAuth for a provider registered in this deployment. The app
+        sends `provider` and `callbackURL`. On success the JSON body
+        contains the provider URL. Unless `disableRedirect` is true, the
+        response also sets `Location` to that URL and `redirect` is true.
+        The status stays 200.
+
+        A provider that is not configured is rejected by Better Auth.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SocialSignIn"
+            example:
+              provider: github
+              callbackURL: /
+      responses:
+        "200":
+          description: Provider authorization URL.
+          headers:
+            Location:
+              description: Present when `redirect` is true.
+              schema:
+                type: string
+                format: uri
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SocialSignInResult"
+        "400":
+          description: The provider is unknown or not configured, or the body failed validation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthError"
+        "401":
+          description: Better Auth rejected the request origin.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthError"
+
+  /api/auth/callback/{id}:
+    get:
+      tags: [Auth]
+      operationId: oauthCallback
+      summary: Finish an OAuth sign-in
+      description: |
+        Provider redirect target. On success, sets the session cookie and
+        redirects to the `callbackURL` stored in the OAuth state. On failure,
+        redirects to the Better Auth error page (`/api/auth/error`) or the
+        `errorCallbackURL` from the sign-in request.
+
+        A `POST` to this path is turned into a redirect to the same path
+        with the body copied onto the query string.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Provider id, `github` or `google`.
+          schema:
+            type: string
+            enum: [github, google]
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          description: Required for a normal callback. Missing state redirects to the error page.
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error_description
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "302":
+          description: Redirect to the app, or to the auth error page.
+          headers:
+            Location:
+              schema:
+                type: string
+            Set-Cookie:
+              description: Session cookie on success.
+              schema:
+                type: string
+
+  /api/auth/get-session:
+    get:
+      tags: [Auth]
+      operationId: getSession
+      summary: Read the current session
+      description: |
+        Returns the session and user, or JSON `null` when no session cookie
+        is present or the session is gone. `Cache-Control` is `no-store`.
+
+        `POST` is not enabled. This app does not defer session refresh, so
+        `POST` responds `405`.
+      security:
+        - {}
+        - sessionCookie: []
+      parameters:
+        - name: disableCookieCache
+          in: query
+          required: false
+          description: Cookie cache is off in this app. The flag is accepted and has no effect.
+          schema:
+            type: boolean
+        - name: disableRefresh
+          in: query
+          required: false
+          description: When true, do not extend the session while reading it.
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: The session, or `null`.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/AuthSession"
+                  - type: "null"
+        "405":
+          description: POST is refused because session refresh is not deferred.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthError"
+
+  /api/auth/sign-out:
+    post:
+      tags: [Auth]
+      operationId: signOut
+      summary: Sign out
+      description: |
+        Deletes the current session and clears the session cookie. Succeeds
+        even when no session is present. GitHub and Google do not use
+        provider logout here, so the body is `{ "success": true }` and there
+        is no `Location` header.
+      security:
+        - {}
+        - sessionCookie: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                callbackURL:
+                  type: string
+                  description: Post-logout redirect. Unused for GitHub and Google.
+                disableRedirect:
+                  type: boolean
+      responses:
+        "200":
+          description: The session cookie is cleared.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+              example:
+                success: true
+
+  /api/auth/delete-user:
+    post:
+      tags: [Auth]
+      operationId: deleteUser
+      summary: Delete the auth user
+      description: |
+        Deletes the Better Auth user. Preferences, texts, lookups, contexts,
+        and tombstones cascade with the user. This app enables deletion and
+        does not send a verification email.
+
+        There is no password account. The call succeeds only while the
+        session is younger than 10 minutes (`SESSION_FRESH_AGE_SECONDS`).
+        An older session receives `400` with code `SESSION_EXPIRED`. The
+        client signs in again before closing the account.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                callbackURL:
+                  type: string
+                  description: Unused. This app deletes immediately and does not email a confirmation link.
+                password:
+                  type: string
+                  description: Unused. Email and password is not configured, so a password does not satisfy the fresh-session check.
+      responses:
+        "200":
+          description: The user was deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, message]
+                properties:
+                  success:
+                    type: boolean
+                    const: true
+                  message:
+                    type: string
+                    const: User deleted
+              example:
+                success: true
+                message: User deleted
+        "400":
+          description: The session is older than 10 minutes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthError"
+              example:
+                message: Session expired. Re-authenticate to perform this action.
+                code: SESSION_EXPIRED
+        "401":
+          description: No session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthError"
+              example:
+                message: Unauthorized
+                code: UNAUTHORIZED
+
+  /api/auth/ok:
+    get:
+      tags: [Auth]
+      operationId: authOk
+      summary: Auth router liveness
+      description: Better Auth's own health check. It does not check the database.
+      responses:
+        "200":
+          description: The auth router handled the request.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+                    const: true
+
+  /api/auth/error:
+    get:
+      tags: [Auth]
+      operationId: authError
+      summary: OAuth error page
+      description: HTML page Better Auth shows after a failed OAuth redirect.
+      parameters:
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: An HTML error page.
+          content:
+            text/html:
+              schema:
+                type: string
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: better-auth.session_token
+      description: |
+        Signed Better Auth session cookie. In production the name is
+        `__Secure-better-auth.session_token`.
+
+  parameters:
+    textsAfter:
+      name: textsAfter
+      in: query
+      description: Return text ids strictly after this id.
+      schema:
+        type: string
+        maxLength: 64
+    lookupsAfter:
+      name: lookupsAfter
+      in: query
+      description: Return lookup ids strictly after this id.
+      schema:
+        type: string
+        maxLength: 64
+    contextsAfter:
+      name: contextsAfter
+      in: query
+      description: Return context ids strictly after this id.
+      schema:
+        type: string
+        maxLength: 64
+    deletionsAfterKind:
+      name: deletionsAfterKind
+      in: query
+      description: Tombstone cursor kind. Applied only with `deletionsAfterId`.
+      schema:
+        type: string
+        enum: [text, lookup, context]
+    deletionsAfterId:
+      name: deletionsAfterId
+      in: query
+      description: Tombstone cursor id. Applied only with a valid `deletionsAfterKind`.
+      schema:
+        type: string
+        maxLength: 64
+    textsDone:
+      name: textsDone
+      in: query
+      description: "`1` skips texts and marks that page done."
+      schema:
+        type: string
+        const: "1"
+    lookupsDone:
+      name: lookupsDone
+      in: query
+      description: "`1` skips lookups and marks that page done."
+      schema:
+        type: string
+        const: "1"
+    contextsDone:
+      name: contextsDone
+      in: query
+      description: "`1` skips contexts and marks that page done."
+      schema:
+        type: string
+        const: "1"
+    deletionsDone:
+      name: deletionsDone
+      in: query
+      description: "`1` skips tombstones and marks that page done."
+      schema:
+        type: string
+        const: "1"
+
+  responses:
+    Unauthorized:
+      description: No session cookie, or the session is not valid.
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: private, no-store
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: Unauthorized
+
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+
+    AuthError:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+        code:
+          type: string
+
+    Ok:
+      type: object
+      additionalProperties: false
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+          const: true
+
+    TrimmedWord:
+      type: object
+      additionalProperties: false
+      required: [word, edition, entries]
+      properties:
+        word:
+          type: string
+        edition:
+          type: string
+          const: en
+          description: Only the English Wiktionary edition is requested.
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/TrimmedEntry"
+
+    TrimmedEntry:
+      type: object
+      additionalProperties: false
+      required: [senses, sounds, forms]
+      properties:
+        pos:
+          type: string
+          description: Part of speech, when Wiktapi sent one.
+        lang:
+          type: string
+        lang_code:
+          type: string
+        senses:
+          type: array
+          items:
+            $ref: "#/components/schemas/TrimmedSense"
+        sounds:
+          type: array
+          items:
+            $ref: "#/components/schemas/TrimmedSound"
+        forms:
+          type: array
+          items:
+            $ref: "#/components/schemas/TrimmedForm"
+
+    TrimmedSense:
+      type: object
+      additionalProperties: false
+      properties:
+        glosses:
+          type: array
+          items:
+            type: string
+        tags:
+          type: array
+          items:
+            type: string
+        form_of:
+          type: array
+          description: Inflection targets. The client may follow one target.
+          items:
+            $ref: "#/components/schemas/FormOfRef"
+        alt_of:
+          type: array
+          items:
+            $ref: "#/components/schemas/FormOfRef"
+        links:
+          type: array
+          description: Pairs of link text and target headword.
+          items:
+            type: array
+            prefixItems:
+              - type: string
+              - type: string
+            minItems: 2
+            maxItems: 2
+        examples:
+          type: array
+          items:
+            $ref: "#/components/schemas/TrimmedExample"
+
+    FormOfRef:
+      type: object
+      additionalProperties: false
+      required: [word]
+      properties:
+        word:
+          type: string
+
+    TrimmedExample:
+      type: object
+      additionalProperties: false
+      properties:
+        text:
+          type: string
+        translation:
+          type: string
+        english:
+          type: string
+        ref:
+          type: string
+        type:
+          type: string
+
+    TrimmedSound:
+      type: object
+      additionalProperties: false
+      properties:
+        ipa:
+          type: string
+        rhymes:
+          type: string
+
+    TrimmedForm:
+      type: object
+      additionalProperties: false
+      required: [form]
+      properties:
+        form:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        source:
+          type: string
+
+    LanguageList:
+      type: object
+      additionalProperties: false
+      required: [languages]
+      properties:
+        languages:
+          type: array
+          items:
+            $ref: "#/components/schemas/LanguageOption"
+
+    LanguageOption:
+      type: object
+      additionalProperties: false
+      required: [code, label, entryCount]
+      properties:
+        code:
+          type: string
+          description: Wiktionary language code.
+          examples: [en, la, ang]
+        label:
+          type: string
+          description: Display name.
+        entryCount:
+          type: integer
+          minimum: 1
+
+    RowId:
+      type: string
+      minLength: 1
+      maxLength: 64
+      description: Client-generated id. UUIDs are 36 characters.
+
+    SyncPreferences:
+      type: object
+      additionalProperties: false
+      required: [language, languageLabel, highlighting, updatedAt]
+      properties:
+        language:
+          type: string
+          maxLength: 32
+          description: Language code. `?` means Any.
+        languageLabel:
+          type: string
+          maxLength: 120
+        highlighting:
+          type: boolean
+        updatedAt:
+          type: string
+          format: date-time
+          description: Server time this row was last written.
+
+    SyncPreferencePush:
+      type: object
+      additionalProperties: false
+      required: [language, languageLabel, highlighting]
+      properties:
+        language:
+          type: string
+          maxLength: 32
+          description: Empty or missing becomes `?`. Longer values are truncated.
+        languageLabel:
+          type: string
+          maxLength: 120
+          description: Blank falls back to the language code. Longer values are truncated.
+        highlighting:
+          type: boolean
+          description: Missing becomes false.
+        updatedAt:
+          type: ["string", "null"]
+          format: date-time
+          description: |
+            Server `updatedAt` this edit was based on. Null, or a time older
+            than the stored row, rejects the push.
+
+    SyncText:
+      type: object
+      additionalProperties: false
+      required: [id, title, language, languageLabel, content, createdAt]
+      properties:
+        id:
+          $ref: "#/components/schemas/RowId"
+        title:
+          type: string
+          minLength: 1
+          maxLength: 48
+          description: Trimmed. Longer values are truncated. Empty is rejected.
+        language:
+          type: string
+          minLength: 1
+          maxLength: 32
+        languageLabel:
+          type: string
+          maxLength: 120
+          description: Falls back to `language` when blank.
+        content:
+          type: string
+          maxLength: 20000
+          description: Over 20,000 code points is rejected and not truncated.
+        createdAt:
+          type: string
+          format: date-time
+
+    SyncLookup:
+      type: object
+      additionalProperties: false
+      required: [id, language, surface, status, lookedUpAt]
+      properties:
+        id:
+          $ref: "#/components/schemas/RowId"
+        language:
+          type: string
+          minLength: 1
+          maxLength: 32
+        edition:
+          type: string
+          maxLength: 16
+          default: en
+          description: Omitted or empty becomes `en`.
+        surface:
+          type: string
+          minLength: 1
+          maxLength: 500
+        sentence:
+          type: string
+          maxLength: 600
+          description: Omitted becomes empty. Longer values are truncated.
+        lemma:
+          type: ["string", "null"]
+          maxLength: 500
+          description: Empty becomes null. Longer values are truncated.
+        status:
+          type: string
+          enum: [found, not_found]
+        lookedUpAt:
+          type: string
+          format: date-time
+        chain:
+          type: array
+          maxItems: 12
+          description: |
+            Page titles shown, oldest first. On pull, omitted when empty.
+            Non-strings are dropped. Entries are truncated to 500 code points.
+          items:
+            type: string
+            maxLength: 500
+
+    SyncLookupUpdate:
+      type: object
+      additionalProperties: false
+      required: [id, lemma, chain]
+      description: |
+        Upgrades a stored `not_found` lookup to `found`. Other lookup fields
+        are left as they are. An id that is already `found` is accepted. A
+        missing id is not accepted and not rejected.
+      properties:
+        id:
+          $ref: "#/components/schemas/RowId"
+        lemma:
+          type: ["string", "null"]
+          maxLength: 500
+        chain:
+          type: array
+          maxItems: 12
+          items:
+            type: string
+            maxLength: 500
+
+    SyncContext:
+      type: object
+      additionalProperties: false
+      required: [id, language, lemma, sentence, createdAt]
+      properties:
+        id:
+          $ref: "#/components/schemas/RowId"
+        language:
+          type: string
+          minLength: 1
+          maxLength: 32
+        lemma:
+          type: string
+          minLength: 1
+          maxLength: 500
+        sentence:
+          type: string
+          minLength: 1
+          maxLength: 300
+        createdAt:
+          type: string
+          format: date-time
+
+    SyncDeletion:
+      type: object
+      additionalProperties: false
+      required: [kind, id, deletedAt]
+      properties:
+        kind:
+          type: string
+          enum: [text, lookup, context]
+        id:
+          $ref: "#/components/schemas/RowId"
+        deletedAt:
+          type: string
+          format: date-time
+          description: Unparseable values are stored as this request's server time.
+
+    SyncTitleUpdate:
+      type: object
+      additionalProperties: false
+      required: [id, title]
+      description: Title only. Content is not updated. An empty title after trim is skipped.
+      properties:
+        id:
+          $ref: "#/components/schemas/RowId"
+        title:
+          type: string
+          minLength: 1
+          maxLength: 48
+
+    SyncIdPage:
+      type: object
+      additionalProperties: false
+      required: [done, next]
+      properties:
+        done:
+          type: boolean
+          description: True when this page held fewer than 500 rows, or the client skipped this kind.
+        next:
+          type: ["string", "null"]
+          description: Last id on this page. The next request passes it as the `*After` cursor. Null when `done` is true.
+
+    SyncDeletionPage:
+      type: object
+      additionalProperties: false
+      required: [done, next]
+      properties:
+        done:
+          type: boolean
+        next:
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [kind, id]
+              properties:
+                kind:
+                  type: string
+                  enum: [text, lookup, context]
+                id:
+                  type: string
+
+    SyncPull:
+      type: object
+      additionalProperties: false
+      required: [preferences, texts, lookups, contexts, deletions, page]
+      properties:
+        preferences:
+          oneOf:
+            - $ref: "#/components/schemas/SyncPreferences"
+            - type: "null"
+        texts:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/SyncText"
+        lookups:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/SyncLookup"
+        contexts:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/SyncContext"
+        deletions:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/SyncDeletion"
+        page:
+          type: object
+          additionalProperties: false
+          required: [texts, lookups, contexts, deletions]
+          properties:
+            texts:
+              $ref: "#/components/schemas/SyncIdPage"
+            lookups:
+              $ref: "#/components/schemas/SyncIdPage"
+            contexts:
+              $ref: "#/components/schemas/SyncIdPage"
+            deletions:
+              $ref: "#/components/schemas/SyncDeletionPage"
+
+    SyncPush:
+      type: object
+      description: |
+        Every field is optional. Each array is applied only up to 500 items.
+        Unknown fields are ignored.
+      properties:
+        preferences:
+          $ref: "#/components/schemas/SyncPreferencePush"
+        texts:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/SyncText"
+        lookups:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/SyncLookup"
+        contexts:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/SyncContext"
+        deletions:
+          type: array
+          maxItems: 500
+          description: |
+            Invalid kind or id entries are skipped. A deletion removes the
+            row and writes a tombstone.
+          items:
+            $ref: "#/components/schemas/SyncDeletion"
+        titleUpdates:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/SyncTitleUpdate"
+        lookupUpdates:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/SyncLookupUpdate"
+
+    SyncRejection:
+      type: object
+      additionalProperties: false
+      required: [kind, id, code, message]
+      properties:
+        kind:
+          type: string
+          enum: [text, lookup, context]
+        id:
+          type: string
+          description: Empty when the request id was not a string.
+        code:
+          type: string
+          enum:
+            - text_too_long
+            - texts_quota
+            - lookups_cap
+            - contexts_cap
+            - invalid_id
+            - invalid_text
+            - invalid_lookup
+            - invalid_context
+            - batch_too_large
+            - db_constraint
+          description: |
+            `batch_too_large` is part of the client's limit codes. This
+            route does not emit it; items past 500 are ignored.
+        message:
+          type: string
+
+    SyncPushResult:
+      type: object
+      additionalProperties: false
+      required:
+        - preferences
+        - preferencesStatus
+        - accepted
+        - suppressed
+        - settled
+        - rejected
+        - syncedAt
+      properties:
+        preferences:
+          oneOf:
+            - $ref: "#/components/schemas/SyncPreferences"
+            - type: "null"
+          description: The stored row after this request, or null when the user has none.
+        preferencesStatus:
+          type: string
+          enum: [updated, unchanged, rejected]
+        accepted:
+          type: object
+          additionalProperties: false
+          required: [texts, lookups, contexts, deletions, titleUpdates, lookupUpdates]
+          properties:
+            texts:
+              type: array
+              items:
+                type: string
+            lookups:
+              type: array
+              items:
+                type: string
+            contexts:
+              type: array
+              items:
+                type: string
+            deletions:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [kind, id]
+                properties:
+                  kind:
+                    type: string
+                    enum: [text, lookup, context]
+                  id:
+                    type: string
+            titleUpdates:
+              type: array
+              items:
+                type: string
+            lookupUpdates:
+              type: array
+              items:
+                type: string
+        suppressed:
+          type: object
+          additionalProperties: false
+          required: [texts, lookups, contexts]
+          description: Ids the server refused because a tombstone already exists. The client drops the local row.
+          properties:
+            texts:
+              type: array
+              items:
+                type: string
+            lookups:
+              type: array
+              items:
+                type: string
+            contexts:
+              type: array
+              items:
+                type: string
+        settled:
+          type: object
+          additionalProperties: false
+          required: [contexts]
+          description: A context sentence already stored under another id.
+          properties:
+            contexts:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [droppedId, canonicalId]
+                properties:
+                  droppedId:
+                    type: string
+                    description: The id the client sent. Drop it.
+                  canonicalId:
+                    type: string
+                    description: The id already stored. Keep it.
+        rejected:
+          type: array
+          description: Items that could not be stored. The rest of the batch still applies.
+          items:
+            $ref: "#/components/schemas/SyncRejection"
+        syncedAt:
+          type: string
+          format: date-time
+          description: Server time of this request.
+
+    SocialSignIn:
+      type: object
+      required: [provider]
+      properties:
+        provider:
+          type: string
+          enum: [github, google]
+        callbackURL:
+          type: string
+          description: Where to send the browser after a successful callback. The app sends `/`.
+        newUserCallbackURL:
+          type: string
+        errorCallbackURL:
+          type: string
+        disableRedirect:
+          type: boolean
+          description: When true, the JSON body still contains `url` and the response does not set `Location`.
+        scopes:
+          type: array
+          items:
+            type: string
+        loginHint:
+          type: string
+        requestSignUp:
+          type: boolean
+
+    SocialSignInResult:
+      type: object
+      required: [url, redirect]
+      properties:
+        url:
+          type: string
+          format: uri
+        redirect:
+          type: boolean
+          description: True unless the request set `disableRedirect`.
+
+    AuthUser:
+      type: object
+      required: [id, name, email, emailVerified, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        emailVerified:
+          type: boolean
+        image:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    AuthSessionRecord:
+      type: object
+      required: [id, userId, token, expiresAt, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+        userId:
+          type: string
+        token:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        ipAddress:
+          type: ["string", "null"]
+        userAgent:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    AuthSession:
+      type: object
+      additionalProperties: false
+      required: [session, user]
+      properties:
+        session:
+          $ref: "#/components/schemas/AuthSessionRecord"
+        user:
+          $ref: "#/components/schemas/AuthUser"
