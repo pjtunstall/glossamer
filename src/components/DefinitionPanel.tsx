@@ -20,6 +20,8 @@ type DefinitionPanelProps = {
   history: LookupRow[];
   /** Prefill for the not-found alternative form (last attempt, if any). */
   tryAlternativeSeed?: string | null;
+  /** Header search: show the word lookup form over the current panel view. */
+  showWordSearch?: boolean;
   onOpenLemma: (word: string) => void;
   onRetry: () => void;
   onTryAlternative: (word: string) => void;
@@ -28,14 +30,42 @@ type DefinitionPanelProps = {
   onBackToHistory: () => void;
   /** Restore the definition view left when opening history, if any. */
   onBackToPrevious?: (() => void) | null;
+  onCloseWordSearch?: () => void;
 };
 
 /** Tags that only repeat what the gloss / form_of links already say. */
 const REDUNDANT_SENSE_TAGS = new Set(["form-of", "alt-of", "alternative"]);
 
+/** Grammatical gender — shown once under the headword, not per sense. */
+const GENDER_ORDER = ["feminine", "masculine", "neuter"] as const;
+const GENDER_TAGS = new Set<string>(GENDER_ORDER);
+
 function displaySenseTags(tags: string[] | undefined): string[] {
   if (!tags) return [];
-  return tags.filter((tag) => !REDUNDANT_SENSE_TAGS.has(tag));
+  return tags.filter(
+    (tag) => !REDUNDANT_SENSE_TAGS.has(tag) && !GENDER_TAGS.has(tag),
+  );
+}
+
+/**
+ * Genders for the headword line. Wiktextract puts a single gender on sense
+ * tags (e.g. cyning → masculine) but multiple genders on the canonical form
+ * (e.g. sæ → feminine, masculine, neuter).
+ */
+function entryGenders(entry: TrimmedEntry): string[] {
+  const found = new Set<string>();
+  for (const sense of entry.senses) {
+    for (const tag of sense.tags ?? []) {
+      if (GENDER_TAGS.has(tag)) found.add(tag);
+    }
+  }
+  for (const form of entry.forms) {
+    if (!form.tags?.includes("canonical")) continue;
+    for (const tag of form.tags) {
+      if (GENDER_TAGS.has(tag)) found.add(tag);
+    }
+  }
+  return GENDER_ORDER.filter((gender) => found.has(gender));
 }
 
 function senseLemmaWords(sense: TrimmedSense): string[] {
@@ -204,7 +234,10 @@ function EntryBody({
   onOpenLemma: (word: string) => void;
 }) {
   const forms = entry.forms;
-  const meta = [entry.lang, entry.pos].filter(Boolean).join(" · ");
+  const genders = entryGenders(entry);
+  const meta = [entry.lang, entry.pos, ...genders]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div className="def-entry__body">
