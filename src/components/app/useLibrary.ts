@@ -31,7 +31,7 @@ import {
   syncAcceptsNewWork,
 } from "@/lib/sync/epoch";
 import { enqueueAccountWork } from "@/lib/sync/queue";
-import { runAccountSync } from "@/lib/sync/runSync";
+import { runAccountSyncUntilQuiet, type SyncResult } from "@/lib/sync/runSync";
 import { paginateText } from "@/lib/text/paginate";
 import {
   useEffect,
@@ -120,30 +120,30 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   }
 
   /** Apply one sync. Caller must already be on the account queue, or be the queue. */
-  async function syncNow(quiet: boolean, scope: DbScope): Promise<void> {
-    if (!scope.userId || getActiveUserId() !== scope.userId) return;
-    const result = await runAccountSync(scope.db, scope.epoch);
-    if (result.aborted || getActiveUserId() !== scope.userId) return;
+  async function syncNow(quiet: boolean, scope: DbScope): Promise<SyncResult | null> {
+    if (!scope.userId || getActiveUserId() !== scope.userId) return null;
+    const result = await runAccountSyncUntilQuiet(scope.db, scope.epoch);
+    if (result.aborted || getActiveUserId() !== scope.userId) return result;
     announceLibraryChange(scope.userId);
     applyPreferencesToUi(readPreferences());
     await reloadTextsFromDb(scope.db, scope.userId);
     if (result.limitError && result.error) {
       note.showParkedNote(result.error);
-      return;
+      return result;
     }
     if (result.parkedNote) {
       note.showParkedNote(result.parkedNote);
-      return;
+      return result;
     }
     if (result.ok && result.pullFailed) {
       note.setStorageNote(
         "Could not download account data. Local changes were still uploaded.",
       );
-      return;
+      return result;
     }
     if (!result.ok) {
       if (!quiet) note.setStorageNote(result.error ?? "Sync failed.");
-      return;
+      return result;
     }
     if (
       !quiet &&
@@ -155,6 +155,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
         `Synced from account: ${result.pulled.texts} texts, ${result.pulled.lookups} lookups, ${result.pulled.contexts} contexts.`,
       );
     }
+    return result;
   }
 
   async function releaseParkedNote(db: DbScope["db"]) {
@@ -177,7 +178,9 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     if (!syncAcceptsNewWork()) return Promise.resolve();
     const scope = captureScope();
     if (!scope.userId) return Promise.resolve();
-    return enqueueAccountWork(() => syncNow(quiet, scope));
+    return enqueueAccountWork(async () => {
+      await syncNow(quiet, scope);
+    });
   }
 
   function toggleHighlighting() {

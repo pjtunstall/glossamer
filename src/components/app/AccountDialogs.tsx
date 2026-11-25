@@ -1,6 +1,7 @@
 "use client";
 
 import { ConfirmDialog, LoginSyncDialog } from "@/components/SyncDialogs";
+import { SESSION_FRESH_AGE_SECONDS } from "@/lib/config";
 import type { AccountModel } from "./useAccount";
 import type { LibraryModel } from "./useLibrary";
 
@@ -54,7 +55,7 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
       <ConfirmDialog
         open={account.showClearAccountPrompt}
         title="Clear account data?"
-        body="This removes texts, lookup history, and context sentences from your account and from this browser. Language and highlighting return to the defaults and are not uploaded again until you change them. Your login stays open."
+        body={`This removes texts, lookup history, and context sentences from your account and from this browser. Copies already on your other devices stay there. It only works within ${SESSION_FRESH_AGE_SECONDS / 60} minutes of signing in; if it fails, sign in again and retry. Language and highlighting return to the defaults and are not uploaded again until you change them. Your login stays open.`}
         confirmLabel="Clear account data"
         danger
         onConfirm={() => {

@@ -1,19 +1,12 @@
-import { EDITION, SYNC_BATCH } from "@/lib/config";
-import {
-  clampLanguage,
-  clampLanguageLabel,
-  clampLemma,
-  clampTitle,
-  estimateTextBytes,
-  isValidId,
-  normalizeContextFields,
-  normalizeLookupFields,
-  normalizeTextFields,
-  quotaWouldExceed,
-} from "@/lib/validateLimits";
-import { dbConstraintMessage } from "@/lib/limitMessages";
+import { EDITION, SYNC_BATCH, SYNC_MAX_BODY_BYTES } from "@/lib/config";
+import { conflictMessage, dbConstraintMessage } from "@/lib/limitMessages";
+import { clampLookupChain } from "@/lib/lookup/chain";
+import { preferencePushVerdict } from "@/lib/preferences/reconcile";
 import { limitFailureFromDbError } from "@/lib/server/dbErrors";
+import { allowSyncRequest } from "@/lib/server/inboundLimit";
 import { getSql } from "@/lib/server/postgres";
+import { readJsonLimited, RequestBodyError } from "@/lib/server/readJson";
+import { mutationOriginAllowed } from "@/lib/server/sameOrigin";
 import {
   contexts,
   deletions,
@@ -22,10 +15,15 @@ import {
   texts,
 } from "@/lib/server/schema";
 import { getSessionUserId } from "@/lib/server/session";
-import { preferencePushVerdict } from "@/lib/preferences/reconcile";
-import { clampLookupChain } from "@/lib/lookup/chain";
 import { sliceDeletionPage, sliceIdPage } from "@/lib/sync/paging";
-import { insertAgainstTombstone, syncDeleteRequest, tombstoneIdsForPush } from "@/lib/sync/protocol";
+import {
+  insertAgainstTombstone,
+  sameContextBody,
+  sameLookupInsert,
+  sameTextInsert,
+  syncDeleteRequest,
+  tombstoneIdsForPush,
+} from "@/lib/sync/protocol";
 import type {
   PreferencePushStatus,
   SyncContextPayload,
@@ -38,7 +36,19 @@ import type {
   SyncRejection,
   SyncTextPayload,
 } from "@/lib/sync/types";
-import { and, asc, eq, gt, inArray, or, sql } from "drizzle-orm";
+import {
+  clampLanguage,
+  clampLanguageLabel,
+  clampLemma,
+  clampTitle,
+  estimateTextBytes,
+  isValidId,
+  normalizeContextFields,
+  normalizeLookupFields,
+  normalizeTextFields,
+  quotaWouldExceed,
+} from "@/lib/validateLimits";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 function syncJson(body: unknown, status = 200): Response {
@@ -83,10 +93,23 @@ function queryCursor(url: URL, name: string): string | null {
   return value && value.length > 0 ? value : null;
 }
 
+function refuseMutation(request: Request): Response | null {
+  if (!mutationOriginAllowed(request)) {
+    return syncJson({ error: "Forbidden" }, 403);
+  }
+  return null;
+}
+
 export async function GET(request: Request): Promise<Response> {
   const userId = await getSessionUserId();
   if (!userId) {
     return syncJson({ error: "Unauthorized" }, 401);
+  }
+  if (!allowSyncRequest(userId)) {
+    return syncJson(
+      { error: "Too many requests. Try again in a moment." },
+      429,
+    );
   }
 
   const url = new URL(request.url);
@@ -123,10 +146,13 @@ export async function GET(request: Request): Promise<Response> {
             .from(texts)
             .where(
               textsAfter
-                ? and(eq(texts.userId, userId), gt(texts.id, textsAfter))
+                ? and(
+                    eq(texts.userId, userId),
+                    sql`${texts.id} COLLATE "C" > ${textsAfter}`,
+                  )
                 : eq(texts.userId, userId),
             )
-            .orderBy(asc(texts.id))
+            .orderBy(sql`${texts.id} COLLATE "C" ASC`)
             .limit(limit + 1),
       queryFlag(url, "lookupsDone")
         ? Promise.resolve([])
@@ -135,10 +161,13 @@ export async function GET(request: Request): Promise<Response> {
             .from(lookups)
             .where(
               lookupsAfter
-                ? and(eq(lookups.userId, userId), gt(lookups.id, lookupsAfter))
+                ? and(
+                    eq(lookups.userId, userId),
+                    sql`${lookups.id} COLLATE "C" > ${lookupsAfter}`,
+                  )
                 : eq(lookups.userId, userId),
             )
-            .orderBy(asc(lookups.id))
+            .orderBy(sql`${lookups.id} COLLATE "C" ASC`)
             .limit(limit + 1),
       queryFlag(url, "contextsDone")
         ? Promise.resolve([])
@@ -147,10 +176,13 @@ export async function GET(request: Request): Promise<Response> {
             .from(contexts)
             .where(
               contextsAfter
-                ? and(eq(contexts.userId, userId), gt(contexts.id, contextsAfter))
+                ? and(
+                    eq(contexts.userId, userId),
+                    sql`${contexts.id} COLLATE "C" > ${contextsAfter}`,
+                  )
                 : eq(contexts.userId, userId),
             )
-            .orderBy(asc(contexts.id))
+            .orderBy(sql`${contexts.id} COLLATE "C" ASC`)
             .limit(limit + 1),
       queryFlag(url, "deletionsDone")
         ? Promise.resolve([])
@@ -162,16 +194,19 @@ export async function GET(request: Request): Promise<Response> {
                 ? and(
                     eq(deletions.userId, userId),
                     or(
-                      gt(deletions.kind, deletionCursor.kind),
+                      sql`${deletions.kind} COLLATE "C" > ${deletionCursor.kind}`,
                       and(
                         eq(deletions.kind, deletionCursor.kind),
-                        gt(deletions.id, deletionCursor.id),
+                        sql`${deletions.id} COLLATE "C" > ${deletionCursor.id}`,
                       ),
                     ),
                   )
                 : eq(deletions.userId, userId),
             )
-            .orderBy(asc(deletions.kind), asc(deletions.id))
+            .orderBy(
+              sql`${deletions.kind} COLLATE "C" ASC`,
+              sql`${deletions.id} COLLATE "C" ASC`,
+            )
             .limit(limit + 1),
     ]);
 
@@ -223,7 +258,11 @@ export async function GET(request: Request): Promise<Response> {
       }),
     ),
     deletions: deletionPage.rows.flatMap((row): SyncDeletionPayload[] => {
-      if (row.kind !== "text" && row.kind !== "lookup" && row.kind !== "context") {
+      if (
+        row.kind !== "text" &&
+        row.kind !== "lookup" &&
+        row.kind !== "context"
+      ) {
         return [];
       }
       return [
@@ -254,15 +293,30 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const blocked = refuseMutation(request);
+  if (blocked) return blocked;
+
   const userId = await getSessionUserId();
   if (!userId) {
     return syncJson({ error: "Unauthorized" }, 401);
   }
+  if (!allowSyncRequest(userId)) {
+    return syncJson(
+      { error: "Too many requests. Try again in a moment." },
+      429,
+    );
+  }
 
   let body: SyncPushRequest;
   try {
-    body = (await request.json()) as SyncPushRequest;
-  } catch {
+    body = (await readJsonLimited(
+      request,
+      SYNC_MAX_BODY_BYTES,
+    )) as SyncPushRequest;
+  } catch (error) {
+    if (error instanceof RequestBodyError) {
+      return syncJson({ error: error.message }, error.status);
+    }
     return syncJson({ error: "Invalid JSON" }, 400);
   }
 
@@ -359,17 +413,26 @@ export async function POST(request: Request): Promise<Response> {
   for (const item of (body.deletions ?? []).slice(0, SYNC_BATCH)) {
     const kind = item?.kind;
     const id = typeof item?.id === "string" ? item.id : "";
-    if ((kind !== "text" && kind !== "lookup" && kind !== "context") || !isValidId(id)) {
+    if (
+      (kind !== "text" && kind !== "lookup" && kind !== "context") ||
+      !isValidId(id)
+    ) {
       continue;
     }
     const deletedAt = new Date(item?.deletedAt ?? "");
     const when = Number.isNaN(deletedAt.getTime()) ? syncedAt : deletedAt;
     if (kind === "text") {
-      await db.delete(texts).where(and(eq(texts.userId, userId), eq(texts.id, id)));
+      await db
+        .delete(texts)
+        .where(and(eq(texts.userId, userId), eq(texts.id, id)));
     } else if (kind === "lookup") {
-      await db.delete(lookups).where(and(eq(lookups.userId, userId), eq(lookups.id, id)));
+      await db
+        .delete(lookups)
+        .where(and(eq(lookups.userId, userId), eq(lookups.id, id)));
     } else {
-      await db.delete(contexts).where(and(eq(contexts.userId, userId), eq(contexts.id, id)));
+      await db
+        .delete(contexts)
+        .where(and(eq(contexts.userId, userId), eq(contexts.id, id)));
     }
     await db
       .insert(deletions)
@@ -392,7 +455,12 @@ export async function POST(request: Request): Promise<Response> {
       : await db
           .select({ kind: deletions.kind, id: deletions.id })
           .from(deletions)
-          .where(and(eq(deletions.userId, userId), inArray(deletions.id, tombstoneIds)));
+          .where(
+            and(
+              eq(deletions.userId, userId),
+              inArray(deletions.id, tombstoneIds),
+            ),
+          );
   const deadTexts = new Set(
     tombstoneRows.filter((row) => row.kind === "text").map((row) => row.id),
   );
@@ -486,16 +554,29 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const [existing] = await db
-      .select({ id: texts.id })
+      .select({
+        id: texts.id,
+        language: texts.language,
+        languageLabel: texts.languageLabel,
+        content: texts.content,
+      })
       .from(texts)
       .where(and(eq(texts.userId, userId), eq(texts.id, normalised.value.id)))
       .limit(1);
-    if (existing) {
-      accepted.texts.push(existing.id);
-      if (!already) {
-        existingIds.add(existing.id);
-        usedBytes += estimateTextBytes(normalised.value);
-      }
+    if (!existing) continue;
+    if (!sameTextInsert(existing, normalised.value)) {
+      rejected.push({
+        kind: "text",
+        id: normalised.value.id,
+        code: "conflict",
+        message: conflictMessage(),
+      });
+      continue;
+    }
+    accepted.texts.push(existing.id);
+    if (!already) {
+      existingIds.add(existing.id);
+      usedBytes += estimateTextBytes(normalised.value);
     }
   }
 
@@ -526,11 +607,15 @@ export async function POST(request: Request): Promise<Response> {
       continue;
     }
 
-    if (insertAgainstTombstone(normalised.value.id, deadLookups) === "suppress") {
+    if (
+      insertAgainstTombstone(normalised.value.id, deadLookups) === "suppress"
+    ) {
       suppressed.lookups.push(normalised.value.id);
       continue;
     }
 
+    const chain = clampLookupChain(item?.chain);
+    const storedChain = chain.length > 0 ? chain : null;
     try {
       await db
         .insert(lookups)
@@ -543,10 +628,7 @@ export async function POST(request: Request): Promise<Response> {
           sentence: normalised.value.sentence,
           lemma: normalised.value.lemma,
           status: normalised.value.status,
-          chain: (() => {
-            const chain = clampLookupChain(item?.chain);
-            return chain.length > 0 ? chain : null;
-          })(),
+          chain: storedChain,
           lookedUpAt,
           syncedAt,
         })
@@ -566,13 +648,37 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const [existing] = await db
-      .select({ id: lookups.id })
+      .select({
+        id: lookups.id,
+        language: lookups.language,
+        edition: lookups.edition,
+        surface: lookups.surface,
+        sentence: lookups.sentence,
+        lemma: lookups.lemma,
+        status: lookups.status,
+        chain: lookups.chain,
+      })
       .from(lookups)
       .where(
         and(eq(lookups.userId, userId), eq(lookups.id, normalised.value.id)),
       )
       .limit(1);
-    if (existing) accepted.lookups.push(existing.id);
+    if (!existing) continue;
+    if (
+      !sameLookupInsert(existing, {
+        ...normalised.value,
+        chain: storedChain,
+      })
+    ) {
+      rejected.push({
+        kind: "lookup",
+        id: normalised.value.id,
+        code: "conflict",
+        message: conflictMessage(),
+      });
+      continue;
+    }
+    accepted.lookups.push(existing.id);
   }
 
   for (const item of (body.lookupUpdates ?? []).slice(0, SYNC_BATCH)) {
@@ -638,7 +744,9 @@ export async function POST(request: Request): Promise<Response> {
       continue;
     }
 
-    if (insertAgainstTombstone(normalised.value.id, deadContexts) === "suppress") {
+    if (
+      insertAgainstTombstone(normalised.value.id, deadContexts) === "suppress"
+    ) {
       suppressed.contexts.push(normalised.value.id);
       continue;
     }
@@ -671,13 +779,27 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const [byId] = await db
-      .select({ id: contexts.id })
+      .select({
+        id: contexts.id,
+        language: contexts.language,
+        lemma: contexts.lemma,
+        sentence: contexts.sentence,
+      })
       .from(contexts)
       .where(
         and(eq(contexts.userId, userId), eq(contexts.id, normalised.value.id)),
       )
       .limit(1);
     if (byId) {
+      if (!sameContextBody(byId, normalised.value)) {
+        rejected.push({
+          kind: "context",
+          id: normalised.value.id,
+          code: "conflict",
+          message: conflictMessage(),
+        });
+        continue;
+      }
       accepted.contexts.push(byId.id);
       continue;
     }
@@ -739,13 +861,25 @@ export async function POST(request: Request): Promise<Response> {
 
 /** Delete a synced text or lookup for the current user. */
 export async function DELETE(request: Request): Promise<Response> {
+  const blocked = refuseMutation(request);
+  if (blocked) return blocked;
+
   const userId = await getSessionUserId();
   if (!userId) {
     return syncJson({ error: "Unauthorized" }, 401);
   }
+  if (!allowSyncRequest(userId)) {
+    return syncJson(
+      { error: "Too many requests. Try again in a moment." },
+      429,
+    );
+  }
 
   const url = new URL(request.url);
-  const parsed = syncDeleteRequest(url.searchParams.get("kind"), url.searchParams.get("id"));
+  const parsed = syncDeleteRequest(
+    url.searchParams.get("kind"),
+    url.searchParams.get("id"),
+  );
   if (!parsed.ok) {
     return syncJson({ error: parsed.error }, parsed.status);
   }

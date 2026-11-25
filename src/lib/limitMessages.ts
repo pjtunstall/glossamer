@@ -12,7 +12,8 @@ export type LimitCode =
   | "invalid_lookup"
   | "invalid_context"
   | "batch_too_large"
-  | "db_constraint";
+  | "db_constraint"
+  | "conflict";
 
 export type LimitFailure = {
   code: LimitCode;
@@ -63,6 +64,10 @@ export function dbConstraintMessage(): string {
   return "Could not save that item.";
 }
 
+export function conflictMessage(): string {
+  return "That item is already in your account with different content.";
+}
+
 export function messageForLimitCode(
   code: LimitCode,
   detail?: { length?: number },
@@ -88,5 +93,7 @@ export function messageForLimitCode(
       return batchTooLargeMessage();
     case "db_constraint":
       return dbConstraintMessage();
+    case "conflict":
+      return conflictMessage();
   }
 }

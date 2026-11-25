@@ -5,6 +5,10 @@ const DOCUMENT_HEADERS: ResponseHeader[] = [
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "no-referrer" },
+  {
+    key: "Permissions-Policy",
+    value: "camera=(), microphone=(), geolocation=()",
+  },
 ];
 
 const HSTS: ResponseHeader = {
@@ -16,4 +20,36 @@ const HSTS: ResponseHeader = {
 export function securityHeaders(nodeEnv: string | undefined): ResponseHeader[] {
   if (nodeEnv === "production") return [...DOCUMENT_HEADERS, HSTS];
   return [...DOCUMENT_HEADERS];
+}
+
+/**
+ * Document policy. Next.js reads the nonce from this header on the request
+ * and applies it to its scripts. `upgrade-insecure-requests` is production-only.
+ */
+export function documentContentSecurityPolicy(
+  nonce: string,
+  nodeEnv: string | undefined,
+): string {
+  const script = [
+    "script-src 'self'",
+    `'nonce-${nonce}'`,
+    "'strict-dynamic'",
+    nodeEnv === "production" ? "" : "'unsafe-eval'",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const directives = [
+    "default-src 'self'",
+    script,
+    `style-src 'self' 'nonce-${nonce}'`,
+    "img-src 'self' blob: data:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    nodeEnv === "production" ? "upgrade-insecure-requests" : "",
+  ];
+  return directives.filter(Boolean).join("; ");
 }

@@ -64,6 +64,13 @@
       "when": 1796000000000,
       "tag": "0008_null_oauth_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796080000000,
+      "tag": "0009_lookup_chain_shape",
+      "breakpoints": true
     }
   ]
 }

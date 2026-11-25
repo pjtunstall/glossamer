@@ -11,7 +11,7 @@ export function LoadingScreen() {
           <span>Glossamer</span>
         </h1>
       </header>
-      <p className="field__hint" style={{ padding: "1.5rem" }}>
+      <p className="field__hint loading-note">
         Loading saved texts…
       </p>
     </div>

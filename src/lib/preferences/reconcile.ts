@@ -57,18 +57,30 @@ export function preferencePushVerdict(
   return "accept";
 }
 
-/** After a rejected push, take the server row only while this client is clean. */
+/**
+ * After a rejected push, a clean client takes the server row. A dirty client
+ * keeps its values and moves `updatedAt` up to the server time, so the next
+ * push is not rejected again for a base it can never catch.
+ */
 export function reconcileRejectedPush(
   local: LocalPreferences,
   server: ServerPreferences,
 ): LocalPreferences {
-  if (local.dirty) return local;
+  if (!local.dirty) {
+    return {
+      language: server.language,
+      languageLabel: server.languageLabel || server.language,
+      highlighting: server.highlighting,
+      updatedAt: server.updatedAt,
+      dirty: false,
+    };
+  }
   return {
-    language: server.language,
-    languageLabel: server.languageLabel || server.language,
-    highlighting: server.highlighting,
+    language: local.language,
+    languageLabel: local.languageLabel,
+    highlighting: local.highlighting,
     updatedAt: server.updatedAt,
-    dirty: false,
+    dirty: true,
   };
 }
 

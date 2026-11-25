@@ -96,6 +96,24 @@ export const LOOKUP_ETH_TO_THORN_LANG = "ang";
 export const SYNC_BATCH = 500;
 
 /**
+ * Per-isolate cap on `/api/sync` for one user. A full library fits in the
+ * burst. A tighter loop on that isolate is refused. Serverless isolates do
+ * not share the bucket.
+ */
+export const SYNC_INBOUND_BURST = 100;
+export const SYNC_INBOUND_PER_MINUTE = 120;
+
+/**
+ * Per-isolate cap on `/api/define` and `/api/languages` for one client address.
+ * Separate from the outbound Wiktapi bucket, and not shared across isolates.
+ */
+export const DEFINE_INBOUND_BURST = 30;
+export const DEFINE_INBOUND_PER_MINUTE = 60;
+
+/** Largest sync upload body this server will buffer. */
+export const SYNC_MAX_BODY_BYTES = 48 * 1024 * 1024;
+
+/**
  * Max tombstones kept per user. A further delete drops the oldest tombstone
  * so the new id is still recorded. An evicted id can be inserted again.
  */

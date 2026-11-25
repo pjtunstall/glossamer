@@ -69,6 +69,8 @@ export type SyncResult = {
   aborted?: boolean;
   /** Download failed. Uploads still ran. */
   pullFailed?: boolean;
+  /** The upload round cap stopped while rows were still pending. */
+  more?: boolean;
 };
 
 function toIso(ms: number): string {
@@ -392,6 +394,7 @@ export async function runAccountSync(
     let limitMessage: string | undefined;
     let parkedMessage: string | undefined;
     let sentPreferences: LocalPreferences | null = null;
+    let more = false;
 
     for (let round = 0; round < 20; round += 1) {
       if (!syncGates(epoch).push) return abortedResult();
@@ -502,6 +505,7 @@ export async function runAccountSync(
         (await listTitleUpdates(db, 1)).length +
         (await listLookupUpdates(db, 1)).length;
       if (!syncRoundContinues(progressed, stillPending)) break;
+      more = round === 19;
     }
 
     if (limitMessage) {
@@ -513,6 +517,7 @@ export async function runAccountSync(
         error: parkedMessage ? `${limitMessage} ${parkedMessage}` : limitMessage,
         limitError: true,
         parkedNote: parkedMessage,
+        more: false,
       };
     }
 
@@ -521,6 +526,7 @@ export async function runAccountSync(
       pulled,
       pushed,
       pullFailed,
+      more,
       ...(parkedMessage ? { parkedNote: parkedMessage } : {}),
       ...(pullFailed && !parkedMessage
         ? { error: "Could not download account data." }
@@ -535,5 +541,21 @@ export async function runAccountSync(
       error: "Sync failed.",
     };
   }
+}
+
+const MAX_SYNC_PASSES = 5;
+
+/** Keep uploading when a pass stops only because it hit the round cap. */
+export async function runAccountSyncUntilQuiet(
+  db: GlossamerDB,
+  epoch: number,
+): Promise<SyncResult> {
+  let result = await runAccountSync(db, epoch);
+  for (let pass = 1; pass < MAX_SYNC_PASSES; pass += 1) {
+    if (!result.more || !result.ok || result.aborted) break;
+    if (!syncGates(epoch).push) return { ...result, aborted: true, more: false };
+    result = await runAccountSync(db, epoch);
+  }
+  return result;
 }
 

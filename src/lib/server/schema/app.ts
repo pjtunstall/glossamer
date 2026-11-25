@@ -178,6 +178,10 @@ export const lookups = pgTable(
       "lookups_lemma_len",
       sql`${table.lemma} IS NULL OR char_length(${table.lemma}) <= ${lim(MAX_LEMMA_CHARS)}`,
     ),
+    check(
+      "lookups_chain_shape",
+      sql`glossamer_lookup_chain_ok(${table.chain})`,
+    ),
   ],
 );
 

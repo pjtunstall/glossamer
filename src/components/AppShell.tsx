@@ -41,6 +41,7 @@ export function AppShell({ oauth }: AppShellProps) {
   }, [lookup.onTextMissing, lookup.onHistory]);
   const account = useAccount({
     setStorageNote: note.setStorageNote,
+    showParkedNote: note.showParkedNote,
     reloadTextsFromDb: library.reloadTextsFromDb,
     syncNow: library.syncNow,
     applyPreferencesToUi: library.applyPreferencesToUi,

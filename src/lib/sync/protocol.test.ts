@@ -4,7 +4,9 @@ import {
   insertAgainstTombstone,
   planTitleEdits,
   rowsMissingLocally,
+  sameLookupInsert,
   sameTextBody,
+  sameTextInsert,
   titleAfterPull,
   titleUpdatesToPush,
   tombstoneIdSet,
@@ -128,7 +130,7 @@ describe("tombstones in one push", () => {
     expect(
       tombstoneIdsForPush({
         deletions: [{ id: "del" }],
-        texts: [{ id: "text" }, { id: "x".repeat(65) }],
+        texts: [{ id: "text" }, { id: "x".repeat(65) }, { id: "bad id" }, { id: "é" }],
         lookups: [{ id: "text" }],
         contexts: [{ id: "" }],
         lookupUpdates: [{ id: "look" }],
@@ -160,5 +162,38 @@ describe("delete one row", () => {
       kind: "text",
       id: "ok-id",
     });
+    expect(syncDeleteRequest("text", "bad id").ok).toBe(false);
+  });
+});
+
+describe("insert agrees with the stored body", () => {
+  it("ignores a title difference and rejects different content", () => {
+    expect(
+      sameTextInsert(
+        { language: "la", languageLabel: "Latin", content: "rex" },
+        { language: "la", languageLabel: "Latin", content: "rex" },
+      ),
+    ).toBe(true);
+    expect(
+      sameTextInsert(
+        { language: "la", languageLabel: "Latin", content: "rex" },
+        { language: "la", languageLabel: "Latin", content: "regina" },
+      ),
+    ).toBe(false);
+  });
+
+  it("treats a missing chain as empty", () => {
+    const body = {
+      language: "la",
+      edition: "en",
+      surface: "rex",
+      sentence: "rex est",
+      lemma: "rex",
+      status: "found",
+    };
+    expect(sameLookupInsert(body, { ...body, chain: [] })).toBe(true);
+    expect(sameLookupInsert({ ...body, chain: ["rex"] }, { ...body, chain: ["regina"] })).toBe(
+      false,
+    );
   });
 });

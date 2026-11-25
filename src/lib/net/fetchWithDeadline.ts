@@ -17,6 +17,7 @@ export async function fetchWithDeadline(
   return fetchImpl(input, { ...init, signal });
 }
 
+/** A deadline abort. A caller's own `AbortError` is not a timeout. */
 export function isTimeoutError(error: unknown): boolean {
-  return error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+  return error instanceof Error && error.name === "TimeoutError";
 }

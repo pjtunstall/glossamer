@@ -73,10 +73,13 @@ export function clampLookupSentence(sentence: string): string {
   return truncateChars(sentence, MAX_LOOKUP_SENTENCE_CHARS);
 }
 
+/** ASCII, so JavaScript sort order matches Postgres `COLLATE "C"`. */
+const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+
 export function isValidId(id: unknown): id is string {
   return (
     typeof id === "string" &&
-    id.length > 0 &&
+    ID_PATTERN.test(id) &&
     charLength(id) <= MAX_ID_CHARS
   );
 }

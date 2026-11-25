@@ -113,6 +113,7 @@ function stepId(
   page: IdCursorPage,
 ): "done" | "advanced" | "stuck" {
   if (page.done) return "done";
+  // Ids are ASCII (`isValidId`), so this matches Postgres `COLLATE "C"`.
   if (page.next && (before === null || page.next > before)) return "advanced";
   return "stuck";
 }

@@ -58,9 +58,11 @@ describe("preference push", () => {
     expect(preferencePushVerdict(null, newer)).toBe("reject");
   });
 
-  it("applies a rejected server row only when the local record is clean", () => {
+  it("rebases a dirty edit onto the server time and adopts a clean row", () => {
     const dirty = local({ dirty: true });
-    expect(reconcileRejectedPush(dirty, server())).toEqual(dirty);
+    const rebased = reconcileRejectedPush(dirty, server());
+    expect(rebased).toEqual({ ...dirty, updatedAt: newer, dirty: true });
+    expect(preferencePushVerdict(rebased.updatedAt, newer)).toBe("accept");
     expect(reconcileRejectedPush(local(), server())).toMatchObject({
       language: "en",
       highlighting: true,

@@ -17,7 +17,7 @@ import { captureScope, scopeWritable, type DbScope } from "@/lib/db/scope";
 import { announceLibraryChange } from "@/lib/db/tabSignal";
 import { listTexts } from "@/lib/db/texts";
 import type { TextRow } from "@/lib/db/types";
-import { hasUnsyncedRows } from "@/lib/db/unsynced";
+import { hasParkedRows, hasUnsyncedRows } from "@/lib/db/unsynced";
 import { fetchWithDeadline } from "@/lib/net/fetchWithDeadline";
 import {
   readPreferences,
@@ -32,14 +32,19 @@ import {
   releaseSyncHold,
 } from "@/lib/sync/epoch";
 import { enqueueAccountWork } from "@/lib/sync/queue";
-import { fetchAccountSnapshot, runAccountSync } from "@/lib/sync/runSync";
+import {
+  fetchAccountSnapshot,
+  runAccountSyncUntilQuiet,
+  type SyncResult,
+} from "@/lib/sync/runSync";
 import { useRef, useState, type ChangeEvent, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { importNote } from "./importNote";
 
 export type AccountDeps = {
   setStorageNote: (message: string | null) => void;
+  showParkedNote: (message: string) => void;
   reloadTextsFromDb: (db: DbScope["db"], userId: string | null) => Promise<void>;
-  syncNow: (quiet: boolean, scope: DbScope) => Promise<void>;
+  syncNow: (quiet: boolean, scope: DbScope) => Promise<SyncResult | null>;
   applyPreferencesToUi: (prefs: LocalPreferences, forceDraft?: boolean) => void;
   setTexts: Dispatch<SetStateAction<TextRow[]>>;
   setActiveId: Dispatch<SetStateAction<string | null>>;
@@ -152,21 +157,26 @@ export function useAccount(deps: AccountDeps) {
     holdSync("flushing");
     const epoch = currentEpoch();
     await enqueueAccountWork(async () => {
-      const first = await runAccountSync(scope.db, epoch);
-      const unsyncedAfter = first.ok ? await hasUnsyncedRows(scope.db) : true;
-      const second =
-        first.ok && unsyncedAfter ? await runAccountSync(scope.db, epoch) : first;
-      const stillUnsynced =
-        second.ok && unsyncedAfter
-          ? await hasUnsyncedRows(scope.db)
-          : unsyncedAfter;
-      if (second.aborted || !second.ok || stillUnsynced) {
-        if (!second.aborted) {
+      let flushed = await runAccountSyncUntilQuiet(scope.db, epoch);
+      let stillUnsynced = flushed.ok ? await hasUnsyncedRows(scope.db) : true;
+      if (flushed.ok && stillUnsynced && !flushed.aborted) {
+        flushed = await runAccountSyncUntilQuiet(scope.db, epoch);
+        stillUnsynced = flushed.ok ? await hasUnsyncedRows(scope.db) : true;
+      }
+      if (flushed.aborted || !flushed.ok || stillUnsynced) {
+        if (!flushed.aborted) {
           deps.setStorageNote(
-            second.error ??
+            flushed.error ??
               "Could not sign out because local changes are still unsynced.",
           );
         }
+        reopenHoldIf("flushing");
+        return;
+      }
+      if (await hasParkedRows(scope.db)) {
+        deps.setStorageNote(
+          "Could not sign out because some items never reached your account. Delete them or try again, then sign out.",
+        );
         reopenHoldIf("flushing");
         return;
       }
@@ -214,6 +224,13 @@ export function useAccount(deps: AccountDeps) {
           { method: "DELETE" },
           SYNC_FETCH_TIMEOUT_MS,
         );
+        if (response.status === 403) {
+          reopenHoldIf("teardown");
+          deps.setStorageNote(
+            "Could not clear account data. Sign in again, then retry.",
+          );
+          return;
+        }
         if (!response.ok) {
           reopenHoldIf("teardown");
           deps.setStorageNote("Could not clear account data on the server.");
@@ -323,15 +340,27 @@ export function useAccount(deps: AccountDeps) {
     deps.clearLookup();
 
     let note = importNote(result);
+    let retry = false;
     if (signedIn) {
       try {
-        await deps.syncNow(true, captureScope());
-        note = `${note} Replaced the account with this file.`;
+        const synced = await deps.syncNow(true, captureScope());
+        if (!synced || synced.aborted || !synced.ok) {
+          note = `${note} ${synced?.error ?? "Could not sync to your account."}`;
+          retry = Boolean(synced?.limitError || synced?.parkedNote);
+        } else if (synced.pullFailed) {
+          note = `${note} Uploaded this file, but the account could not be fully downloaded.`;
+        } else if (synced.parkedNote) {
+          note = `${note} ${synced.parkedNote}`;
+          retry = true;
+        } else {
+          note = `${note} Replaced the account with this file.`;
+        }
       } catch {
         note = `${note} Could not sync to your account.`;
       }
     }
-    deps.setStorageNote(note);
+    if (retry) deps.showParkedNote(note);
+    else deps.setStorageNote(note);
   }
 
   async function handleImportFile(event: ChangeEvent<HTMLInputElement>) {

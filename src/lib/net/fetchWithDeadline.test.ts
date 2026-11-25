@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fetchWithDeadline } from "./fetchWithDeadline";
+import { fetchWithDeadline, isTimeoutError } from "./fetchWithDeadline";
 
 describe("fetchWithDeadline", () => {
   it("rejects a fetch that never responds, once, with no second attempt", async () => {
@@ -22,5 +22,12 @@ describe("fetchWithDeadline", () => {
       fetchWithDeadline("https://example.test/define", undefined, 20, fetchImpl),
     ).rejects.toBeTruthy();
     expect(calls).toBe(1);
+  });
+});
+
+describe("isTimeoutError", () => {
+  it("matches a deadline and not a caller abort", () => {
+    expect(isTimeoutError(new DOMException("timed out", "TimeoutError"))).toBe(true);
+    expect(isTimeoutError(new DOMException("aborted", "AbortError"))).toBe(false);
   });
 });

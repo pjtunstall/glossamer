@@ -110,6 +110,54 @@ export function tombstonesForImport(
     .map((id) => ({ kind, id }));
 }
 
+/** Title is not compared. A title change travels as a title update. */
+export function sameTextInsert(
+  existing: { language: string; languageLabel: string; content: string },
+  incoming: { language: string; languageLabel: string; content: string },
+): boolean {
+  return (
+    existing.language === incoming.language &&
+    existing.languageLabel === incoming.languageLabel &&
+    existing.content === incoming.content
+  );
+}
+
+export function sameChain(
+  existing: readonly string[] | null | undefined,
+  incoming: readonly string[] | null | undefined,
+): boolean {
+  const left = existing ?? [];
+  const right = incoming ?? [];
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
+export function sameLookupInsert(
+  existing: {
+    language: string;
+    edition: string;
+    surface: string;
+    sentence: string;
+    lemma: string | null;
+    status: string;
+    chain?: readonly string[] | null;
+  },
+  incoming: {
+    language: string;
+    edition: string;
+    surface: string;
+    sentence: string;
+    lemma: string | null;
+    status: string;
+    chain?: readonly string[] | null;
+  },
+): boolean {
+  return sameLookupBody(existing, incoming) && sameChain(existing.chain, incoming.chain);
+}
+
 export function sameTextBody(
   a: { content: string },
   b: { content: string },

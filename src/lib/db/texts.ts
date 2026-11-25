@@ -1,3 +1,4 @@
+import { charLength } from "@/lib/charLength";
 import { MAX_TEXTS_BYTES } from "@/lib/config";
 import {
   contentTooLong,
@@ -76,7 +77,7 @@ export async function saveText(
         ok: false as const,
         error: {
           kind: "too_long" as const,
-          length: normalised.content.length,
+          length: charLength(normalised.content),
           message: tooLong.message,
         },
       };

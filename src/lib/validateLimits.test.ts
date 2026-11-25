@@ -9,6 +9,7 @@ import {
   clampTitle,
   contentTooLong,
   estimateTextBytes,
+  isValidId,
   normalizeTextFields,
   quotaWouldExceed,
 } from "./validateLimits";
@@ -84,5 +85,14 @@ describe("clampTitle / normalizeTextFields", () => {
       expect(result.value.title).toBe("Note");
       expect(result.value.languageLabel).toBe("Latin");
     }
+  });
+});
+
+describe("isValidId", () => {
+  it("accepts an ASCII id and rejects spaces, marks, and an overlong id", () => {
+    expect(isValidId("550e8400-e29b-41d4-a716-446655440000")).toBe(true);
+    expect(isValidId("bad id")).toBe(false);
+    expect(isValidId("é")).toBe(false);
+    expect(isValidId("x".repeat(65))).toBe(false);
   });
 });

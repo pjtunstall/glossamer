@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAnyLanguage } from "@/lib/languages/types";
+import { allowDefineRequest, requestClientKey } from "@/lib/server/inboundLimit";
 import { defineQueryError } from "@/lib/wiktapi/defineQuery";
 import { fetchTrimmedWord } from "@/lib/wiktapi/fetchWord";
 import { WiktapiError } from "@/lib/wiktapi/shared";
@@ -18,6 +19,13 @@ export async function GET(request: Request) {
     return NextResponse.json(
       { error: queryError },
       { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  if (!allowDefineRequest(requestClientKey(request))) {
+    return NextResponse.json(
+      { error: "Too many requests. Try again in a moment." },
+      { status: 429, headers: { "Cache-Control": "no-store" } },
     );
   }
 
