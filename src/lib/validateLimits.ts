@@ -11,6 +11,7 @@ import {
   MAX_TEXTS_BYTES,
   MAX_TITLE_CHARS,
 } from "@/lib/config";
+import { charLength, truncateChars } from "@/lib/charLength";
 import {
   type LimitFailure,
   invalidContextMessage,
@@ -21,7 +22,10 @@ import {
   textsQuotaMessage,
 } from "@/lib/limitMessages";
 
-/** UTF-16-ish size estimate used for the texts quota (client + server + DB). */
+/**
+ * Quota estimate matching the Postgres trigger:
+ * sum of `char_length(...)` fields × 2.
+ */
 export function estimateTextBytes(parts: {
   title: string;
   language: string;
@@ -29,65 +33,66 @@ export function estimateTextBytes(parts: {
   content: string;
 }): number {
   return (
-    (parts.title.length +
-      parts.language.length +
-      parts.languageLabel.length +
-      parts.content.length) *
+    (charLength(parts.title) +
+      charLength(parts.language) +
+      charLength(parts.languageLabel) +
+      charLength(parts.content)) *
     2
   );
 }
 
 export function clampTitle(title: string): string {
-  return title.slice(0, MAX_TITLE_CHARS);
+  return truncateChars(title, MAX_TITLE_CHARS);
 }
 
 export function clampLanguage(language: string): string {
-  return language.slice(0, MAX_LANGUAGE_CHARS);
+  return truncateChars(language, MAX_LANGUAGE_CHARS);
 }
 
 export function clampLanguageLabel(label: string): string {
-  return label.slice(0, MAX_LANGUAGE_LABEL_CHARS);
+  return truncateChars(label, MAX_LANGUAGE_LABEL_CHARS);
 }
 
 export function clampEdition(edition: string): string {
-  return edition.slice(0, MAX_EDITION_CHARS);
+  return truncateChars(edition, MAX_EDITION_CHARS);
 }
 
 export function clampSurface(surface: string): string {
-  return surface.slice(0, MAX_SURFACE_CHARS);
+  return truncateChars(surface, MAX_SURFACE_CHARS);
 }
 
 export function clampLemma(lemma: string): string {
-  return lemma.slice(0, MAX_LEMMA_CHARS);
+  return truncateChars(lemma, MAX_LEMMA_CHARS);
 }
 
 export function clampContextSentence(sentence: string): string {
-  return sentence.trim().slice(0, CONTEXT_MAX);
+  return truncateChars(sentence.trim(), CONTEXT_MAX);
 }
 
 export function clampLookupSentence(sentence: string): string {
-  return sentence.slice(0, MAX_LOOKUP_SENTENCE_CHARS);
+  return truncateChars(sentence, MAX_LOOKUP_SENTENCE_CHARS);
 }
 
 export function isValidId(id: unknown): id is string {
-  return typeof id === "string" && id.length > 0 && id.length <= MAX_ID_CHARS;
+  return (
+    typeof id === "string" &&
+    id.length > 0 &&
+    charLength(id) <= MAX_ID_CHARS
+  );
 }
 
-export function contentTooLong(
-  content: string,
-): LimitFailure | null {
-  if (content.length > MAX_TEXT_CHARS) {
+export function contentTooLong(content: string): LimitFailure | null {
+  const length = charLength(content);
+  if (length > MAX_TEXT_CHARS) {
     return {
       code: "text_too_long",
-      message: textTooLongMessage(content.length),
+      message: textTooLongMessage(length),
     };
   }
   return null;
 }
 
-export function quotaWouldExceed(
-  wouldBytes: number,
-): LimitFailure | null {
+export function quotaWouldExceed(wouldBytes: number): LimitFailure | null {
   if (wouldBytes > MAX_TEXTS_BYTES) {
     return { code: "texts_quota", message: textsQuotaMessage() };
   }

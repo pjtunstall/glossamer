@@ -1,3 +1,4 @@
+import { truncateChars } from "@/lib/charLength";
 import {
   clampEdition,
   clampLanguage,
@@ -11,6 +12,7 @@ import {
   isValidId,
   quotaWouldExceed,
 } from "@/lib/validateLimits";
+import { MAX_ID_CHARS } from "@/lib/config";
 import { readPreferences, writePreferences } from "@/lib/preferences";
 import { getDb } from "./schema";
 import { allocateUniqueTitle } from "./titles";
@@ -130,7 +132,7 @@ export async function importGuestData(raw: unknown): Promise<ImportResult> {
   }
 
   const lookups: LookupRow[] = data.lookups.filter(isLookupRow).map((row) => ({
-    id: row.id.slice(0, 64),
+    id: truncateChars(row.id, MAX_ID_CHARS),
     language: clampLanguage(row.language),
     edition: clampEdition(
       typeof row.edition === "string" && row.edition ? row.edition : "en",

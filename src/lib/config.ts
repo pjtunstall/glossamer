@@ -1,4 +1,8 @@
-/** All tunable app values live here. Keep Postgres CHECKs in sync (drizzle). */
+/**
+ * All tunable app values live here. Keep Postgres CHECKs in sync (drizzle).
+ * Length limits count Unicode code points (`src/lib/charLength.ts` /
+ * Postgres `char_length()`), not UTF-16 code units.
+ */
 
 export const EDITION = "en";
 

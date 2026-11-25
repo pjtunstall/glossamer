@@ -1,9 +1,10 @@
 import { MAX_TITLE_CHARS } from "@/lib/config";
+import { charLength, truncateChars } from "@/lib/charLength";
 import { getDb } from "./schema";
 import type { TextRow } from "./types";
 
 export function truncateTitle(title: string): string {
-  return title.slice(0, MAX_TITLE_CHARS);
+  return truncateChars(title, MAX_TITLE_CHARS);
 }
 
 /** Default title when the user leaves the field blank: "Untitled {language}". */
@@ -36,7 +37,7 @@ export function allocateUniqueTitle(
   for (let n = 2; n < 10_000; n += 1) {
     const suffix = ` ${n}`;
     const candidate = truncateTitle(
-      `${base.slice(0, Math.max(0, MAX_TITLE_CHARS - suffix.length))}${suffix}`,
+      `${truncateChars(base, Math.max(0, MAX_TITLE_CHARS - charLength(suffix)))}${suffix}`,
     );
     if (!taken.has(candidate)) {
       taken.add(candidate);

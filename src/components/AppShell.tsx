@@ -35,6 +35,7 @@ import {
 import { setDbUser } from "@/lib/db/schema";
 import { deleteText, listTexts, saveText, truncateTitle } from "@/lib/db/texts";
 import type { LookupRow, TextRow } from "@/lib/db/types";
+import { charLength } from "@/lib/charLength";
 import { textLimitLabel } from "@/lib/formatSyncLimit";
 import { textTooLongMessage } from "@/lib/limitMessages";
 import { findExactCodeMatch, findExactLabelMatch } from "@/lib/languages/match";
@@ -477,8 +478,9 @@ export function AppShell({ oauth }: AppShellProps) {
     const content = draftContent.trim();
     if (!content || !draftLanguage) return;
 
-    if (content.length > MAX_TEXT_CHARS) {
-      setFormError(textTooLongMessage(content.length));
+    const contentChars = charLength(content);
+    if (contentChars > MAX_TEXT_CHARS) {
+      setFormError(textTooLongMessage(contentChars));
       return;
     }
 
