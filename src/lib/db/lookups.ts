@@ -1,4 +1,11 @@
 import { EDITION } from "@/lib/config";
+import {
+  clampEdition,
+  clampLanguage,
+  clampLemma,
+  clampLookupSentence,
+  clampSurface,
+} from "@/lib/validateLimits";
 import { getDb } from "./schema";
 import type { LookupRow } from "./types";
 
@@ -11,11 +18,11 @@ export async function addLookup(input: {
 }): Promise<LookupRow> {
   const row: LookupRow = {
     id: crypto.randomUUID(),
-    language: input.language,
-    edition: EDITION,
-    surface: input.surface,
-    sentence: input.sentence,
-    lemma: input.lemma,
+    language: clampLanguage(input.language),
+    edition: clampEdition(EDITION),
+    surface: clampSurface(input.surface),
+    sentence: clampLookupSentence(input.sentence),
+    lemma: input.lemma ? clampLemma(input.lemma) : null,
     status: input.status,
     looked_up_at: Date.now(),
     synced_at: "",

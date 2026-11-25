@@ -25,6 +25,8 @@ export type SyncResult = {
   pulled: { texts: number; lookups: number; contexts: number };
   pushed: { texts: number; lookups: number; contexts: number };
   error?: string;
+  /** True when the failure is a size / quota limit (always show to the user). */
+  limitError?: boolean;
 };
 
 function toIso(ms: number): string {
@@ -84,7 +86,9 @@ async function pushBatch(
     body: JSON.stringify(body),
   });
   if (!response.ok) return null;
-  return (await response.json()) as SyncPushResponse;
+  const payload = (await response.json()) as SyncPushResponse;
+  if (!Array.isArray(payload.rejected)) payload.rejected = [];
+  return payload;
 }
 
 async function pullRemote(): Promise<SyncPullResponse | null> {
@@ -159,6 +163,8 @@ export async function runAccountSync(): Promise<SyncResult> {
 
     const pushed = { texts: 0, lookups: 0, contexts: 0 };
 
+    let limitMessage: string | undefined;
+
     for (let round = 0; round < 20; round += 1) {
       const pushResult = await pushBatch(readPreferences());
       if (!pushResult) {
@@ -168,6 +174,10 @@ export async function runAccountSync(): Promise<SyncResult> {
           pushed,
           error: "Could not upload local changes.",
         };
+      }
+
+      if (pushResult.rejected.length > 0 && !limitMessage) {
+        limitMessage = pushResult.rejected[0]!.message;
       }
 
       const at = pushResult.syncedAt;
@@ -191,6 +201,16 @@ export async function runAccountSync(): Promise<SyncResult> {
         (await listUnsyncedLookups(1)).length +
         (await listUnsyncedContexts(1)).length;
       if (stillPending === 0) break;
+    }
+
+    if (limitMessage) {
+      return {
+        ok: false,
+        pulled,
+        pushed,
+        error: limitMessage,
+        limitError: true,
+      };
     }
 
     return { ok: true, pulled, pushed };
@@ -233,7 +253,8 @@ export async function deleteRemoteText(id: string): Promise<void> {
       { method: "DELETE" },
     );
   } catch {
-    // Local delete already succeeded; remote cleanup can retry later.
+    // Best-effort only: local delete already succeeded; no retry queue.
+    // A later pull may resurrect the row if it is still on the server.
   }
 }
 
@@ -244,6 +265,7 @@ export async function deleteRemoteLookup(id: string): Promise<void> {
       { method: "DELETE" },
     );
   } catch {
-    // Local delete already succeeded; remote cleanup can retry later.
+    // Best-effort only: local delete already succeeded; no retry queue.
+    // A later pull may resurrect the row if it is still on the server.
   }
 }

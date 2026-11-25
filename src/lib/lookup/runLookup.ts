@@ -2,10 +2,7 @@ import { FORM_OF_MAX_DEPTH } from "@/lib/config";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 import { collectLemmas } from "./lemmas";
 import { DefineError, fetchDefine } from "./fetchDefine";
-import {
-  normaliseHeadwords,
-  preferDiacriticHeadword,
-} from "@/lib/text/words";
+import { normaliseHeadwords } from "@/lib/text/words";
 
 export type LookupStatus = "found" | "not_found" | "error";
 
@@ -32,10 +29,9 @@ async function fetchFirstHit(
 ): Promise<TrimmedWordResponse | null> {
   for (const headword of normaliseHeadwords(surface, lang)) {
     const response = await fetchDefine(headword, lang);
-    if (response.entries.length > 0) {
-      const word = preferDiacriticHeadword(surface, response.word, lang);
-      return word === response.word ? response : { ...response, word };
-    }
+    // Keep Wiktapi's page title as `word` (history/context key). Entry
+    // display prefers each sense's canonical form in DefinitionPanel.
+    if (response.entries.length > 0) return response;
   }
   return null;
 }

@@ -1,20 +1,22 @@
-import { MAX_TEXT_CHARS, MAX_TEXTS_MB } from "@/lib/config";
+import { MAX_TEXTS_BYTES } from "@/lib/config";
+import {
+  contentTooLong,
+  estimateTextBytes,
+  quotaWouldExceed,
+} from "@/lib/validateLimits";
 import { getDb } from "./schema";
 import { allocateUniqueTitle, normalizeTitle, truncateTitle } from "./titles";
 import type { TextRow } from "./types";
 
 export { truncateTitle };
 
-const BYTES_PER_MB = 1024 * 1024;
-
 function textBytes(text: TextRow): number {
-  // UTF-16-ish estimate is fine for a soft quota.
-  return (
-    text.title.length +
-    text.language.length +
-    text.languageLabel.length +
-    text.content.length
-  ) * 2;
+  return estimateTextBytes({
+    title: text.title,
+    language: text.language,
+    languageLabel: text.languageLabel,
+    content: text.content,
+  });
 }
 
 export async function listTexts(): Promise<TextRow[]> {
@@ -41,8 +43,8 @@ export async function totalTextsBytes(
 }
 
 export type SaveTextError =
-  | { kind: "too_long"; length: number }
-  | { kind: "quota"; wouldBytes: number; maxBytes: number };
+  | { kind: "too_long"; length: number; message: string }
+  | { kind: "quota"; wouldBytes: number; maxBytes: number; message: string };
 
 export async function saveText(
   text: TextRow,
@@ -61,19 +63,29 @@ export async function saveText(
     synced_at: text.synced_at ?? "",
   };
 
-  if (normalised.content.length > MAX_TEXT_CHARS) {
+  const tooLong = contentTooLong(normalised.content);
+  if (tooLong) {
     return {
       ok: false,
-      error: { kind: "too_long", length: normalised.content.length },
+      error: {
+        kind: "too_long",
+        length: normalised.content.length,
+        message: tooLong.message,
+      },
     };
   }
 
-  const maxBytes = MAX_TEXTS_MB * BYTES_PER_MB;
   const wouldBytes = await totalTextsBytes(normalised, normalised.id);
-  if (wouldBytes > maxBytes) {
+  const quota = quotaWouldExceed(wouldBytes);
+  if (quota) {
     return {
       ok: false,
-      error: { kind: "quota", wouldBytes, maxBytes },
+      error: {
+        kind: "quota",
+        wouldBytes,
+        maxBytes: MAX_TEXTS_BYTES,
+        message: quota.message,
+      },
     };
   }
 

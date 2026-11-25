@@ -15,7 +15,6 @@ import { ConfirmDialog, LoginSyncDialog } from "@/components/SyncDialogs";
 import { deleteUser, signOut, useSession } from "@/lib/auth-client";
 import {
   MAX_TEXT_CHARS,
-  MAX_TEXTS_MB,
   MAX_TITLE_CHARS,
   WIKTAPI_RATE_PER_MINUTE,
 } from "@/lib/config";
@@ -37,6 +36,7 @@ import { setDbUser } from "@/lib/db/schema";
 import { deleteText, listTexts, saveText, truncateTitle } from "@/lib/db/texts";
 import type { LookupRow, TextRow } from "@/lib/db/types";
 import { textLimitLabel } from "@/lib/formatSyncLimit";
+import { textTooLongMessage } from "@/lib/limitMessages";
 import { findExactCodeMatch, findExactLabelMatch } from "@/lib/languages/match";
 import {
   ANY_LANGUAGE_CODE,
@@ -180,17 +180,18 @@ export function AppShell({ oauth }: AppShellProps) {
     const task = async () => {
       if (!session?.user) return;
       const result = await runAccountSync();
-      if (!result.ok) {
-        if (!quiet) {
-          setStorageNote(result.error ?? "Sync failed.");
-        }
-        return;
-      }
       const prefs = readPreferences();
       setHighlighting(prefs.highlighting);
       setDraftLanguage(prefs.language);
       setDraftLanguageLabel(prefs.languageLabel || prefs.language);
       await reloadTextsFromDb();
+      if (!result.ok) {
+        // Always surface size/quota failures; other sync errors stay quiet in background.
+        if (!quiet || result.limitError) {
+          setStorageNote(result.error ?? "Sync failed.");
+        }
+        return;
+      }
       if (
         !quiet &&
         (result.pulled.texts > 0 ||
@@ -477,9 +478,7 @@ export function AppShell({ oauth }: AppShellProps) {
     if (!content || !draftLanguage) return;
 
     if (content.length > MAX_TEXT_CHARS) {
-      setFormError(
-        `Text is too long (${content.length.toLocaleString()} characters). Maximum is ${limitLabel}.`,
-      );
+      setFormError(textTooLongMessage(content.length));
       return;
     }
 
@@ -497,15 +496,7 @@ export function AppShell({ oauth }: AppShellProps) {
     try {
       const result = await saveText(saved);
       if (!result.ok) {
-        if (result.error.kind === "too_long") {
-          setFormError(
-            `Text is too long (${result.error.length.toLocaleString()} characters). Maximum is ${limitLabel}.`,
-          );
-        } else {
-          setFormError(
-            `Saved texts would exceed ${MAX_TEXTS_MB} MB. Remove a text and try again.`,
-          );
-        }
+        setFormError(result.error.message);
         return;
       }
       stored = result.text;
@@ -784,10 +775,14 @@ export function AppShell({ oauth }: AppShellProps) {
     if (await guestHasData()) {
       try {
         const merged = await mergeGuestIntoActiveDb();
-        await reloadTextsFromDb();
-        setStorageNote(
-          `Moved ${merged.texts} texts, ${merged.lookups} lookups, and ${merged.contexts} context sentences into this account.`,
-        );
+        if (!merged.ok) {
+          setStorageNote(merged.error);
+        } else {
+          await reloadTextsFromDb();
+          setStorageNote(
+            `Moved ${merged.counts.texts} texts, ${merged.counts.lookups} lookups, and ${merged.counts.contexts} context sentences into this account.`,
+          );
+        }
       } catch {
         setStorageNote("Could not move data from before sign-in.");
       }
@@ -1084,37 +1079,6 @@ export function AppShell({ oauth }: AppShellProps) {
               </svg>
             </span>
           </button>
-          <button
-            type="button"
-            className="btn btn--quiet header-info"
-            aria-pressed={showInfo}
-            aria-label={showInfo ? "Close info" : "About Glossamer"}
-            onClick={() => {
-              if (showInfo) closeInfo();
-              else openInfo();
-            }}
-          >
-            <span className="header-info__glyph" aria-hidden="true">
-              i
-            </span>
-          </button>
-          <button
-            type="button"
-            className="btn btn--quiet header-info"
-            aria-pressed={showLegal}
-            aria-label={showLegal ? "Close legal notice" : "Legal notice"}
-            onClick={() => {
-              if (showLegal) closeLegal();
-              else openLegal();
-            }}
-          >
-            <span
-              className="header-info__glyph header-info__glyph--scales"
-              aria-hidden="true"
-            >
-              ⚖
-            </span>
-          </button>
           {reading ? (
             <button
               type="button"
@@ -1153,6 +1117,37 @@ export function AppShell({ oauth }: AppShellProps) {
               </span>
             </button>
           ) : null}
+          <button
+            type="button"
+            className="btn btn--quiet header-info"
+            aria-pressed={showInfo}
+            aria-label={showInfo ? "Close info" : "About Glossamer"}
+            onClick={() => {
+              if (showInfo) closeInfo();
+              else openInfo();
+            }}
+          >
+            <span className="header-info__glyph" aria-hidden="true">
+              i
+            </span>
+          </button>
+          <button
+            type="button"
+            className="btn btn--quiet header-info"
+            aria-pressed={showLegal}
+            aria-label={showLegal ? "Close legal notice" : "Legal notice"}
+            onClick={() => {
+              if (showLegal) closeLegal();
+              else openLegal();
+            }}
+          >
+            <span
+              className="header-info__glyph header-info__glyph--scales"
+              aria-hidden="true"
+            >
+              ⚖
+            </span>
+          </button>
           <AuthControls
             ref={authControlsRef}
             githubConfigured={oauth.github}
@@ -1787,7 +1782,12 @@ export function AppShell({ oauth }: AppShellProps) {
                       setDraftContent(event.target.value);
                       setFormError(null);
                     }}
-                    aria-describedby="storage-hint"
+                    aria-invalid={formError ? true : undefined}
+                    aria-describedby={
+                      formError
+                        ? "storage-hint text-content-error"
+                        : "storage-hint"
+                    }
                     placeholder="Paste a passage…"
                   />
                   <p className="field__hint" id="storage-hint">
@@ -1796,7 +1796,11 @@ export function AppShell({ oauth }: AppShellProps) {
                       : `Saved to your account (max ${limitLabel}).`}
                   </p>
                   {formError ? (
-                    <p className="field__hint" role="alert">
+                    <p
+                      className="field__hint"
+                      id="text-content-error"
+                      role="alert"
+                    >
                       {formError}
                     </p>
                   ) : null}

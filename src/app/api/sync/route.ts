@@ -1,10 +1,14 @@
+import { EDITION, SYNC_BATCH } from "@/lib/config";
 import {
-  CONTEXT_MAX,
-  EDITION,
-  MAX_TITLE_CHARS,
-  SYNC_BATCH,
-  SYNC_TEXT_CHARS,
-} from "@/lib/config";
+  clampLanguage,
+  clampLanguageLabel,
+  estimateTextBytes,
+  normalizeContextFields,
+  normalizeLookupFields,
+  normalizeTextFields,
+  quotaWouldExceed,
+} from "@/lib/validateLimits";
+import { limitFailureFromDbError } from "@/lib/server/dbErrors";
 import { getSql } from "@/lib/server/postgres";
 import {
   contexts,
@@ -20,9 +24,10 @@ import type {
   SyncPullResponse,
   SyncPushRequest,
   SyncPushResponse,
+  SyncRejection,
   SyncTextPayload,
 } from "@/lib/sync/types";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 function asPrefs(
@@ -36,12 +41,18 @@ function asPrefs(
   };
 }
 
-function clampTitle(title: string): string {
-  return title.slice(0, MAX_TITLE_CHARS);
-}
-
-function isLookupStatus(value: unknown): value is "found" | "not_found" {
-  return value === "found" || value === "not_found";
+async function existingTextBytes(userId: string): Promise<number> {
+  const db = getSql();
+  const [row] = await db
+    .select({
+      bytes: sql<number>`coalesce(sum(
+        (char_length(${texts.title}) + char_length(${texts.language}) +
+         char_length(${texts.languageLabel}) + char_length(${texts.content})) * 2
+      ), 0)`,
+    })
+    .from(texts)
+    .where(eq(texts.userId, userId));
+  return Number(row?.bytes ?? 0);
 }
 
 export async function GET(): Promise<Response> {
@@ -118,18 +129,19 @@ export async function POST(request: Request): Promise<Response> {
 
   const db = getSql();
   const syncedAt = new Date();
+  const rejected: SyncRejection[] = [];
 
   let prefsPayload: SyncPreferencesPayload | null = null;
 
   if (body.preferences) {
     const language =
       typeof body.preferences.language === "string"
-        ? body.preferences.language.slice(0, 32)
+        ? clampLanguage(body.preferences.language) || "?"
         : "?";
     const languageLabel =
       typeof body.preferences.languageLabel === "string" &&
       body.preferences.languageLabel.trim()
-        ? body.preferences.languageLabel.slice(0, 120)
+        ? clampLanguageLabel(body.preferences.languageLabel)
         : language;
     const highlighting = Boolean(body.preferences.highlighting);
 
@@ -172,117 +184,221 @@ export async function POST(request: Request): Promise<Response> {
     contexts: [] as string[],
   };
 
+  let usedBytes = await existingTextBytes(userId);
+  const existingIds = new Set(
+    (
+      await db
+        .select({ id: texts.id })
+        .from(texts)
+        .where(eq(texts.userId, userId))
+    ).map((row) => row.id),
+  );
+
   const textBatch = (body.texts ?? []).slice(0, SYNC_BATCH);
   for (const item of textBatch) {
-    if (!item || typeof item.id !== "string" || !item.id) continue;
-    if (typeof item.content !== "string") continue;
-    if (item.content.length > SYNC_TEXT_CHARS) continue;
-    if (typeof item.title !== "string" || typeof item.language !== "string") {
+    const normalised = normalizeTextFields(item ?? {});
+    if (!normalised.ok) {
+      rejected.push({
+        kind: "text",
+        id: typeof item?.id === "string" ? item.id : "",
+        code: normalised.error.code,
+        message: normalised.error.message,
+      });
       continue;
     }
-    if (!item.title.trim()) continue;
-    const languageLabel =
-      typeof item.languageLabel === "string" ? item.languageLabel : item.language;
-    const createdAt = new Date(item.createdAt);
-    if (Number.isNaN(createdAt.getTime())) continue;
 
-    await db
-      .insert(texts)
-      .values({
-        id: item.id,
-        userId,
-        title: clampTitle(item.title),
-        language: item.language.slice(0, 32),
-        languageLabel: languageLabel.slice(0, 120),
-        content: item.content,
-        createdAt,
-        syncedAt,
-      })
-      .onConflictDoNothing();
+    const createdAt = new Date(item?.createdAt ?? "");
+    if (Number.isNaN(createdAt.getTime())) {
+      rejected.push({
+        kind: "text",
+        id: normalised.value.id,
+        code: "invalid_text",
+        message: "That text could not be saved.",
+      });
+      continue;
+    }
 
-    // Acknowledge inserts and ids already on the server so the client can
-    // clear local synced_at either way.
+    const already = existingIds.has(normalised.value.id);
+    if (!already) {
+      const addBytes = estimateTextBytes(normalised.value);
+      const quota = quotaWouldExceed(usedBytes + addBytes);
+      if (quota) {
+        rejected.push({
+          kind: "text",
+          id: normalised.value.id,
+          code: quota.code,
+          message: quota.message,
+        });
+        continue;
+      }
+    }
+
+    try {
+      await db
+        .insert(texts)
+        .values({
+          id: normalised.value.id,
+          userId,
+          title: normalised.value.title,
+          language: normalised.value.language,
+          languageLabel: normalised.value.languageLabel,
+          content: normalised.value.content,
+          createdAt,
+          syncedAt,
+        })
+        .onConflictDoNothing();
+    } catch (error) {
+      const failure = limitFailureFromDbError(error) ?? {
+        code: "db_constraint" as const,
+        message: "Could not save because a size limit was exceeded.",
+      };
+      rejected.push({
+        kind: "text",
+        id: normalised.value.id,
+        code: failure.code,
+        message: failure.message,
+      });
+      continue;
+    }
+
     const [existing] = await db
       .select({ id: texts.id })
       .from(texts)
-      .where(and(eq(texts.userId, userId), eq(texts.id, item.id)))
+      .where(and(eq(texts.userId, userId), eq(texts.id, normalised.value.id)))
       .limit(1);
-    if (existing) accepted.texts.push(existing.id);
+    if (existing) {
+      accepted.texts.push(existing.id);
+      if (!already) {
+        existingIds.add(existing.id);
+        usedBytes += estimateTextBytes(normalised.value);
+      }
+    }
   }
 
   const lookupBatch = (body.lookups ?? []).slice(0, SYNC_BATCH);
   for (const item of lookupBatch) {
-    if (!item || typeof item.id !== "string" || !item.id) continue;
-    if (typeof item.surface !== "string" || typeof item.language !== "string") {
+    const normalised = normalizeLookupFields({
+      ...(item ?? {}),
+      edition: item?.edition ?? EDITION,
+    });
+    if (!normalised.ok) {
+      rejected.push({
+        kind: "lookup",
+        id: typeof item?.id === "string" ? item.id : "",
+        code: normalised.error.code,
+        message: normalised.error.message,
+      });
       continue;
     }
-    if (!isLookupStatus(item.status)) continue;
-    const lookedUpAt = new Date(item.lookedUpAt);
-    if (Number.isNaN(lookedUpAt.getTime())) continue;
 
-    await db
-      .insert(lookups)
-      .values({
-        id: item.id,
-        userId,
-        language: item.language.slice(0, 32),
-        edition:
-          typeof item.edition === "string" && item.edition
-            ? item.edition.slice(0, 16)
-            : EDITION,
-        surface: item.surface.slice(0, 500),
-        sentence:
-          typeof item.sentence === "string"
-            ? item.sentence.slice(0, CONTEXT_MAX * 2)
-            : "",
-        lemma:
-          typeof item.lemma === "string" ? item.lemma.slice(0, 500) : null,
-        status: item.status,
-        lookedUpAt,
-        syncedAt,
-      })
-      .onConflictDoNothing();
+    const lookedUpAt = new Date(item?.lookedUpAt ?? "");
+    if (Number.isNaN(lookedUpAt.getTime())) {
+      rejected.push({
+        kind: "lookup",
+        id: normalised.value.id,
+        code: "invalid_lookup",
+        message: "That lookup could not be saved.",
+      });
+      continue;
+    }
+
+    try {
+      await db
+        .insert(lookups)
+        .values({
+          id: normalised.value.id,
+          userId,
+          language: normalised.value.language,
+          edition: normalised.value.edition || EDITION,
+          surface: normalised.value.surface,
+          sentence: normalised.value.sentence,
+          lemma: normalised.value.lemma,
+          status: normalised.value.status,
+          lookedUpAt,
+          syncedAt,
+        })
+        .onConflictDoNothing();
+    } catch (error) {
+      const failure = limitFailureFromDbError(error) ?? {
+        code: "db_constraint" as const,
+        message: "Could not save because a size limit was exceeded.",
+      };
+      rejected.push({
+        kind: "lookup",
+        id: normalised.value.id,
+        code: failure.code,
+        message: failure.message,
+      });
+      continue;
+    }
 
     const [existing] = await db
       .select({ id: lookups.id })
       .from(lookups)
-      .where(and(eq(lookups.userId, userId), eq(lookups.id, item.id)))
+      .where(
+        and(eq(lookups.userId, userId), eq(lookups.id, normalised.value.id)),
+      )
       .limit(1);
     if (existing) accepted.lookups.push(existing.id);
   }
 
   const contextBatch = (body.contexts ?? []).slice(0, SYNC_BATCH);
   for (const item of contextBatch) {
-    if (!item || typeof item.id !== "string" || !item.id) continue;
-    if (
-      typeof item.language !== "string" ||
-      typeof item.lemma !== "string" ||
-      typeof item.sentence !== "string"
-    ) {
+    const normalised = normalizeContextFields(item ?? {});
+    if (!normalised.ok) {
+      rejected.push({
+        kind: "context",
+        id: typeof item?.id === "string" ? item.id : "",
+        code: normalised.error.code,
+        message: normalised.error.message,
+      });
       continue;
     }
-    const sentence = item.sentence.trim().slice(0, CONTEXT_MAX);
-    if (!sentence || !item.lemma) continue;
-    const createdAt = new Date(item.createdAt);
-    if (Number.isNaN(createdAt.getTime())) continue;
 
-    await db
-      .insert(contexts)
-      .values({
-        id: item.id,
-        userId,
-        language: item.language.slice(0, 32),
-        lemma: item.lemma.slice(0, 500),
-        sentence,
-        createdAt,
-        syncedAt,
-      })
-      .onConflictDoNothing();
+    const createdAt = new Date(item?.createdAt ?? "");
+    if (Number.isNaN(createdAt.getTime())) {
+      rejected.push({
+        kind: "context",
+        id: normalised.value.id,
+        code: "invalid_context",
+        message: "That context sentence could not be saved.",
+      });
+      continue;
+    }
+
+    try {
+      await db
+        .insert(contexts)
+        .values({
+          id: normalised.value.id,
+          userId,
+          language: normalised.value.language,
+          lemma: normalised.value.lemma,
+          sentence: normalised.value.sentence,
+          createdAt,
+          syncedAt,
+        })
+        .onConflictDoNothing();
+    } catch (error) {
+      const failure = limitFailureFromDbError(error) ?? {
+        code: "db_constraint" as const,
+        message: "Could not save because a size limit was exceeded.",
+      };
+      rejected.push({
+        kind: "context",
+        id: normalised.value.id,
+        code: failure.code,
+        message: failure.message,
+      });
+      continue;
+    }
 
     const [existing] = await db
       .select({ id: contexts.id })
       .from(contexts)
-      .where(and(eq(contexts.userId, userId), eq(contexts.id, item.id)))
+      .where(
+        and(eq(contexts.userId, userId), eq(contexts.id, normalised.value.id)),
+      )
       .limit(1);
     if (existing) accepted.contexts.push(existing.id);
   }
@@ -290,6 +406,7 @@ export async function POST(request: Request): Promise<Response> {
   const response: SyncPushResponse = {
     preferences: prefsPayload,
     accepted,
+    rejected,
     syncedAt: syncedAt.toISOString(),
   };
   return NextResponse.json(response);

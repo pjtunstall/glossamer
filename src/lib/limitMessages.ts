@@ -1,0 +1,78 @@
+import { MAX_TEXTS_MB } from "@/lib/config";
+import { textLimitLabel } from "@/lib/formatSyncLimit";
+
+/** Machine-readable limit failure codes (API + local storage). */
+export type LimitCode =
+  | "text_too_long"
+  | "texts_quota"
+  | "invalid_id"
+  | "invalid_text"
+  | "invalid_lookup"
+  | "invalid_context"
+  | "batch_too_large"
+  | "db_constraint";
+
+export type LimitFailure = {
+  code: LimitCode;
+  message: string;
+  /** Optional row id when a specific synced item failed. */
+  id?: string;
+};
+
+/** User-facing copy for a text that exceeds {@link MAX_TEXT_CHARS}. */
+export function textTooLongMessage(length: number): string {
+  return `Text is too long (${length.toLocaleString()} characters). Maximum is ${textLimitLabel()}.`;
+}
+
+/** User-facing copy when total saved texts would exceed {@link MAX_TEXTS_MB}. */
+export function textsQuotaMessage(): string {
+  return `Saved texts would exceed ${MAX_TEXTS_MB} MB. Remove a text and try again.`;
+}
+
+export function invalidIdMessage(): string {
+  return "That item has an invalid id and could not be saved.";
+}
+
+export function invalidTextMessage(): string {
+  return "That text is missing a title, language, or content and could not be saved.";
+}
+
+export function invalidLookupMessage(): string {
+  return "That lookup is incomplete and could not be saved.";
+}
+
+export function invalidContextMessage(): string {
+  return "That context sentence is incomplete and could not be saved.";
+}
+
+export function batchTooLargeMessage(): string {
+  return "Too many items in one sync request. Try again — smaller batches will be sent automatically.";
+}
+
+export function dbConstraintMessage(): string {
+  return "Could not save because a size limit was exceeded.";
+}
+
+export function messageForLimitCode(
+  code: LimitCode,
+  detail?: { length?: number },
+): string {
+  switch (code) {
+    case "text_too_long":
+      return textTooLongMessage(detail?.length ?? 0);
+    case "texts_quota":
+      return textsQuotaMessage();
+    case "invalid_id":
+      return invalidIdMessage();
+    case "invalid_text":
+      return invalidTextMessage();
+    case "invalid_lookup":
+      return invalidLookupMessage();
+    case "invalid_context":
+      return invalidContextMessage();
+    case "batch_too_large":
+      return batchTooLargeMessage();
+    case "db_constraint":
+      return dbConstraintMessage();
+  }
+}

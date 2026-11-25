@@ -100,26 +100,3 @@ export function normaliseHeadwords(surface: string, lang: string): string[] {
   return candidates;
 }
 
-/**
- * When a hit was found only after stripping marks, keep the caller's
- * diacritic spelling on the headword for display.
- */
-export function preferDiacriticHeadword(
-  requested: string,
-  foundWord: string,
-  lang: string,
-): string {
-  if (!lookupStripsDiacritics(lang)) return foundWord;
-
-  const requestedNfc = requested.normalize("NFC");
-  const foundNfc = foundWord.normalize("NFC");
-  const sameLetters =
-    stripDiacritics(requestedNfc).toLocaleLowerCase() ===
-    stripDiacritics(foundNfc).toLocaleLowerCase();
-  if (!sameLetters) return foundNfc;
-
-  const requestedHadMarks = stripDiacritics(requestedNfc) !== requestedNfc;
-  const foundHadMarks = stripDiacritics(foundNfc) !== foundNfc;
-  if (requestedHadMarks && !foundHadMarks) return requestedNfc;
-  return foundNfc;
-}

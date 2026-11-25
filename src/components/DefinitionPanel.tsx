@@ -70,6 +70,36 @@ function entryGenders(entry: TrimmedEntry): string[] {
   return GENDER_ORDER.filter((gender) => found.has(gender));
 }
 
+/**
+ * Lemma spelling(s) for this entry from Wiktextract `canonical` forms.
+ * Distinct from the page title (`response.word`), which may omit macrons.
+ */
+function entryCanonicalForms(entry: TrimmedEntry): string[] {
+  const forms: string[] = [];
+  for (const form of entry.forms) {
+    if (!form.tags?.includes("canonical")) continue;
+    if (!forms.includes(form.form)) forms.push(form.form);
+  }
+  return forms;
+}
+
+/** Prefer canonical lemma spelling; fall back to the Wiktionary page title. */
+function entryDisplayWord(entry: TrimmedEntry, pageWord: string): string {
+  const canonicals = entryCanonicalForms(entry);
+  if (canonicals.length === 0) return pageWord;
+  if (canonicals.length === 1) return canonicals[0]!;
+  return canonicals.join(" · ");
+}
+
+function entryHasDisplayContent(entry: TrimmedEntry): boolean {
+  return (
+    entry.senses.length > 0 ||
+    entry.forms.length > 0 ||
+    Boolean(entry.pos) ||
+    entry.sounds.length > 0
+  );
+}
+
 function senseLemmaWords(sense: TrimmedSense): string[] {
   return [...(sense.form_of ?? []), ...(sense.alt_of ?? [])].map(
     (ref) => ref.word,
@@ -286,17 +316,9 @@ function EntryBlock({
   pendingLemmas: string[];
   onOpenLemma: (word: string) => void;
 }) {
-  const ipa = response.entries
-    .flatMap((entry) => entry.sounds)
-    .map((sound) => sound.ipa)
-    .filter((value): value is string => Boolean(value));
-  const uniqueIpa = [...new Set(ipa)];
-  const hasOwnContent = response.entries.some(
-    (entry) =>
-      entry.senses.length > 0 || entry.forms.length > 0 || Boolean(entry.pos),
-  );
+  const visibleEntries = response.entries.filter(entryHasDisplayContent);
 
-  if (!hasOwnContent && bridgeSenses.length === 0) {
+  if (visibleEntries.length === 0 && bridgeSenses.length === 0) {
     return null;
   }
 
@@ -313,22 +335,43 @@ function EntryBlock({
         </div>
       ) : null}
 
-      <header className="def-entry__header">
-        <h3 className="def-entry__word">{response.word}</h3>
-        {uniqueIpa.length > 0 ? (
-          <p className="def-entry__ipa">{uniqueIpa.join(" · ")}</p>
-        ) : null}
-      </header>
-
-      {response.entries.map((entry, entryIndex) => (
-        <EntryBody
-          key={`${response.word}-${entryIndex}`}
-          entry={entry}
-          pendingLemmas={pendingLemmas}
-          hideLemmaLinkTo={bridgeSenses.length > 0 ? response.word : undefined}
-          onOpenLemma={onOpenLemma}
-        />
-      ))}
+      {visibleEntries.length === 0 ? (
+        <header className="def-entry__header">
+          <h3 className="def-entry__word">{response.word}</h3>
+        </header>
+      ) : (
+        visibleEntries.map((entry, entryIndex) => {
+          const displayWord = entryDisplayWord(entry, response.word);
+          const uniqueIpa = [
+            ...new Set(
+              entry.sounds
+                .map((sound) => sound.ipa)
+                .filter((value): value is string => Boolean(value)),
+            ),
+          ];
+          return (
+            <div
+              key={`${displayWord}-${entryIndex}`}
+              className="def-entry__section"
+            >
+              <header className="def-entry__header">
+                <h3 className="def-entry__word">{displayWord}</h3>
+                {uniqueIpa.length > 0 ? (
+                  <p className="def-entry__ipa">{uniqueIpa.join(" · ")}</p>
+                ) : null}
+              </header>
+              <EntryBody
+                entry={entry}
+                pendingLemmas={pendingLemmas}
+                hideLemmaLinkTo={
+                  bridgeSenses.length > 0 ? response.word : undefined
+                }
+                onOpenLemma={onOpenLemma}
+              />
+            </div>
+          );
+        })
+      )}
     </article>
   );
 }
@@ -366,7 +409,8 @@ function WordSearchForm({
         <label htmlFor={fieldId}>{label}</label>
         <input
           id={fieldId}
-          type="text"
+          type="search"
+          enterKeyHint="search"
           autoComplete="off"
           spellCheck={false}
           autoFocus={autoFocus}

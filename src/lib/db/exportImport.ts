@@ -1,3 +1,16 @@
+import {
+  clampEdition,
+  clampLanguage,
+  clampLanguageLabel,
+  clampLemma,
+  clampLookupSentence,
+  clampSurface,
+  clampContextSentence,
+  contentTooLong,
+  estimateTextBytes,
+  isValidId,
+  quotaWouldExceed,
+} from "@/lib/validateLimits";
 import { readPreferences, writePreferences } from "@/lib/preferences";
 import { getDb } from "./schema";
 import { allocateUniqueTitle } from "./titles";
@@ -42,6 +55,30 @@ function isTextRow(value: unknown): value is TextRow {
   );
 }
 
+function isLookupRow(value: unknown): value is LookupRow {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return (
+    typeof row.id === "string" &&
+    typeof row.language === "string" &&
+    typeof row.surface === "string" &&
+    (row.status === "found" || row.status === "not_found") &&
+    typeof row.looked_up_at === "number"
+  );
+}
+
+function isContextRow(value: unknown): value is ContextRow {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return (
+    typeof row.id === "string" &&
+    typeof row.language === "string" &&
+    typeof row.lemma === "string" &&
+    typeof row.sentence === "string" &&
+    typeof row.created_at === "number"
+  );
+}
+
 export async function importGuestData(raw: unknown): Promise<ImportResult> {
   if (!raw || typeof raw !== "object") {
     return { ok: false, error: "Invalid file: expected a JSON object." };
@@ -62,26 +99,68 @@ export async function importGuestData(raw: unknown): Promise<ImportResult> {
   // Imported rows are pending upload; never keep a prior synced_at.
   // Empty / colliding titles get the same defaults and serials as save/sync.
   const taken = new Set<string>();
-  const texts = data.texts.filter(isTextRow).map((text) => {
+  const texts: TextRow[] = [];
+  let totalBytes = 0;
+
+  for (const text of data.texts) {
+    if (!isTextRow(text) || !isValidId(text.id)) continue;
+    const tooLong = contentTooLong(text.content);
+    if (tooLong) {
+      return { ok: false, error: tooLong.message };
+    }
     const languageLabel =
-      typeof (text as TextRow).languageLabel === "string"
-        ? (text as TextRow).languageLabel
-        : text.language;
-    return {
-      ...text,
+      typeof text.languageLabel === "string"
+        ? clampLanguageLabel(text.languageLabel)
+        : clampLanguage(text.language);
+    const row: TextRow = {
+      id: text.id,
       title: allocateUniqueTitle(text.title, taken, languageLabel),
+      language: clampLanguage(text.language),
       languageLabel,
+      content: text.content,
+      created_at: text.created_at,
       synced_at: "",
     };
-  });
-  const lookups = (data.lookups as LookupRow[]).map((row) => ({
-    ...row,
+    totalBytes += estimateTextBytes(row);
+    const quota = quotaWouldExceed(totalBytes);
+    if (quota) {
+      return { ok: false, error: quota.message };
+    }
+    texts.push(row);
+  }
+
+  const lookups: LookupRow[] = data.lookups.filter(isLookupRow).map((row) => ({
+    id: row.id.slice(0, 64),
+    language: clampLanguage(row.language),
+    edition: clampEdition(
+      typeof row.edition === "string" && row.edition ? row.edition : "en",
+    ),
+    surface: clampSurface(row.surface),
+    sentence: clampLookupSentence(
+      typeof row.sentence === "string" ? row.sentence : "",
+    ),
+    lemma: row.lemma ? clampLemma(row.lemma) : null,
+    status: row.status,
+    looked_up_at: row.looked_up_at,
     synced_at: "",
   }));
-  const contexts = (data.contexts as ContextRow[]).map((row) => ({
-    ...row,
-    synced_at: "",
-  }));
+
+  const contexts: ContextRow[] = [];
+  for (const row of data.contexts) {
+    if (!isContextRow(row) || !isValidId(row.id)) continue;
+    const sentence = clampContextSentence(row.sentence);
+    const lemma = clampLemma(row.lemma);
+    const language = clampLanguage(row.language);
+    if (!sentence || !lemma || !language) continue;
+    contexts.push({
+      id: row.id,
+      language,
+      lemma,
+      sentence,
+      created_at: row.created_at,
+      synced_at: "",
+    });
+  }
 
   const db = getDb();
   await db.transaction(
@@ -107,11 +186,11 @@ export async function importGuestData(raw: unknown): Promise<ImportResult> {
       ...prefs,
       language:
         typeof data.preferences.language === "string"
-          ? data.preferences.language
+          ? clampLanguage(data.preferences.language)
           : prefs.language,
       languageLabel:
         typeof data.preferences.languageLabel === "string"
-          ? data.preferences.languageLabel
+          ? clampLanguageLabel(data.preferences.languageLabel)
           : prefs.languageLabel,
       highlighting:
         typeof data.preferences.highlighting === "boolean"

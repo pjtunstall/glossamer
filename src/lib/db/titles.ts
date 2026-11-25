@@ -69,7 +69,9 @@ export async function disambiguateTextTitles(): Promise<number> {
     const patched: TextRow = {
       ...row,
       title: next,
-      // Renamed rows need another upload so the account sees the new title.
+      // Clear synced_at so this row is eligible to push again. The sync
+      // API uses insert-or-ignore, so an already-synced id will not get
+      // the new title on the server — local and account may diverge.
       synced_at: "",
     };
     await db.texts.put(patched);

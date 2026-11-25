@@ -1,3 +1,8 @@
+import {
+  contentTooLong,
+  estimateTextBytes,
+  quotaWouldExceed,
+} from "@/lib/validateLimits";
 import { getDb, getGuestDb } from "./schema";
 import { allocateUniqueTitle, disambiguateTextTitles } from "./titles";
 import type { ContextRow, LookupRow, TextRow } from "./types";
@@ -23,13 +28,17 @@ export async function guestHasData(): Promise<boolean> {
   return counts.texts + counts.lookups + counts.contexts > 0;
 }
 
+export type MergeGuestResult =
+  | { ok: true; counts: GuestDataCounts }
+  | { ok: false; error: string };
+
 /**
  * Copy guest texts/lookups/contexts into the active (user) DB.
  * Existing ids are left alone. Titles that collide get a serial suffix.
  * Then clear those stores in the guest DB.
  * Definitions stay in the guest DB (rebuildable).
  */
-export async function mergeGuestIntoActiveDb(): Promise<GuestDataCounts> {
+export async function mergeGuestIntoActiveDb(): Promise<MergeGuestResult> {
   const guest = getGuestDb();
   const user = getDb();
   if (guest === user) {
@@ -45,9 +54,25 @@ export async function mergeGuestIntoActiveDb(): Promise<GuestDataCounts> {
     ]);
 
   const taken = new Set<string>();
+  let usedBytes = 0;
   for (const row of existingUserTexts) {
     // Reserve existing titles (empties count as "Untitled {language}").
     allocateUniqueTitle(row.title, taken, row.languageLabel);
+    usedBytes += estimateTextBytes(row);
+  }
+
+  for (const row of guestTexts) {
+    const existing = existingUserTexts.find((text) => text.id === row.id);
+    if (existing) continue;
+    const tooLong = contentTooLong(row.content);
+    if (tooLong) {
+      return { ok: false, error: tooLong.message };
+    }
+    usedBytes += estimateTextBytes(row);
+    const quota = quotaWouldExceed(usedBytes);
+    if (quota) {
+      return { ok: false, error: quota.message };
+    }
   }
 
   let texts = 0;
@@ -102,8 +127,7 @@ export async function mergeGuestIntoActiveDb(): Promise<GuestDataCounts> {
     },
   );
 
-  // Fix any empty / duplicate titles already on the account side.
   await disambiguateTextTitles();
 
-  return { texts, lookups, contexts };
+  return { ok: true, counts: { texts, lookups, contexts } };
 }

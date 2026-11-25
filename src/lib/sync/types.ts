@@ -1,3 +1,5 @@
+import type { LimitCode } from "@/lib/limitMessages";
+
 /** Wire shapes for /api/sync (ISO date strings). */
 
 export type SyncPreferencesPayload = {
@@ -48,6 +50,13 @@ export type SyncPushRequest = {
   contexts?: SyncContextPayload[];
 };
 
+export type SyncRejection = {
+  kind: "text" | "lookup" | "context";
+  id: string;
+  code: LimitCode;
+  message: string;
+};
+
 export type SyncPushResponse = {
   preferences: SyncPreferencesPayload;
   accepted: {
@@ -55,5 +64,7 @@ export type SyncPushResponse = {
     lookups: string[];
     contexts: string[];
   };
+  /** Items that could not be stored (limits / validation). */
+  rejected: SyncRejection[];
   syncedAt: string;
 };

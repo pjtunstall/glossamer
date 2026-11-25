@@ -1,3 +1,8 @@
+import {
+  clampContextSentence,
+  clampLanguage,
+  clampLemma,
+} from "@/lib/validateLimits";
 import { getDb } from "./schema";
 import type { ContextRow } from "./types";
 
@@ -6,19 +11,21 @@ export async function addContextIfNew(input: {
   lemma: string;
   sentence: string;
 }): Promise<void> {
-  const sentence = input.sentence.trim();
-  if (!sentence || !input.lemma) return;
+  const language = clampLanguage(input.language);
+  const lemma = clampLemma(input.lemma);
+  const sentence = clampContextSentence(input.sentence);
+  if (!sentence || !lemma || !language) return;
 
   const existing = await getDb()
     .contexts.where("[language+lemma+sentence]")
-    .equals([input.language, input.lemma, sentence])
+    .equals([language, lemma, sentence])
     .first();
   if (existing) return;
 
   const row: ContextRow = {
     id: crypto.randomUUID(),
-    language: input.language,
-    lemma: input.lemma,
+    language,
+    lemma,
     sentence,
     created_at: Date.now(),
     synced_at: "",

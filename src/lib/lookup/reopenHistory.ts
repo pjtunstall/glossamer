@@ -4,10 +4,7 @@ import type { LookupRow } from "@/lib/db/types";
 import { collectLemmas } from "./lemmas";
 import { DefineError, fetchDefine } from "./fetchDefine";
 import type { LookupResult } from "./runLookup";
-import {
-  normaliseHeadwords,
-  preferDiacriticHeadword,
-} from "@/lib/text/words";
+import { normaliseHeadwords } from "@/lib/text/words";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 
 async function fetchFirstHit(
@@ -16,10 +13,7 @@ async function fetchFirstHit(
 ): Promise<TrimmedWordResponse | null> {
   for (const headword of normaliseHeadwords(surface, lang)) {
     const response = await fetchDefine(headword, lang);
-    if (response.entries.length > 0) {
-      const word = preferDiacriticHeadword(surface, response.word, lang);
-      return word === response.word ? response : { ...response, word };
-    }
+    if (response.entries.length > 0) return response;
   }
   return null;
 }

@@ -908,6 +908,11 @@ body {
   padding-block-end: 0;
 }
 
+.def-entry__section {
+  display: grid;
+  gap: 0.65rem;
+}
+
 .def-entry__header {
   display: grid;
   gap: 0.15rem;

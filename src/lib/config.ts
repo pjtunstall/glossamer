@@ -1,4 +1,4 @@
-/** All tunable app values live here. */
+/** All tunable app values live here. Keep Postgres CHECKs in sync (drizzle). */
 
 export const EDITION = "en";
 
@@ -25,6 +25,36 @@ export const SYNC_TEXT_CHARS = MAX_TEXT_CHARS;
 
 /** Maximum total size of saved texts per user, in megabytes. */
 export const MAX_TEXTS_MB = 20;
+
+/** Language code (BCP 47 / Wiktionary) max length. */
+export const MAX_LANGUAGE_CHARS = 32;
+
+/** Human-readable language label max length. */
+export const MAX_LANGUAGE_LABEL_CHARS = 120;
+
+/** Wiktionary edition code max length (e.g. "en"). */
+export const MAX_EDITION_CHARS = 16;
+
+/** Looked-up surface form max length. */
+export const MAX_SURFACE_CHARS = 500;
+
+/** Settled lemma max length. */
+export const MAX_LEMMA_CHARS = 500;
+
+/**
+ * Lookup history sentence max length (wider than context rows so the
+ * original click window is preserved).
+ */
+export const MAX_LOOKUP_SENTENCE_CHARS = CONTEXT_MAX * 2;
+
+/** Row / sync id max length (UUIDs are 36). */
+export const MAX_ID_CHARS = 64;
+
+/** Bytes-per-MB used for the soft texts quota estimate. */
+export const BYTES_PER_MB = 1024 * 1024;
+
+/** Max estimated bytes of saved texts per user ({@link MAX_TEXTS_MB}). */
+export const MAX_TEXTS_BYTES = MAX_TEXTS_MB * BYTES_PER_MB;
 
 /** Cached definitions are evicted (LRU) above this size, in megabytes. */
 export const DEFINITIONS_MAX_MB = 100;
