@@ -46,6 +46,8 @@
   --header-height: 3.25rem;
   --panel-pad: clamp(1rem, 2.5vw, 1.75rem);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Compact layout width — keep in sync with max-width in the compact @media. */
+  --compact-max-width: 36rem;
 }
 
 @media (prefers-contrast: more) {
@@ -352,61 +354,20 @@ body {
   color: var(--color-plum);
 }
 
-/* Too narrow for “Log in/out” on one line — use the hamburger item instead. */
+/* Compact layout defaults (wide / landscape). */
 .header-menu__item.header-menu__item--auth {
   display: none;
-}
-
-@media (max-width: 36rem) {
-  .auth-controls {
-    display: none;
-  }
-
-  .header-menu__item.header-menu__item--auth {
-    display: block;
-  }
 }
 
 .panels {
   display: grid;
   min-height: 0;
   height: 100%;
-  /* Landscape: definition left, reader right */
+  /* Landscape / wide: definition left, reader right */
   grid-template-columns: minmax(16rem, 2fr) minmax(18rem, 3fr);
   grid-template-rows: minmax(0, 1fr);
   grid-template-areas: "definition reader";
   animation: panels-in 520ms var(--ease-out) both;
-}
-
-@media (orientation: portrait) {
-  .panels {
-    grid-template-columns: 1fr;
-    /* Reader on top; definitions below when open */
-    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
-    grid-template-areas:
-      "reader"
-      "definition";
-  }
-
-  .panels--defs-closed {
-    grid-template-rows: minmax(0, 1fr);
-    grid-template-areas: "reader";
-  }
-
-  .panels--defs-closed .panel--definition {
-    display: none;
-  }
-}
-
-@keyframes panels-in {
-  from {
-    opacity: 0;
-    transform: translateY(0.5rem);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 
 .panel {
@@ -424,13 +385,6 @@ body {
   background: color-mix(in oklch, var(--color-bg-panel) 70%, transparent);
 }
 
-@media (orientation: portrait) {
-  .panel--definition {
-    border-inline-end: none;
-    border-block-start: 1px solid var(--color-border);
-  }
-}
-
 .panel--reader {
   grid-area: reader;
   background: color-mix(in oklch, var(--color-parchment) 55%, transparent);
@@ -442,7 +396,46 @@ body {
   margin-bottom: 0.25rem;
 }
 
-@media (orientation: portrait) {
+.header-defs-toggle {
+  display: none;
+}
+
+/*
+ * Compact layout: portrait OR narrow — stacked panels, defs toggle, auth in menu.
+ * var() is invalid in @media; keep max-width in sync with --compact-max-width.
+ */
+@media (orientation: portrait), (max-width: 36rem) {
+  .auth-controls {
+    display: none;
+  }
+
+  .header-menu__item.header-menu__item--auth {
+    display: block;
+  }
+
+  .panels {
+    grid-template-columns: 1fr;
+    /* Reader on top; definitions below when open */
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-areas:
+      "reader"
+      "definition";
+  }
+
+  .panels--defs-closed {
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "reader";
+  }
+
+  .panels--defs-closed .panel--definition {
+    display: none;
+  }
+
+  .panel--definition {
+    border-inline-end: none;
+    border-block-start: 1px solid var(--color-border);
+  }
+
   .panel-defs__toolbar {
     display: flex;
     justify-content: flex-end;
@@ -452,19 +445,25 @@ body {
   .panel-defs__close {
     margin-inline-start: auto;
   }
-}
 
-.header-defs-toggle {
-  display: none;
-}
-
-@media (orientation: portrait) {
   .header-defs-toggle {
     display: grid;
   }
 }
 
-.header-defs-toggle__icon {
+@keyframes panels-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.header-defs-toggle__icon,
+.header-search__icon {
   display: block;
 }
 

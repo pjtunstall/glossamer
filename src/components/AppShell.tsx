@@ -144,8 +144,10 @@ export function AppShell({ oauth }: AppShellProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [showLegal, setShowLegal] = useState(false);
-  /** Portrait only: definitions drawer open. Landscape always shows both panels. */
+  /** Compact layout only: definitions drawer open. Wide landscape always shows both panels. */
   const [defsOpen, setDefsOpen] = useState(false);
+  /** Header search: show the word lookup form in the definitions panel. */
+  const [showWordSearch, setShowWordSearch] = useState(false);
   const [storageNote, setStorageNote] = useState<string | null>(null);
 
   const choosingLanguage = showForm;
@@ -291,6 +293,7 @@ export function AppShell({ oauth }: AppShellProps) {
     setLastClicked(null);
     setLastSentence("");
     setTryAlternativeSeed(null);
+    setShowWordSearch(false);
   }, [activeId]);
 
   useEffect(() => {
@@ -397,6 +400,7 @@ export function AppShell({ oauth }: AppShellProps) {
     resetDraft();
     setShowInfo(false);
     setShowLegal(false);
+    setShowWordSearch(false);
     setShowForm(true);
   }
 
@@ -562,6 +566,7 @@ export function AppShell({ oauth }: AppShellProps) {
     );
 
     setDefsOpen(true);
+    setShowWordSearch(false);
     setLastClicked(word);
     setLastSentence(sentence);
     setTryAlternativeSeed(null);
@@ -628,6 +633,7 @@ export function AppShell({ oauth }: AppShellProps) {
     if (!activeText) return;
     const trimmed = word.trim();
     if (!trimmed) return;
+    setShowWordSearch(false);
     setTryAlternativeSeed(trimmed);
     setLookupLoading(true);
     const result = await runLookup(trimmed, activeText.language);
@@ -654,7 +660,35 @@ export function AppShell({ oauth }: AppShellProps) {
     });
   }
 
+  /** Lookup typed from the header search form (not tied to a clicked word). */
+  async function handleWordSearch(word: string) {
+    if (!activeText) return;
+    const trimmed = word.trim();
+    if (!trimmed) return;
+    setShowWordSearch(false);
+    setLastClicked(trimmed);
+    setLastSentence("");
+    setTryAlternativeSeed(trimmed);
+    setLookupLoading(true);
+    const result = await runLookup(trimmed, activeText.language);
+    setLookupLoading(false);
+
+    if (result.status === "error") {
+      setLookup(result);
+      return;
+    }
+    const contexts = await recordLookup({
+      language: activeText.language,
+      surface: trimmed,
+      sentence: "",
+      lemma: result.lemma,
+      status: result.status === "found" ? "found" : "not_found",
+    });
+    setLookup({ ...result, contexts });
+  }
+
   async function handleSelectHistory(row: LookupRow) {
+    setShowWordSearch(false);
     setLastClicked(row.surface);
     setLastSentence(row.sentence);
     setTryAlternativeSeed(null);
@@ -1081,6 +1115,44 @@ export function AppShell({ oauth }: AppShellProps) {
               ⚖
             </span>
           </button>
+          {reading ? (
+            <button
+              type="button"
+              className="btn btn--quiet header-info"
+              aria-pressed={showWordSearch}
+              aria-controls="definitions-panel"
+              aria-label={
+                showWordSearch ? "Close word search" : "Search for a word"
+              }
+              onClick={() => {
+                if (showWordSearch) {
+                  setShowWordSearch(false);
+                  return;
+                }
+                setDefsOpen(true);
+                setShowWordSearch(true);
+                setTryAlternativeSeed(null);
+              }}
+            >
+              <span className="header-info__glyph" aria-hidden="true">
+                <svg
+                  className="header-search__icon"
+                  viewBox="0 0 16 16"
+                  width="12"
+                  height="12"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.35"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="7" cy="7" r="4.25" />
+                  <path d="M10.25 10.25 13.5 13.5" />
+                </svg>
+              </span>
+            </button>
+          ) : null}
           <AuthControls
             ref={authControlsRef}
             githubConfigured={oauth.github}
@@ -1289,6 +1361,7 @@ export function AppShell({ oauth }: AppShellProps) {
                 loading={lookupLoading}
                 history={history}
                 tryAlternativeSeed={tryAlternativeSeed}
+                showWordSearch={showWordSearch}
                 onOpenLemma={(word) => {
                   void handleOpenLemma(word);
                 }}
@@ -1297,6 +1370,9 @@ export function AppShell({ oauth }: AppShellProps) {
                 }}
                 onTryAlternative={(word) => {
                   void handleTryAlternative(word);
+                }}
+                onWordSearch={(word) => {
+                  void handleWordSearch(word);
                 }}
                 onSelectHistory={(row) => {
                   void handleSelectHistory(row);
@@ -1308,6 +1384,7 @@ export function AppShell({ oauth }: AppShellProps) {
                   if (lookup) setStashedLookup(lookup);
                   setLookup(null);
                   setTryAlternativeSeed(null);
+                  setShowWordSearch(false);
                 }}
                 onBackToPrevious={
                   stashedLookup
@@ -1317,6 +1394,7 @@ export function AppShell({ oauth }: AppShellProps) {
                       }
                     : null
                 }
+                onCloseWordSearch={() => setShowWordSearch(false)}
               />
             )}
           </div>

@@ -25,6 +25,8 @@ type DefinitionPanelProps = {
   onOpenLemma: (word: string) => void;
   onRetry: () => void;
   onTryAlternative: (word: string) => void;
+  /** Lookup typed from the header search (not tied to a clicked word). */
+  onWordSearch: (word: string) => void;
   onSelectHistory: (row: LookupRow) => void;
   onDeleteHistory: (row: LookupRow) => void;
   onBackToHistory: () => void;
@@ -331,12 +333,18 @@ function EntryBlock({
   );
 }
 
-function TryAlternativeForm({
+function WordSearchForm({
   seed,
-  onTryAlternative,
+  label,
+  hint,
+  autoFocus = false,
+  onSearch,
 }: {
   seed: string;
-  onTryAlternative: (word: string) => void;
+  label: string;
+  hint: string;
+  autoFocus?: boolean;
+  onSearch: (word: string) => void;
 }) {
   const fieldId = useId();
   const [draft, setDraft] = useState(seed);
@@ -349,25 +357,23 @@ function TryAlternativeForm({
     event.preventDefault();
     const next = draft.trim();
     if (!next) return;
-    onTryAlternative(next);
+    onSearch(next);
   }
 
   return (
     <form className="definition-try" onSubmit={handleSubmit}>
       <div className="field">
-        <label htmlFor={fieldId}>Try another form?</label>
+        <label htmlFor={fieldId}>{label}</label>
         <input
           id={fieldId}
           type="text"
           autoComplete="off"
           spellCheck={false}
+          autoFocus={autoFocus}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
         />
-        <p className="field__hint">
-          Sometimes it helps to try a different spelling or something closer to
-          the base/dictionary/canonical form of a word.
-        </p>
+        <p className="field__hint">{hint}</p>
       </div>
       <button
         type="submit"
@@ -379,6 +385,12 @@ function TryAlternativeForm({
     </form>
   );
 }
+
+const ALTERNATIVE_FORM_HINT =
+  "Sometimes it helps to try a different spelling or something closer to the base/dictionary/canonical form of a word.";
+
+const WORD_SEARCH_HINT =
+  "Type a word to look up in English Wiktionary. A different spelling or a form closer to the dictionary headword can help.";
 
 function TrashIcon() {
   return (
@@ -489,18 +501,47 @@ export function DefinitionPanel({
   loading,
   history,
   tryAlternativeSeed,
+  showWordSearch = false,
   onOpenLemma,
   onRetry,
   onTryAlternative,
+  onWordSearch,
   onSelectHistory,
   onDeleteHistory,
   onBackToHistory,
   onBackToPrevious,
+  onCloseWordSearch,
 }: DefinitionPanelProps) {
   if (loading) {
     return (
       <div className="definition-empty">
         <p>Looking up…</p>
+      </div>
+    );
+  }
+
+  if (showWordSearch) {
+    return (
+      <div className="definition-stack">
+        <div className="definition-toolbar">
+          <button
+            type="button"
+            className="btn btn--quiet"
+            onClick={onCloseWordSearch}
+          >
+            ← Back
+          </button>
+        </div>
+        <div className="definition-empty">
+          <p className="definition-empty__word">word</p>
+          <WordSearchForm
+            seed={tryAlternativeSeed ?? ""}
+            label="Look up a word"
+            hint={WORD_SEARCH_HINT}
+            autoFocus
+            onSearch={onWordSearch}
+          />
+        </div>
       </div>
     );
   }
@@ -550,9 +591,11 @@ export function DefinitionPanel({
               ? "No entry found for this word in any language."
               : `No entry found for this word in ${languageLabel}.`}
           </p>
-          <TryAlternativeForm
+          <WordSearchForm
             seed={tryAlternativeSeed ?? lookup.surface}
-            onTryAlternative={onTryAlternative}
+            label="Try another form?"
+            hint={ALTERNATIVE_FORM_HINT}
+            onSearch={onTryAlternative}
           />
         </div>
       </div>
