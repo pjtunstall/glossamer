@@ -1,3 +1,4 @@
+import type { LimitCode } from "@/lib/limitMessages";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 
 export type TextRow = {
@@ -10,6 +11,13 @@ export type TextRow = {
   created_at: number;
   /** Empty until synced to the server (accounts). */
   synced_at: string;
+  /**
+   * Local title differs from the server. Absent on old rows, which means false.
+   * Content is not edited in place.
+   */
+  title_dirty?: boolean;
+  /** Server refused this row. It stays out of later sync batches. */
+  sync_error?: LimitCode;
 };
 
 export type LookupRow = {
@@ -24,6 +32,15 @@ export type LookupRow = {
   looked_up_at: number;
   /** Empty until synced to the server (accounts). */
   synced_at: string;
+  /** Page titles actually shown, in order. Absent on rows saved before chains. */
+  chain?: string[];
+  /**
+   * A synced miss became a hit. Pushed as a lookup update, not a new insert.
+   * Absent means false.
+   */
+  found_dirty?: boolean;
+  /** Server refused this row. It stays out of later sync batches. */
+  sync_error?: LimitCode;
 };
 
 export type ContextRow = {
@@ -32,6 +49,18 @@ export type ContextRow = {
   lemma: string;
   sentence: string;
   created_at: number;
+  synced_at: string;
+  /** Server refused this row. It stays out of later sync batches. */
+  sync_error?: LimitCode;
+};
+
+export type RowKind = "text" | "lookup" | "context";
+
+export type DeletionRow = {
+  kind: RowKind;
+  id: string;
+  deleted_at: number;
+  /** Empty until the server has stored this tombstone. */
   synced_at: string;
 };
 

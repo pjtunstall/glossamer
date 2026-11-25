@@ -19,7 +19,7 @@ export async function GET() {
         {
           status: error.status,
           headers:
-            error.status === 429
+            error.status === 429 || error.status === 504
               ? { "Cache-Control": "no-store" }
               : undefined,
         },

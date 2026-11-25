@@ -1,0 +1,184 @@
+import { allocateUniqueTitle } from "@/lib/db/titles";
+
+export type RowKind = "text" | "lookup" | "context";
+
+export type TombstoneRef = {
+  kind: RowKind;
+  id: string;
+};
+
+export type TitleRow = {
+  id: string;
+  title: string;
+  languageLabel: string;
+  created_at: number;
+  synced: boolean;
+  titleDirty: boolean;
+};
+
+function byCreatedThenId(a: TitleRow, b: TitleRow): number {
+  if (a.created_at !== b.created_at) return a.created_at - b.created_at;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+export function tombstoneIdSet(
+  tombstones: readonly TombstoneRef[],
+  kind: RowKind,
+): Set<string> {
+  return new Set(
+    tombstones.filter((row) => row.kind === kind).map((row) => row.id),
+  );
+}
+
+/** A create for an id that is already tombstoned is not pushed. */
+export function withoutTombstoned<T extends { id: string }>(
+  rows: readonly T[],
+  dead: ReadonlySet<string>,
+): T[] {
+  return rows.filter((row) => !dead.has(row.id));
+}
+
+/**
+ * Pull inserts ids that are missing locally and not tombstoned.
+ * A snapshot taken before the delete does not put the row back.
+ */
+export function rowsMissingLocally<T extends { id: string }>(
+  remote: readonly T[],
+  localIds: ReadonlySet<string>,
+  dead: ReadonlySet<string>,
+): T[] {
+  return remote.filter((row) => !localIds.has(row.id) && !dead.has(row.id));
+}
+
+/** The tombstone wins. A later insert of that id is not stored. */
+export function insertAgainstTombstone(
+  id: string,
+  dead: ReadonlySet<string>,
+): "insert" | "suppress" {
+  return dead.has(id) ? "suppress" : "insert";
+}
+
+export function titleAfterPull(
+  localTitle: string,
+  titleDirty: boolean,
+  serverTitle: string,
+): { title: string; titleDirty: boolean } {
+  if (titleDirty) return { title: localTitle, titleDirty: true };
+  return { title: serverTitle, titleDirty: false };
+}
+
+/** Already-synced rows with a local title edit. Content is not part of this. */
+export function titleUpdatesToPush(
+  rows: readonly TitleRow[],
+): { id: string; title: string }[] {
+  return rows
+    .filter((row) => row.synced && row.titleDirty)
+    .map((row) => ({ id: row.id, title: row.title }));
+}
+
+/**
+ * Unique titles. Synced rows keep their names first. Order is created_at, then id,
+ * so two devices with the same rows rename the same one. A rename sets titleDirty
+ * and does not pretend the row was never synced.
+ */
+export function planTitleEdits(rows: readonly TitleRow[]): TitleRow[] {
+  const synced = rows.filter((row) => row.synced).sort(byCreatedThenId);
+  const unsynced = rows.filter((row) => !row.synced).sort(byCreatedThenId);
+  const taken = new Set<string>();
+  const planned: TitleRow[] = [];
+  for (const row of [...synced, ...unsynced]) {
+    const title = allocateUniqueTitle(row.title, taken, row.languageLabel);
+    planned.push({
+      ...row,
+      title,
+      titleDirty: row.titleDirty || title !== row.title,
+    });
+  }
+  return planned;
+}
+
+/** Server ids of this kind that the file does not keep. */
+export function tombstonesForImport(
+  kind: RowKind,
+  serverIds: readonly string[],
+  fileIds: Iterable<string>,
+): TombstoneRef[] {
+  const keep = new Set(fileIds);
+  return serverIds
+    .filter((id) => !keep.has(id))
+    .map((id) => ({ kind, id }));
+}
+
+export function sameTextBody(
+  a: { content: string },
+  b: { content: string },
+): boolean {
+  return a.content === b.content;
+}
+
+export function sameLookupBody(
+  a: {
+    language: string;
+    edition: string;
+    surface: string;
+    sentence: string;
+    lemma: string | null;
+    status: string;
+  },
+  b: {
+    language: string;
+    edition: string;
+    surface: string;
+    sentence: string;
+    lemma: string | null;
+    status: string;
+  },
+): boolean {
+  return (
+    a.language === b.language &&
+    a.edition === b.edition &&
+    a.surface === b.surface &&
+    a.sentence === b.sentence &&
+    a.lemma === b.lemma &&
+    a.status === b.status
+  );
+}
+
+export function sameContextBody(
+  a: { language: string; lemma: string; sentence: string },
+  b: { language: string; lemma: string; sentence: string },
+): boolean {
+  return (
+    a.language === b.language &&
+    a.lemma === b.lemma &&
+    a.sentence === b.sentence
+  );
+}
+
+export type GuestDecision<T> =
+  | { action: "copy"; row: T }
+  | { action: "skip" }
+  | { action: "reassign"; row: T };
+
+/**
+ * Same id and same body: skip. Same id and a different body: keep the guest
+ * row under a new id. The caller clears a guest row only after copy, skip,
+ * or reassign — never after dropping a different body.
+ */
+export function decideGuestRow<T extends { id: string }>(
+  guest: T,
+  existing: T | undefined,
+  sameBody: (a: T, b: T) => boolean,
+  takenIds: Set<string>,
+  mintId: () => string,
+): GuestDecision<T> {
+  if (!existing) {
+    takenIds.add(guest.id);
+    return { action: "copy", row: guest };
+  }
+  if (sameBody(guest, existing)) return { action: "skip" };
+  let id = mintId();
+  while (takenIds.has(id)) id = mintId();
+  takenIds.add(id);
+  return { action: "reassign", row: { ...guest, id } };
+}

@@ -1,3 +1,8 @@
+import {
+  charLength,
+  indexAfterCodePoints,
+  indexBeforeCodePoints,
+} from "@/lib/charLength";
 import { CONTEXT_MAX } from "@/lib/config";
 import { segmenterLocale } from "@/lib/languages/types";
 
@@ -27,8 +32,9 @@ function segmentSentences(text: string, language: string): Span[] {
 }
 
 /**
- * Sentence containing `offset`, or a CONTEXT_MAX window around the word
- * cut at word boundaries when the sentence is missing or too long.
+ * Sentence containing `offset`, or a CONTEXT_MAX code-point window around
+ * the word, cut at word boundaries when the sentence is missing or too long.
+ * The window never cuts a surrogate pair.
  */
 export function contextSentenceForOffset(
   text: string,
@@ -51,18 +57,16 @@ export function contextSentenceForOffset(
 
   if (
     containing &&
-    containing.end - containing.start <= CONTEXT_MAX
+    charLength(text.slice(containing.start, containing.end)) <= CONTEXT_MAX
   ) {
     return text.slice(containing.start, containing.end).trim();
   }
 
-  // Window centred on the word, trimmed to word boundaries.
   const half = Math.floor(CONTEXT_MAX / 2);
-  let start = Math.max(0, wordStart - half);
-  let end = Math.min(text.length, wordEnd + half);
-
-  if (end - start > CONTEXT_MAX) {
-    end = start + CONTEXT_MAX;
+  let start = indexBeforeCodePoints(text, wordStart, half);
+  let end = indexAfterCodePoints(text, wordEnd, half);
+  if (charLength(text.slice(start, end)) > CONTEXT_MAX) {
+    end = indexAfterCodePoints(text, start, CONTEXT_MAX);
   }
 
   // Expand/shrink to nearest whitespace so we don't cut mid-word.

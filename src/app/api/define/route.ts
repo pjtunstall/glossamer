@@ -26,23 +26,23 @@ export async function GET(request: Request) {
   try {
     const data = await fetchTrimmedWord(word, lang);
     const status = data.entries.length === 0 ? 404 : 200;
+    const cache =
+      status === 404 ? "no-store" : CACHE_CONTROL;
 
     return NextResponse.json(data, {
       status,
       headers: {
-        "Cache-Control": CACHE_CONTROL,
+        "Cache-Control": cache,
       },
     });
   } catch (error) {
     if (error instanceof WiktapiError) {
+      const noStore = error.status === 429 || error.status === 504;
       return NextResponse.json(
         { error: error.message },
         {
           status: error.status,
-          headers:
-            error.status === 429
-              ? { "Cache-Control": "no-store" }
-              : undefined,
+          headers: noStore ? { "Cache-Control": "no-store" } : undefined,
         },
       );
     }

@@ -1,7 +1,11 @@
+import { foldForLanguage } from "@/lib/text/words";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 
 /** Unique lemmas pointed to by form-of / alt-of across all entries. */
-export function collectLemmas(response: TrimmedWordResponse): string[] {
+export function collectLemmas(
+  response: TrimmedWordResponse,
+  language: string,
+): string[] {
   const seen = new Set<string>();
   const lemmas: string[] = [];
 
@@ -10,7 +14,7 @@ export function collectLemmas(response: TrimmedWordResponse): string[] {
       for (const ref of [...(sense.form_of ?? []), ...(sense.alt_of ?? [])]) {
         const word = ref.word.trim();
         if (!word) continue;
-        const key = word.toLocaleLowerCase();
+        const key = foldForLanguage(word, language);
         if (seen.has(key)) continue;
         seen.add(key);
         lemmas.push(word);

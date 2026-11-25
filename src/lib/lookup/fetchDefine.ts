@@ -1,4 +1,8 @@
+import { LOOKUP_FETCH_TIMEOUT_MS } from "@/lib/config";
 import { getDefinition, putDefinition } from "@/lib/db/definitions";
+import { scopeWritable, type DbScope } from "@/lib/db/scope";
+import { fetchWithDeadline, isTimeoutError } from "@/lib/net/fetchWithDeadline";
+import { readSessionCache, storeDefineInSession } from "@/lib/lookup/chain";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 
 export class DefineError extends Error {
@@ -11,6 +15,11 @@ export class DefineError extends Error {
   }
 }
 
+export type FetchDefineOptions = {
+  /** Skip the in-memory map and ask again. IndexedDB hits are still used. */
+  bypassSession?: boolean;
+};
+
 const sessionCache = new Map<string, TrimmedWordResponse>();
 
 function cacheKey(lang: string, word: string): string {
@@ -22,17 +31,21 @@ export function clearDefineCache(): void {
 }
 
 export async function fetchDefine(
+  scope: DbScope,
   word: string,
   lang: string,
+  options?: FetchDefineOptions,
 ): Promise<TrimmedWordResponse> {
   const key = cacheKey(lang, word);
-  const cached = sessionCache.get(key);
-  if (cached) return cached;
+  if (readSessionCache(Boolean(options?.bypassSession))) {
+    const cached = sessionCache.get(key);
+    if (cached) return cached;
+  }
 
   try {
-    const stored = await getDefinition(lang, word);
+    const stored = await getDefinition(scope.db, lang, word);
     if (stored) {
-      sessionCache.set(key, stored);
+      if (storeDefineInSession(stored.entries.length)) sessionCache.set(key, stored);
       return stored;
     }
   } catch {
@@ -45,19 +58,20 @@ export async function fetchDefine(
 
   let response: Response;
   try {
-    response = await fetch(url);
-  } catch {
+    response = await fetchWithDeadline(url, undefined, LOOKUP_FETCH_TIMEOUT_MS);
+  } catch (error) {
+    if (isTimeoutError(error)) {
+      throw new DefineError("The definition request timed out. Try again.", 504);
+    }
     throw new DefineError("Network error fetching definition.", 0);
   }
 
   if (response.status === 404) {
-    const empty: TrimmedWordResponse = {
+    return {
       word,
       edition: "en",
       entries: [],
     };
-    sessionCache.set(key, empty);
-    return empty;
   }
 
   if (response.status === 429) {
@@ -72,11 +86,11 @@ export async function fetchDefine(
   }
 
   const data = (await response.json()) as TrimmedWordResponse;
-  sessionCache.set(key, data);
+  if (storeDefineInSession(data.entries.length)) sessionCache.set(key, data);
 
-  if (data.entries.length > 0) {
+  if (data.entries.length > 0 && scopeWritable(scope)) {
     try {
-      await putDefinition(lang, data);
+      await putDefinition(scope.db, lang, data, word);
     } catch {
       // Cache write failed — still return the network result.
     }

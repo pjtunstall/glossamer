@@ -4,7 +4,7 @@ import type { LookupRow } from "@/lib/db/types";
 import { isAnyLanguage } from "@/lib/languages/types";
 import { isFormOfSense } from "@/lib/lookup/lemmas";
 import type { LookupResult } from "@/lib/lookup/runLookup";
-import { stripDiacritics } from "@/lib/text/words";
+import { foldForLanguage, stripDiacritics } from "@/lib/text/words";
 import type {
   TrimmedEntry,
   TrimmedSense,
@@ -106,15 +106,19 @@ function senseLemmaWords(sense: TrimmedSense): string[] {
   );
 }
 
-function sameWord(a: string, b: string): boolean {
+function sameWord(a: string, b: string, language: string): boolean {
   return (
-    stripDiacritics(a).toLocaleLowerCase() ===
-    stripDiacritics(b).toLocaleLowerCase()
+    foldForLanguage(stripDiacritics(a), language) ===
+    foldForLanguage(stripDiacritics(b), language)
   );
 }
 
-function sensePointsTo(sense: TrimmedSense, lemma: string): boolean {
-  return senseLemmaWords(sense).some((word) => sameWord(word, lemma));
+function sensePointsTo(
+  sense: TrimmedSense,
+  lemma: string,
+  language: string,
+): boolean {
+  return senseLemmaWords(sense).some((word) => sameWord(word, lemma, language));
 }
 
 function isRelationalSense(sense: TrimmedSense): boolean {
@@ -132,6 +136,7 @@ function isRelationalSense(sense: TrimmedSense): boolean {
 function partitionForNextLemma(
   response: TrimmedWordResponse,
   nextLemma: string | null,
+  language: string,
 ): {
   retained: TrimmedWordResponse;
   bridgeSenses: TrimmedSense[];
@@ -146,7 +151,7 @@ function partitionForNextLemma(
   for (const entry of response.entries) {
     const keptSenses: TrimmedSense[] = [];
     for (const sense of entry.senses) {
-      if (isRelationalSense(sense) && sensePointsTo(sense, nextLemma)) {
+      if (isRelationalSense(sense) && sensePointsTo(sense, nextLemma, language)) {
         bridgeSenses.push(sense);
       } else {
         keptSenses.push(sense);
@@ -172,16 +177,18 @@ function SenseList({
   senses,
   pendingLemmas,
   hideLemmaLinkTo,
+  language,
   onOpenLemma,
 }: {
   senses: TrimmedSense[];
   pendingLemmas: string[];
   /** When set, omit → links that merely repeat this headword. */
   hideLemmaLinkTo?: string;
+  language: string;
   onOpenLemma: (word: string) => void;
 }) {
   const shownPending = new Set(
-    pendingLemmas.map((word) => word.toLocaleLowerCase()),
+    pendingLemmas.map((word) => foldForLanguage(word, language)),
   );
 
   if (senses.length === 0) return null;
@@ -190,7 +197,7 @@ function SenseList({
     <ol className="def-senses">
       {senses.map((sense, index) => {
         const lemmas = senseLemmaWords(sense).filter(
-          (word) => !hideLemmaLinkTo || !sameWord(word, hideLemmaLinkTo),
+          (word) => !hideLemmaLinkTo || !sameWord(word, hideLemmaLinkTo, language),
         );
         const tags = displaySenseTags(sense.tags);
         // Form-of/alt-of glosses already spell out the grammar
@@ -210,7 +217,7 @@ function SenseList({
               <p className="def-sense__lemmas">
                 →{" "}
                 {lemmas.map((word, lemmaIndex) => {
-                  const openable = shownPending.has(word.toLocaleLowerCase());
+                  const openable = shownPending.has(foldForLanguage(word, language));
                   return (
                     <span key={`${word}-${lemmaIndex}`}>
                       {lemmaIndex > 0 ? ", " : null}
@@ -258,11 +265,13 @@ function EntryBody({
   entry,
   pendingLemmas,
   hideLemmaLinkTo,
+  language,
   onOpenLemma,
 }: {
   entry: TrimmedEntry;
   pendingLemmas: string[];
   hideLemmaLinkTo?: string;
+  language: string;
   onOpenLemma: (word: string) => void;
 }) {
   const forms = entry.forms;
@@ -279,6 +288,7 @@ function EntryBody({
         senses={entry.senses}
         pendingLemmas={pendingLemmas}
         hideLemmaLinkTo={hideLemmaLinkTo}
+        language={language}
         onOpenLemma={onOpenLemma}
       />
 
@@ -308,12 +318,14 @@ function EntryBlock({
   response,
   bridgeSenses,
   pendingLemmas,
+  language,
   onOpenLemma,
 }: {
   response: TrimmedWordResponse;
   /** Form-of/alt-of senses from the previous word that point here. */
   bridgeSenses: TrimmedSense[];
   pendingLemmas: string[];
+  language: string;
   onOpenLemma: (word: string) => void;
 }) {
   const visibleEntries = response.entries.filter(entryHasDisplayContent);
@@ -330,6 +342,7 @@ function EntryBlock({
             senses={bridgeSenses}
             pendingLemmas={[]}
             hideLemmaLinkTo={response.word}
+            language={language}
             onOpenLemma={onOpenLemma}
           />
         </div>
@@ -366,6 +379,7 @@ function EntryBlock({
                 hideLemmaLinkTo={
                   bridgeSenses.length > 0 ? response.word : undefined
                 }
+                language={language}
                 onOpenLemma={onOpenLemma}
               />
             </div>
@@ -652,7 +666,7 @@ export function DefinitionPanel({
 
   const chain = lookup.opened.map((response, index) => {
     const nextLemma = lookup.opened[index + 1]?.word ?? null;
-    return partitionForNextLemma(response, nextLemma);
+    return partitionForNextLemma(response, nextLemma, languageCode);
   });
 
   return (
@@ -671,12 +685,14 @@ export function DefinitionPanel({
           </>
         ) : null}
       </p>
+      {lookup.linkError ? <p role="alert">{lookup.linkError}</p> : null}
       {chain.map((part, index) => (
         <EntryBlock
           key={`${part.retained.word}-${index}`}
           response={part.retained}
           bridgeSenses={index > 0 ? chain[index - 1]!.bridgeSenses : []}
           pendingLemmas={index === chain.length - 1 ? pendingForLast : []}
+          language={languageCode}
           onOpenLemma={onOpenLemma}
         />
       ))}

@@ -4,7 +4,7 @@ import {
   estimateTextBytes,
   quotaWouldExceed,
 } from "@/lib/validateLimits";
-import { getDb } from "./schema";
+import type { GlossamerDB } from "./schema";
 import { allocateUniqueTitle, normalizeTitle, truncateTitle } from "./titles";
 import type { TextRow } from "./types";
 
@@ -19,20 +19,24 @@ function textBytes(text: TextRow): number {
   });
 }
 
-export async function listTexts(): Promise<TextRow[]> {
-  const rows = await getDb().texts.orderBy("created_at").toArray();
+export async function listTexts(db: GlossamerDB): Promise<TextRow[]> {
+  const rows = await db.texts.orderBy("created_at").toArray();
   return rows;
 }
 
-export async function getText(id: string): Promise<TextRow | undefined> {
-  return getDb().texts.get(id);
+export async function getText(
+  db: GlossamerDB,
+  id: string,
+): Promise<TextRow | undefined> {
+  return db.texts.get(id);
 }
 
 export async function totalTextsBytes(
+  db: GlossamerDB,
   extra?: TextRow,
   excludingId?: string,
 ): Promise<number> {
-  const rows = await getDb().texts.toArray();
+  const rows = await db.texts.toArray();
   let total = 0;
   for (const row of rows) {
     if (excludingId && row.id === excludingId) continue;
@@ -47,52 +51,64 @@ export type SaveTextError =
   | { kind: "quota"; wouldBytes: number; maxBytes: number; message: string };
 
 export async function saveText(
+  db: GlossamerDB,
   text: TextRow,
 ): Promise<{ ok: true; text: TextRow } | { ok: false; error: SaveTextError }> {
-  const db = getDb();
-  const existing = await db.texts.toArray();
-  const taken = new Set<string>();
-  for (const row of existing) {
-    if (row.id === text.id) continue;
-    taken.add(normalizeTitle(row.title, row.languageLabel));
-  }
+  return db.transaction("rw", db.texts, async () => {
+    const existing = await db.texts.toArray();
+    const taken = new Set<string>();
+    let wouldBytes = 0;
+    for (const row of existing) {
+      if (row.id === text.id) continue;
+      taken.add(normalizeTitle(row.title, row.languageLabel));
+      wouldBytes += textBytes(row);
+    }
 
-  const normalised: TextRow = {
-    ...text,
-    title: allocateUniqueTitle(text.title, taken, text.languageLabel),
-    synced_at: text.synced_at ?? "",
-  };
-
-  const tooLong = contentTooLong(normalised.content);
-  if (tooLong) {
-    return {
-      ok: false,
-      error: {
-        kind: "too_long",
-        length: normalised.content.length,
-        message: tooLong.message,
-      },
+    const normalised: TextRow = {
+      ...text,
+      title: allocateUniqueTitle(text.title, taken, text.languageLabel),
+      synced_at: text.synced_at ?? "",
     };
-  }
 
-  const wouldBytes = await totalTextsBytes(normalised, normalised.id);
-  const quota = quotaWouldExceed(wouldBytes);
-  if (quota) {
-    return {
-      ok: false,
-      error: {
-        kind: "quota",
-        wouldBytes,
-        maxBytes: MAX_TEXTS_BYTES,
-        message: quota.message,
-      },
-    };
-  }
+    const tooLong = contentTooLong(normalised.content);
+    if (tooLong) {
+      return {
+        ok: false as const,
+        error: {
+          kind: "too_long" as const,
+          length: normalised.content.length,
+          message: tooLong.message,
+        },
+      };
+    }
 
-  await db.texts.put(normalised);
-  return { ok: true, text: normalised };
+    wouldBytes += textBytes(normalised);
+    const quota = quotaWouldExceed(wouldBytes);
+    if (quota) {
+      return {
+        ok: false as const,
+        error: {
+          kind: "quota" as const,
+          wouldBytes,
+          maxBytes: MAX_TEXTS_BYTES,
+          message: quota.message,
+        },
+      };
+    }
+
+    await db.texts.put(normalised);
+    return { ok: true as const, text: normalised };
+  });
 }
 
-export async function deleteText(id: string): Promise<void> {
-  await getDb().texts.delete(id);
+export async function deleteText(db: GlossamerDB, id: string): Promise<void> {
+  await db.transaction("rw", db.texts, db.deletions, async () => {
+    await db.texts.delete(id);
+    await db.deletions.put({
+      kind: "text",
+      id,
+      deleted_at: Date.now(),
+      synced_at: "",
+    });
+  });
 }

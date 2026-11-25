@@ -59,9 +59,39 @@ export const preferences = pgTable(
 
 /**
  * Source texts. Content length must be ≤ {@link MAX_TEXT_CHARS}
- * (same as the paste limit). Total per-user quota is enforced by a
- * Postgres trigger (see drizzle migrations).
+ * (same as the paste limit). The quota trigger takes a per-user advisory
+ * lock, then sums. An id that already exists skips that check.
  */
+/**
+ * Ids the user has deleted. Kept so a later insert of the same id cannot
+ * restore the row, and so other devices can delete it. Absence from a pull
+ * is not a delete.
+ */
+export const deletions = pgTable(
+  "deletions",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    id: text("id").notNull(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.kind, table.id] }),
+    check(
+      "deletions_kind",
+      sql`${table.kind} in ('text', 'lookup', 'context')`,
+    ),
+    check(
+      "deletions_id_len",
+      sql`char_length(${table.id}) <= ${lim(MAX_ID_CHARS)}`,
+    ),
+  ],
+);
+
 export const texts = pgTable(
   "texts",
   {
@@ -100,6 +130,7 @@ export const texts = pgTable(
   ],
 );
 
+/** History rows. A before-insert trigger refuses a new id past MAX_LOOKUPS. */
 export const lookups = pgTable(
   "lookups",
   {
@@ -112,6 +143,8 @@ export const lookups = pgTable(
     surface: text("surface").notNull(),
     sentence: text("sentence").notNull().default(""),
     lemma: text("lemma"),
+    /** Page titles shown for this lookup. Null on rows from before chains. */
+    chain: text("chain").array(),
     status: text("status", { enum: ["found", "not_found"] }).notNull(),
     lookedUpAt: timestamp("looked_up_at", { withTimezone: true })
       .notNull()
@@ -147,6 +180,7 @@ export const lookups = pgTable(
   ],
 );
 
+/** Context sentences. A before-insert trigger refuses a new id past MAX_CONTEXTS. */
 export const contexts = pgTable(
   "contexts",
   {

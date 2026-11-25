@@ -1,3 +1,4 @@
+import { charLength, indexAfterCodePoints } from "@/lib/charLength";
 import { PAGE_SIZE } from "@/lib/config";
 import { segmenterLocale } from "@/lib/languages/types";
 
@@ -44,6 +45,22 @@ function segmentSentences(text: string, language: string): Span[] {
   return hardSplitSpans(text, 0, text.length, MAX_SENTENCE_CHARS);
 }
 
+function isSpaceAt(text: string, index: number): boolean {
+  const codePoint = text.codePointAt(index);
+  if (codePoint === undefined) return false;
+  return /\s/u.test(String.fromCodePoint(codePoint));
+}
+
+function previousIndex(text: string, index: number): number {
+  if (index <= 0) return 0;
+  const tail = text.charCodeAt(index - 1);
+  if (tail >= 0xdc00 && tail <= 0xdfff && index >= 2) {
+    const head = text.charCodeAt(index - 2);
+    if (head >= 0xd800 && head <= 0xdbff) return index - 2;
+  }
+  return index - 1;
+}
+
 function hardSplitSpans(
   text: string,
   from: number,
@@ -54,21 +71,30 @@ function hardSplitSpans(
   let cursor = from;
 
   while (cursor < to) {
-    while (cursor < to && /\s/.test(text[cursor]!)) cursor += 1;
+    while (cursor < to && isSpaceAt(text, cursor)) {
+      cursor = indexAfterCodePoints(text, cursor, 1);
+    }
     if (cursor >= to) break;
 
-    let end = Math.min(cursor + limit, to);
+    let end = indexAfterCodePoints(text, cursor, Math.max(limit, 1));
+    if (end > to) end = to;
     if (end < to) {
-      const slice = text.slice(cursor, end);
-      const lastSpace = slice.search(/\s\S*$/);
-      if (lastSpace > 0) {
-        end = cursor + lastSpace;
+      let lastSpace = -1;
+      let index = cursor;
+      while (index < end) {
+        if (isSpaceAt(text, index)) lastSpace = index;
+        index = indexAfterCodePoints(text, index, 1);
       }
+      if (lastSpace > cursor) end = lastSpace;
     }
 
-    while (end > cursor && /\s/.test(text[end - 1]!)) end -= 1;
+    while (end > cursor && isSpaceAt(text, previousIndex(text, end))) {
+      end = previousIndex(text, end);
+    }
     if (end <= cursor) {
-      end = Math.min(cursor + limit, to);
+      end = indexAfterCodePoints(text, cursor, Math.max(limit, 1));
+      if (end > to) end = to;
+      if (end <= cursor) end = Math.min(to, indexAfterCodePoints(text, cursor, 1));
     }
 
     spans.push({ start: cursor, end });
@@ -79,9 +105,11 @@ function hardSplitSpans(
 }
 
 /**
- * Split text into pages of about `pageSize` characters, preferring sentence
- * boundaries. Sentences longer than `MAX_SENTENCE_CHARS` are hard-split on
- * word boundaries (likely a Segmenter failure or missing punctuation).
+ * Split text into pages of about `pageSize` code points, preferring sentence
+ * boundaries. The next page starts where the previous one ended, so the
+ * whitespace between sentences stays on one of the two pages. Offsets are
+ * absolute into the full text. Sentences longer than `MAX_SENTENCE_CHARS`
+ * code points are hard-split on whitespace, never inside a surrogate pair.
  */
 export function paginateText(
   text: string,
@@ -94,7 +122,7 @@ export function paginateText(
   const units: Span[] = [];
 
   for (const sentence of rawSentences) {
-    const length = sentence.end - sentence.start;
+    const length = charLength(text.slice(sentence.start, sentence.end));
     if (length > MAX_SENTENCE_CHARS) {
       units.push(
         ...hardSplitSpans(text, sentence.start, sentence.end, pageSize),
@@ -104,22 +132,25 @@ export function paginateText(
     }
   }
 
-  if (units.length === 0) return [];
+  if (units.length === 0) {
+    return [{ start: 0, end: text.length, content: text }];
+  }
 
   const pages: Page[] = [];
-  let pageStart = units[0]!.start;
+  let pageStart = 0;
   let pageEnd = units[0]!.end;
 
   for (let index = 1; index < units.length; index += 1) {
     const unit = units[index]!;
-    const projected = unit.end - pageStart;
-    if (projected > pageSize && pageEnd > pageStart) {
+    const projected = charLength(text.slice(pageStart, unit.end));
+    const current = charLength(text.slice(pageStart, pageEnd));
+    if (projected > pageSize && current > 0) {
       pages.push({
         start: pageStart,
         end: pageEnd,
         content: text.slice(pageStart, pageEnd),
       });
-      pageStart = unit.start;
+      pageStart = pageEnd;
       pageEnd = unit.end;
     } else {
       pageEnd = unit.end;
@@ -128,8 +159,8 @@ export function paginateText(
 
   pages.push({
     start: pageStart,
-    end: pageEnd,
-    content: text.slice(pageStart, pageEnd),
+    end: text.length,
+    content: text.slice(pageStart),
   });
 
   return pages;

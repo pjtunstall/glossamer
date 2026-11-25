@@ -1,7 +1,8 @@
-import { FORM_OF_MAX_DEPTH } from "@/lib/config";
+import type { DbScope } from "@/lib/db/scope";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
+import { finishChain, linkOpenFailure, lookupFailureResult, stepChain } from "./chain";
 import { collectLemmas } from "./lemmas";
-import { DefineError, fetchDefine } from "./fetchDefine";
+import { DefineError, fetchDefine, type FetchDefineOptions } from "./fetchDefine";
 import { normaliseHeadwords } from "@/lib/text/words";
 
 export type LookupStatus = "found" | "not_found" | "error";
@@ -19,16 +20,20 @@ export type LookupResult = {
   /** Settled lemma when auto-follow reaches a single end point; else null. */
   lemma: string | null;
   errorMessage?: string;
+  /** A link failed. The entries already open stay on screen. */
+  linkError?: string;
   /** Saved context sentences for the settled lemma (history reopen). */
   contexts?: string[];
 };
 
 async function fetchFirstHit(
+  scope: DbScope,
   surface: string,
   lang: string,
+  options?: FetchDefineOptions,
 ): Promise<TrimmedWordResponse | null> {
   for (const headword of normaliseHeadwords(surface, lang)) {
-    const response = await fetchDefine(headword, lang);
+    const response = await fetchDefine(scope, headword, lang, options);
     // Keep Wiktapi's page title as `word` (history/context key). Entry
     // display prefers each sense's canonical form in DefinitionPanel.
     if (response.entries.length > 0) return response;
@@ -41,11 +46,13 @@ async function fetchFirstHit(
  * chain up to FORM_OF_MAX_DEPTH, leave multiple lemmas as pending links.
  */
 export async function runLookup(
+  scope: DbScope,
   surface: string,
   lang: string,
+  options?: FetchDefineOptions,
 ): Promise<LookupResult> {
   try {
-    const first = await fetchFirstHit(surface, lang);
+    const first = await fetchFirstHit(scope, surface, lang, options);
     if (!first) {
       return {
         surface,
@@ -60,22 +67,29 @@ export async function runLookup(
     let pendingLemmas: string[] = [];
     let lemma: string | null = first.word;
     let current = first;
+    let depth = 0;
+    let exhausted = false;
 
-    for (let depth = 0; depth < FORM_OF_MAX_DEPTH; depth += 1) {
-      const lemmas = collectLemmas(current);
-      if (lemmas.length === 0) {
+    for (;;) {
+      const lemmas = collectLemmas(current, lang);
+      const step = stepChain({ lemmaCount: lemmas.length, depth });
+      if (step === "settled") {
         lemma = current.word;
         pendingLemmas = [];
         break;
       }
-      if (lemmas.length > 1) {
+      if (step === "links") {
         pendingLemmas = lemmas;
         lemma = null;
         break;
       }
+      if (step === "depth") {
+        exhausted = true;
+        break;
+      }
 
       const nextWord = lemmas[0]!;
-      const next = await fetchFirstHit(nextWord, lang);
+      const next = await fetchFirstHit(scope, nextWord, lang, options);
       if (!next) {
         pendingLemmas = [nextWord];
         lemma = null;
@@ -86,53 +100,58 @@ export async function runLookup(
       current = next;
       lemma = next.word;
       pendingLemmas = [];
+      depth += 1;
     }
 
-    if (pendingLemmas.length === 0 && collectLemmas(current).length === 0) {
-      lemma = current.word;
-    }
+    const finished = finishChain({
+      exhausted,
+      lemmas: collectLemmas(current, lang),
+      pendingLemmas,
+      lemma,
+    });
 
     return {
       surface,
       status: "found",
       opened,
-      pendingLemmas,
-      lemma,
+      pendingLemmas: finished.pendingLemmas,
+      lemma: finished.lemma,
     };
   } catch (error) {
     const message =
       error instanceof DefineError
         ? error.message
         : "Something went wrong fetching the definition.";
+    const failure = lookupFailureResult(surface, message);
     return {
-      surface,
-      status: "error",
-      opened: [],
-      pendingLemmas: [],
-      lemma: null,
-      errorMessage: message,
+      surface: failure.surface,
+      status: failure.status,
+      opened: failure.opened,
+      pendingLemmas: failure.pendingLemmas,
+      lemma: failure.lemma,
+      errorMessage: failure.errorMessage,
     };
   }
 }
 
 /** Open one pending lemma link and append it to the current lookup. */
 export async function openLemmaLink(
+  scope: DbScope,
   current: LookupResult,
   lemmaWord: string,
   lang: string,
 ): Promise<LookupResult> {
   try {
-    const response = await fetchFirstHit(lemmaWord, lang);
+    const response = await fetchFirstHit(scope, lemmaWord, lang);
     if (!response) {
-      return {
-        ...current,
-        status: "error",
-        errorMessage: `No entry found for “${lemmaWord}”.`,
-      };
+      return linkOpenFailure(
+        current,
+        `No entry found for “${lemmaWord}”.`,
+      );
     }
 
     const opened = [...current.opened, response];
-    const nextLemmas = collectLemmas(response);
+    const nextLemmas = collectLemmas(response, lang);
     let pendingLemmas: string[] = [];
     let lemma: string | null = response.word;
 
@@ -158,10 +177,6 @@ export async function openLemmaLink(
       error instanceof DefineError
         ? error.message
         : "Something went wrong fetching the definition.";
-    return {
-      ...current,
-      status: "error",
-      errorMessage: message,
-    };
+    return linkOpenFailure(current, message);
   }
 }

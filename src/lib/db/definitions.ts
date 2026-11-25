@@ -4,7 +4,7 @@ import {
   EDITION,
 } from "@/lib/config";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
-import { getDb } from "./schema";
+import type { GlossamerDB } from "./schema";
 import type { DefinitionRow } from "./types";
 
 const BYTES_PER_MB = 1024 * 1024;
@@ -14,10 +14,10 @@ function entryBytes(entry: TrimmedWordResponse): number {
 }
 
 export async function getDefinition(
+  db: GlossamerDB,
   language: string,
   headword: string,
 ): Promise<TrimmedWordResponse | null> {
-  const db = getDb();
   const row = await db.definitions.get([EDITION, language, headword]);
   if (!row) return null;
   if (row.schema_version !== DEFINITION_SCHEMA_VERSION) {
@@ -32,27 +32,32 @@ export async function getDefinition(
 }
 
 export async function putDefinition(
+  db: GlossamerDB,
   language: string,
   entry: TrimmedWordResponse,
+  requestedHeadword?: string,
 ): Promise<void> {
   const now = Date.now();
-  const row: DefinitionRow = {
-    edition: EDITION,
-    language,
-    headword: entry.word,
-    entry,
-    fetched_at: now,
-    last_accessed_at: now,
-    schema_version: DEFINITION_SCHEMA_VERSION,
-  };
-
-  const db = getDb();
-  await db.definitions.put(row);
-  await evictDefinitionsIfNeeded();
+  const headwords = [entry.word];
+  if (requestedHeadword && requestedHeadword !== entry.word) {
+    headwords.push(requestedHeadword);
+  }
+  for (const headword of headwords) {
+    const row: DefinitionRow = {
+      edition: EDITION,
+      language,
+      headword,
+      entry,
+      fetched_at: now,
+      last_accessed_at: now,
+      schema_version: DEFINITION_SCHEMA_VERSION,
+    };
+    await db.definitions.put(row);
+  }
+  await evictDefinitionsIfNeeded(db);
 }
 
-async function evictDefinitionsIfNeeded(): Promise<void> {
-  const db = getDb();
+async function evictDefinitionsIfNeeded(db: GlossamerDB): Promise<void> {
   const maxBytes = DEFINITIONS_MAX_MB * BYTES_PER_MB;
   const rows = await db.definitions.orderBy("last_accessed_at").toArray();
 
@@ -67,6 +72,6 @@ async function evictDefinitionsIfNeeded(): Promise<void> {
   }
 }
 
-export async function clearDefinitions(): Promise<void> {
-  await getDb().definitions.clear();
+export async function clearDefinitions(db: GlossamerDB): Promise<void> {
+  await db.definitions.clear();
 }

@@ -1,10 +1,20 @@
+import { MAX_CONTEXTS, MAX_LOOKUPS } from "@/lib/config";
+import { contextsCapMessage, lookupsCapMessage } from "@/lib/limitMessages";
+import { admitsRows } from "@/lib/rowCap";
 import {
   contentTooLong,
   estimateTextBytes,
   quotaWouldExceed,
 } from "@/lib/validateLimits";
-import { getDb, getGuestDb } from "./schema";
+import { getGuestDb, type GlossamerDB } from "./schema";
 import { allocateUniqueTitle, disambiguateTextTitles } from "./titles";
+import { guestContextAction } from "@/lib/sync/contextRules";
+import {
+  decideGuestRow,
+  sameContextBody,
+  sameLookupBody,
+  sameTextBody,
+} from "@/lib/sync/protocol";
 import type { ContextRow, LookupRow, TextRow } from "./types";
 
 export type GuestDataCounts = {
@@ -29,29 +39,39 @@ export async function guestHasData(): Promise<boolean> {
 }
 
 export type MergeGuestResult =
-  | { ok: true; counts: GuestDataCounts }
+  | { ok: true; counts: GuestDataCounts; reassigned: number }
   | { ok: false; error: string };
 
 /**
  * Copy guest texts/lookups/contexts into the active (user) DB.
- * Existing ids are left alone. Titles that collide get a serial suffix.
- * Then clear those stores in the guest DB.
+ * The same id and the same body is skipped. A different body is saved under
+ * a new id. Guest rows are cleared only after that decision is kept.
+ * Titles that collide get a serial suffix.
  * Definitions stay in the guest DB (rebuildable).
  */
-export async function mergeGuestIntoActiveDb(): Promise<MergeGuestResult> {
+export async function mergeGuestIntoActiveDb(
+  user: GlossamerDB,
+): Promise<MergeGuestResult> {
   const guest = getGuestDb();
-  const user = getDb();
   if (guest === user) {
     throw new Error("Cannot merge guest data while using the guest database.");
   }
 
-  const [guestTexts, guestLookups, guestContexts, existingUserTexts] =
-    await Promise.all([
-      guest.texts.toArray(),
-      guest.lookups.toArray(),
-      guest.contexts.toArray(),
-      user.texts.toArray(),
-    ]);
+  const [
+    guestTexts,
+    guestLookups,
+    guestContexts,
+    existingUserTexts,
+    existingUserLookups,
+    existingUserContexts,
+  ] = await Promise.all([
+    guest.texts.toArray(),
+    guest.lookups.toArray(),
+    guest.contexts.toArray(),
+    user.texts.toArray(),
+    user.lookups.toArray(),
+    user.contexts.toArray(),
+  ]);
 
   const taken = new Set<string>();
   let usedBytes = 0;
@@ -61,23 +81,66 @@ export async function mergeGuestIntoActiveDb(): Promise<MergeGuestResult> {
     usedBytes += estimateTextBytes(row);
   }
 
-  for (const row of guestTexts) {
-    const existing = existingUserTexts.find((text) => text.id === row.id);
-    if (existing) continue;
-    const tooLong = contentTooLong(row.content);
-    if (tooLong) {
-      return { ok: false, error: tooLong.message };
+  const takenIds = new Set<string>([
+    ...existingUserTexts.map((row) => row.id),
+    ...existingUserLookups.map((row) => row.id),
+    ...existingUserContexts.map((row) => row.id),
+  ]);
+  const textById = new Map(existingUserTexts.map((row) => [row.id, row]));
+  const lookupById = new Map(existingUserLookups.map((row) => [row.id, row]));
+  const contextById = new Map(existingUserContexts.map((row) => [row.id, row]));
+  const mintId = () => crypto.randomUUID();
+
+  const textPlans = guestTexts.map((row) =>
+    decideGuestRow(row, textById.get(row.id), sameTextBody, takenIds, mintId),
+  );
+  const lookupPlans = guestLookups.map((row) =>
+    decideGuestRow(
+      row,
+      lookupById.get(row.id),
+      sameLookupBody,
+      takenIds,
+      mintId,
+    ),
+  );
+  const storedContexts = [...existingUserContexts];
+  const contextPlans = guestContexts.map((row) => {
+    if (guestContextAction(row, storedContexts) === "skip") {
+      return { action: "skip" as const };
     }
-    usedBytes += estimateTextBytes(row);
+    const plan = decideGuestRow(
+      row,
+      contextById.get(row.id),
+      sameContextBody,
+      takenIds,
+      mintId,
+    );
+    if (plan.action !== "skip") storedContexts.push(plan.row);
+    return plan;
+  });
+
+  for (const plan of textPlans) {
+    if (plan.action === "skip") continue;
+    const tooLong = contentTooLong(plan.row.content);
+    if (tooLong) return { ok: false, error: tooLong.message };
+    usedBytes += estimateTextBytes(plan.row);
     const quota = quotaWouldExceed(usedBytes);
-    if (quota) {
-      return { ok: false, error: quota.message };
-    }
+    if (quota) return { ok: false, error: quota.message };
+  }
+
+  const addingLookups = lookupPlans.filter((plan) => plan.action !== "skip").length;
+  const addingContexts = contextPlans.filter((plan) => plan.action !== "skip").length;
+  if (!admitsRows(existingUserLookups.length, addingLookups, MAX_LOOKUPS)) {
+    return { ok: false, error: lookupsCapMessage() };
+  }
+  if (!admitsRows(existingUserContexts.length, addingContexts, MAX_CONTEXTS)) {
+    return { ok: false, error: contextsCapMessage() };
   }
 
   let texts = 0;
   let lookups = 0;
   let contexts = 0;
+  let reassigned = 0;
 
   await user.transaction(
     "rw",
@@ -85,30 +148,32 @@ export async function mergeGuestIntoActiveDb(): Promise<MergeGuestResult> {
     user.lookups,
     user.contexts,
     async () => {
-      for (const row of guestTexts) {
-        const existing = await user.texts.get(row.id);
-        if (existing) continue;
+      for (const plan of textPlans) {
+        if (plan.action === "skip") continue;
+        const row = plan.row;
         const next: TextRow = {
           ...row,
           title: allocateUniqueTitle(row.title, taken, row.languageLabel),
           synced_at: "",
+          title_dirty: false,
         };
         await user.texts.put(next);
         texts += 1;
+        if (plan.action === "reassign") reassigned += 1;
       }
-      for (const row of guestLookups) {
-        const existing = await user.lookups.get(row.id);
-        if (existing) continue;
-        const next: LookupRow = { ...row, synced_at: "" };
+      for (const plan of lookupPlans) {
+        if (plan.action === "skip") continue;
+        const next: LookupRow = { ...plan.row, synced_at: "" };
         await user.lookups.put(next);
         lookups += 1;
+        if (plan.action === "reassign") reassigned += 1;
       }
-      for (const row of guestContexts) {
-        const existing = await user.contexts.get(row.id);
-        if (existing) continue;
-        const next: ContextRow = { ...row, synced_at: "" };
+      for (const plan of contextPlans) {
+        if (plan.action === "skip") continue;
+        const next: ContextRow = { ...plan.row, synced_at: "" };
         await user.contexts.put(next);
         contexts += 1;
+        if (plan.action === "reassign") reassigned += 1;
       }
     },
   );
@@ -127,7 +192,7 @@ export async function mergeGuestIntoActiveDb(): Promise<MergeGuestResult> {
     },
   );
 
-  await disambiguateTextTitles();
+  await disambiguateTextTitles(user);
 
-  return { ok: true, counts: { texts, lookups, contexts } };
+  return { ok: true, counts: { texts, lookups, contexts }, reassigned };
 }

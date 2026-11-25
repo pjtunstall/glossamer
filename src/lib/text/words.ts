@@ -56,6 +56,11 @@ export function segmentWords(text: string, language: string): TextToken[] {
 
 const STRIP_DIACRITICS_LANGS = new Set<string>(LOOKUP_STRIP_DIACRITICS_LANGS);
 
+/** Case fold for the text language. Any uses the root locale, not the browser's. */
+export function foldForLanguage(value: string, language: string): string {
+  return value.toLocaleLowerCase(segmenterLocale(language));
+}
+
 /** Remove combining marks (e.g. length macrons: wǣron → wæron). */
 export function stripDiacritics(value: string): string {
   return value.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC");
@@ -78,7 +83,7 @@ function replaceEthWithThorn(value: string): string {
  */
 export function normaliseHeadwords(surface: string, lang: string): string[] {
   const exact = surface.normalize("NFC");
-  const lower = exact.toLocaleLowerCase();
+  const lower = foldForLanguage(exact, lang);
   const candidates: string[] = [];
   for (const candidate of [exact, lower]) {
     if (!candidates.includes(candidate)) candidates.push(candidate);

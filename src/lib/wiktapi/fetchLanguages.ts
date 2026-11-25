@@ -1,4 +1,6 @@
+import { LOOKUP_FETCH_TIMEOUT_MS } from "@/lib/config";
 import { labelLanguage } from "@/lib/languages/label";
+import { fetchWithDeadline, isTimeoutError } from "@/lib/net/fetchWithDeadline";
 import type { LanguageOption } from "@/lib/languages/types";
 import { acquireWiktapiSlot } from "./rateLimit";
 import {
@@ -30,14 +32,21 @@ export async function fetchLanguageOptions(): Promise<LanguageOption[]> {
 
   let upstream: Response;
   try {
-    upstream = await fetch(url, {
-      headers: {
-        Accept: "application/json",
-        "User-Agent": WIKTAPI_USER_AGENT,
+    upstream = await fetchWithDeadline(
+      url,
+      {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": WIKTAPI_USER_AGENT,
+        },
+        next: { revalidate: 86_400 },
       },
-      next: { revalidate: 86_400 },
-    });
-  } catch {
+      LOOKUP_FETCH_TIMEOUT_MS,
+    );
+  } catch (error) {
+    if (isTimeoutError(error)) {
+      throw new WiktapiError("Timed out waiting for Wiktapi", 504);
+    }
     throw new WiktapiError("Failed to reach Wiktapi", 502);
   }
 

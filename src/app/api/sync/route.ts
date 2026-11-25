@@ -2,23 +2,34 @@ import { EDITION, SYNC_BATCH } from "@/lib/config";
 import {
   clampLanguage,
   clampLanguageLabel,
+  clampLemma,
+  clampTitle,
   estimateTextBytes,
+  isValidId,
   normalizeContextFields,
   normalizeLookupFields,
   normalizeTextFields,
   quotaWouldExceed,
 } from "@/lib/validateLimits";
+import { dbConstraintMessage } from "@/lib/limitMessages";
 import { limitFailureFromDbError } from "@/lib/server/dbErrors";
 import { getSql } from "@/lib/server/postgres";
 import {
   contexts,
+  deletions,
   lookups,
   preferences,
   texts,
 } from "@/lib/server/schema";
 import { getSessionUserId } from "@/lib/server/session";
+import { preferencePushVerdict } from "@/lib/preferences/reconcile";
+import { clampLookupChain } from "@/lib/lookup/chain";
+import { sliceDeletionPage, sliceIdPage } from "@/lib/sync/paging";
+import { insertAgainstTombstone } from "@/lib/sync/protocol";
 import type {
+  PreferencePushStatus,
   SyncContextPayload,
+  SyncDeletionPayload,
   SyncLookupPayload,
   SyncPreferencesPayload,
   SyncPullResponse,
@@ -27,7 +38,7 @@ import type {
   SyncRejection,
   SyncTextPayload,
 } from "@/lib/sync/types";
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, gt, or, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 function asPrefs(
@@ -38,6 +49,7 @@ function asPrefs(
     language: row.language,
     languageLabel: row.languageLabel,
     highlighting: row.highlighting,
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -55,12 +67,22 @@ async function existingTextBytes(userId: string): Promise<number> {
   return Number(row?.bytes ?? 0);
 }
 
-export async function GET(): Promise<Response> {
+function queryFlag(url: URL, name: string): boolean {
+  return url.searchParams.get(name) === "1";
+}
+
+function queryCursor(url: URL, name: string): string | null {
+  const value = url.searchParams.get(name);
+  return value && value.length > 0 ? value : null;
+}
+
+export async function GET(request: Request): Promise<Response> {
   const userId = await getSessionUserId();
   if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const url = new URL(request.url);
   const db = getSql();
   const [prefsRow] = await db
     .select()
@@ -69,16 +91,99 @@ export async function GET(): Promise<Response> {
     .limit(1);
 
   const prefs = asPrefs(prefsRow);
+  const limit = SYNC_BATCH;
 
-  const [textRows, lookupRows, contextRows] = await Promise.all([
-    db.select().from(texts).where(eq(texts.userId, userId)),
-    db.select().from(lookups).where(eq(lookups.userId, userId)),
-    db.select().from(contexts).where(eq(contexts.userId, userId)),
-  ]);
+  const textsAfter = queryCursor(url, "textsAfter");
+  const lookupsAfter = queryCursor(url, "lookupsAfter");
+  const contextsAfter = queryCursor(url, "contextsAfter");
+  const deletionsAfterKind = queryCursor(url, "deletionsAfterKind");
+  const deletionsAfterId = queryCursor(url, "deletionsAfterId");
+  const deletionCursor =
+    deletionsAfterKind === "text" ||
+    deletionsAfterKind === "lookup" ||
+    deletionsAfterKind === "context"
+      ? deletionsAfterId
+        ? { kind: deletionsAfterKind, id: deletionsAfterId }
+        : null
+      : null;
+
+  const [textFetched, lookupFetched, contextFetched, deletionFetched] =
+    await Promise.all([
+      queryFlag(url, "textsDone")
+        ? Promise.resolve([])
+        : db
+            .select()
+            .from(texts)
+            .where(
+              textsAfter
+                ? and(eq(texts.userId, userId), gt(texts.id, textsAfter))
+                : eq(texts.userId, userId),
+            )
+            .orderBy(asc(texts.id))
+            .limit(limit + 1),
+      queryFlag(url, "lookupsDone")
+        ? Promise.resolve([])
+        : db
+            .select()
+            .from(lookups)
+            .where(
+              lookupsAfter
+                ? and(eq(lookups.userId, userId), gt(lookups.id, lookupsAfter))
+                : eq(lookups.userId, userId),
+            )
+            .orderBy(asc(lookups.id))
+            .limit(limit + 1),
+      queryFlag(url, "contextsDone")
+        ? Promise.resolve([])
+        : db
+            .select()
+            .from(contexts)
+            .where(
+              contextsAfter
+                ? and(eq(contexts.userId, userId), gt(contexts.id, contextsAfter))
+                : eq(contexts.userId, userId),
+            )
+            .orderBy(asc(contexts.id))
+            .limit(limit + 1),
+      queryFlag(url, "deletionsDone")
+        ? Promise.resolve([])
+        : db
+            .select()
+            .from(deletions)
+            .where(
+              deletionCursor
+                ? and(
+                    eq(deletions.userId, userId),
+                    or(
+                      gt(deletions.kind, deletionCursor.kind),
+                      and(
+                        eq(deletions.kind, deletionCursor.kind),
+                        gt(deletions.id, deletionCursor.id),
+                      ),
+                    ),
+                  )
+                : eq(deletions.userId, userId),
+            )
+            .orderBy(asc(deletions.kind), asc(deletions.id))
+            .limit(limit + 1),
+    ]);
+
+  const textPage = queryFlag(url, "textsDone")
+    ? { rows: [], done: true, next: null }
+    : sliceIdPage(textFetched, limit);
+  const lookupPage = queryFlag(url, "lookupsDone")
+    ? { rows: [], done: true, next: null }
+    : sliceIdPage(lookupFetched, limit);
+  const contextPage = queryFlag(url, "contextsDone")
+    ? { rows: [], done: true, next: null }
+    : sliceIdPage(contextFetched, limit);
+  const deletionPage = queryFlag(url, "deletionsDone")
+    ? { rows: [], done: true, next: null }
+    : sliceDeletionPage(deletionFetched, limit);
 
   const body: SyncPullResponse = {
     preferences: prefs,
-    texts: textRows.map(
+    texts: textPage.rows.map(
       (row): SyncTextPayload => ({
         id: row.id,
         title: row.title,
@@ -88,7 +193,7 @@ export async function GET(): Promise<Response> {
         createdAt: row.createdAt.toISOString(),
       }),
     ),
-    lookups: lookupRows.map(
+    lookups: lookupPage.rows.map(
       (row): SyncLookupPayload => ({
         id: row.id,
         language: row.language,
@@ -98,9 +203,10 @@ export async function GET(): Promise<Response> {
         lemma: row.lemma,
         status: row.status === "not_found" ? "not_found" : "found",
         lookedUpAt: row.lookedUpAt.toISOString(),
+        ...(row.chain && row.chain.length > 0 ? { chain: row.chain } : {}),
       }),
     ),
-    contexts: contextRows.map(
+    contexts: contextPage.rows.map(
       (row): SyncContextPayload => ({
         id: row.id,
         language: row.language,
@@ -109,6 +215,32 @@ export async function GET(): Promise<Response> {
         createdAt: row.createdAt.toISOString(),
       }),
     ),
+    deletions: deletionPage.rows.flatMap((row): SyncDeletionPayload[] => {
+      if (row.kind !== "text" && row.kind !== "lookup" && row.kind !== "context") {
+        return [];
+      }
+      return [
+        {
+          kind: row.kind,
+          id: row.id,
+          deletedAt: row.deletedAt.toISOString(),
+        },
+      ];
+    }),
+    page: {
+      texts: queryFlag(url, "textsDone")
+        ? { done: true, next: null }
+        : { done: textPage.done, next: textPage.next },
+      lookups: queryFlag(url, "lookupsDone")
+        ? { done: true, next: null }
+        : { done: lookupPage.done, next: lookupPage.next },
+      contexts: queryFlag(url, "contextsDone")
+        ? { done: true, next: null }
+        : { done: contextPage.done, next: contextPage.next },
+      deletions: queryFlag(url, "deletionsDone")
+        ? { done: true, next: null }
+        : { done: deletionPage.done, next: deletionPage.next },
+    },
   };
 
   return NextResponse.json(body);
@@ -132,57 +264,126 @@ export async function POST(request: Request): Promise<Response> {
   const rejected: SyncRejection[] = [];
 
   let prefsPayload: SyncPreferencesPayload | null = null;
+  let preferencesStatus: PreferencePushStatus = "unchanged";
 
   if (body.preferences) {
-    const language =
-      typeof body.preferences.language === "string"
-        ? clampLanguage(body.preferences.language) || "?"
-        : "?";
-    const languageLabel =
-      typeof body.preferences.languageLabel === "string" &&
-      body.preferences.languageLabel.trim()
-        ? clampLanguageLabel(body.preferences.languageLabel)
-        : language;
-    const highlighting = Boolean(body.preferences.highlighting);
+    const [existing] = await db
+      .select()
+      .from(preferences)
+      .where(eq(preferences.userId, userId))
+      .limit(1);
+    const clientUpdatedAt =
+      typeof body.preferences.updatedAt === "string"
+        ? body.preferences.updatedAt
+        : null;
+    const verdict = preferencePushVerdict(
+      clientUpdatedAt,
+      existing ? existing.updatedAt.toISOString() : null,
+    );
 
-    await db
-      .insert(preferences)
-      .values({
-        userId,
-        language,
-        languageLabel,
-        highlighting,
-        updatedAt: syncedAt,
-      })
-      .onConflictDoUpdate({
-        target: preferences.userId,
-        set: {
+    if (verdict === "reject" && existing) {
+      prefsPayload = asPrefs(existing);
+      preferencesStatus = "rejected";
+    } else {
+      const language =
+        typeof body.preferences.language === "string"
+          ? clampLanguage(body.preferences.language) || "?"
+          : "?";
+      const languageLabel =
+        typeof body.preferences.languageLabel === "string" &&
+        body.preferences.languageLabel.trim()
+          ? clampLanguageLabel(body.preferences.languageLabel)
+          : language;
+      const highlighting = Boolean(body.preferences.highlighting);
+
+      await db
+        .insert(preferences)
+        .values({
+          userId,
           language,
           languageLabel,
           highlighting,
           updatedAt: syncedAt,
-        },
-      });
+        })
+        .onConflictDoUpdate({
+          target: preferences.userId,
+          set: {
+            language,
+            languageLabel,
+            highlighting,
+            updatedAt: syncedAt,
+          },
+        });
 
-    prefsPayload = { language, languageLabel, highlighting };
+      prefsPayload = {
+        language,
+        languageLabel,
+        highlighting,
+        updatedAt: syncedAt.toISOString(),
+      };
+      preferencesStatus = "updated";
+    }
   } else {
     const [existing] = await db
       .select()
       .from(preferences)
       .where(eq(preferences.userId, userId))
       .limit(1);
-    prefsPayload = asPrefs(existing) ?? {
-      language: "?",
-      languageLabel: "Any",
-      highlighting: true,
-    };
+    prefsPayload = asPrefs(existing);
   }
 
   const accepted = {
     texts: [] as string[],
     lookups: [] as string[],
     contexts: [] as string[],
+    deletions: [] as { kind: "text" | "lookup" | "context"; id: string }[],
+    titleUpdates: [] as string[],
+    lookupUpdates: [] as string[],
   };
+  const suppressed = {
+    texts: [] as string[],
+    lookups: [] as string[],
+    contexts: [] as string[],
+  };
+  const settled = {
+    contexts: [] as { droppedId: string; canonicalId: string }[],
+  };
+
+  for (const item of (body.deletions ?? []).slice(0, SYNC_BATCH)) {
+    const kind = item?.kind;
+    const id = typeof item?.id === "string" ? item.id : "";
+    if ((kind !== "text" && kind !== "lookup" && kind !== "context") || !isValidId(id)) {
+      continue;
+    }
+    const deletedAt = new Date(item?.deletedAt ?? "");
+    const when = Number.isNaN(deletedAt.getTime()) ? syncedAt : deletedAt;
+    if (kind === "text") {
+      await db.delete(texts).where(and(eq(texts.userId, userId), eq(texts.id, id)));
+    } else if (kind === "lookup") {
+      await db.delete(lookups).where(and(eq(lookups.userId, userId), eq(lookups.id, id)));
+    } else {
+      await db.delete(contexts).where(and(eq(contexts.userId, userId), eq(contexts.id, id)));
+    }
+    await db
+      .insert(deletions)
+      .values({ userId, kind, id, deletedAt: when })
+      .onConflictDoNothing();
+    accepted.deletions.push({ kind, id });
+  }
+
+  const tombstoneRows = await db
+    .select({ kind: deletions.kind, id: deletions.id })
+    .from(deletions)
+    .where(eq(deletions.userId, userId));
+  const deadTexts = new Set(
+    tombstoneRows.filter((row) => row.kind === "text").map((row) => row.id),
+  );
+  const deadLookups = new Set(
+    tombstoneRows.filter((row) => row.kind === "lookup").map((row) => row.id),
+  );
+  const deadContexts = new Set(
+    tombstoneRows.filter((row) => row.kind === "context").map((row) => row.id),
+  );
 
   let usedBytes = await existingTextBytes(userId);
   const existingIds = new Set(
@@ -218,6 +419,11 @@ export async function POST(request: Request): Promise<Response> {
       continue;
     }
 
+    if (insertAgainstTombstone(normalised.value.id, deadTexts) === "suppress") {
+      suppressed.texts.push(normalised.value.id);
+      continue;
+    }
+
     const already = existingIds.has(normalised.value.id);
     if (!already) {
       const addBytes = estimateTextBytes(normalised.value);
@@ -250,7 +456,7 @@ export async function POST(request: Request): Promise<Response> {
     } catch (error) {
       const failure = limitFailureFromDbError(error) ?? {
         code: "db_constraint" as const,
-        message: "Could not save because a size limit was exceeded.",
+        message: dbConstraintMessage(),
       };
       rejected.push({
         kind: "text",
@@ -302,6 +508,11 @@ export async function POST(request: Request): Promise<Response> {
       continue;
     }
 
+    if (insertAgainstTombstone(normalised.value.id, deadLookups) === "suppress") {
+      suppressed.lookups.push(normalised.value.id);
+      continue;
+    }
+
     try {
       await db
         .insert(lookups)
@@ -314,6 +525,10 @@ export async function POST(request: Request): Promise<Response> {
           sentence: normalised.value.sentence,
           lemma: normalised.value.lemma,
           status: normalised.value.status,
+          chain: (() => {
+            const chain = clampLookupChain(item?.chain);
+            return chain.length > 0 ? chain : null;
+          })(),
           lookedUpAt,
           syncedAt,
         })
@@ -321,7 +536,7 @@ export async function POST(request: Request): Promise<Response> {
     } catch (error) {
       const failure = limitFailureFromDbError(error) ?? {
         code: "db_constraint" as const,
-        message: "Could not save because a size limit was exceeded.",
+        message: dbConstraintMessage(),
       };
       rejected.push({
         kind: "lookup",
@@ -340,6 +555,45 @@ export async function POST(request: Request): Promise<Response> {
       )
       .limit(1);
     if (existing) accepted.lookups.push(existing.id);
+  }
+
+  for (const item of (body.lookupUpdates ?? []).slice(0, SYNC_BATCH)) {
+    const id = typeof item?.id === "string" ? item.id : "";
+    if (!isValidId(id)) continue;
+    if (insertAgainstTombstone(id, deadLookups) === "suppress") {
+      suppressed.lookups.push(id);
+      continue;
+    }
+    const chain = clampLookupChain(item?.chain);
+    const lemma =
+      typeof item?.lemma === "string" && item.lemma.trim()
+        ? clampLemma(item.lemma)
+        : null;
+    const updated = await db
+      .update(lookups)
+      .set({
+        status: "found",
+        lemma,
+        chain: chain.length > 0 ? chain : null,
+      })
+      .where(
+        and(
+          eq(lookups.userId, userId),
+          eq(lookups.id, id),
+          eq(lookups.status, "not_found"),
+        ),
+      )
+      .returning({ id: lookups.id });
+    if (updated.length > 0) {
+      accepted.lookupUpdates.push(id);
+      continue;
+    }
+    const [already] = await db
+      .select({ status: lookups.status })
+      .from(lookups)
+      .where(and(eq(lookups.userId, userId), eq(lookups.id, id)))
+      .limit(1);
+    if (already?.status === "found") accepted.lookupUpdates.push(id);
   }
 
   const contextBatch = (body.contexts ?? []).slice(0, SYNC_BATCH);
@@ -366,6 +620,11 @@ export async function POST(request: Request): Promise<Response> {
       continue;
     }
 
+    if (insertAgainstTombstone(normalised.value.id, deadContexts) === "suppress") {
+      suppressed.contexts.push(normalised.value.id);
+      continue;
+    }
+
     try {
       await db
         .insert(contexts)
@@ -382,7 +641,7 @@ export async function POST(request: Request): Promise<Response> {
     } catch (error) {
       const failure = limitFailureFromDbError(error) ?? {
         code: "db_constraint" as const,
-        message: "Could not save because a size limit was exceeded.",
+        message: dbConstraintMessage(),
       };
       rejected.push({
         kind: "context",
@@ -393,19 +652,67 @@ export async function POST(request: Request): Promise<Response> {
       continue;
     }
 
-    const [existing] = await db
+    const [byId] = await db
       .select({ id: contexts.id })
       .from(contexts)
       .where(
         and(eq(contexts.userId, userId), eq(contexts.id, normalised.value.id)),
       )
       .limit(1);
-    if (existing) accepted.contexts.push(existing.id);
+    if (byId) {
+      accepted.contexts.push(byId.id);
+      continue;
+    }
+    const [bySentence] = await db
+      .select({ id: contexts.id })
+      .from(contexts)
+      .where(
+        and(
+          eq(contexts.userId, userId),
+          eq(contexts.language, normalised.value.language),
+          eq(contexts.lemma, normalised.value.lemma),
+          eq(contexts.sentence, normalised.value.sentence),
+        ),
+      )
+      .limit(1);
+    if (bySentence) {
+      settled.contexts.push({
+        droppedId: normalised.value.id,
+        canonicalId: bySentence.id,
+      });
+      continue;
+    }
+    rejected.push({
+      kind: "context",
+      id: normalised.value.id,
+      code: "db_constraint",
+      message: dbConstraintMessage(),
+    });
+  }
+
+  for (const item of (body.titleUpdates ?? []).slice(0, SYNC_BATCH)) {
+    const id = typeof item?.id === "string" ? item.id : "";
+    if (!isValidId(id) || typeof item?.title !== "string") continue;
+    if (insertAgainstTombstone(id, deadTexts) === "suppress") {
+      suppressed.texts.push(id);
+      continue;
+    }
+    const title = clampTitle(item.title.trim());
+    if (!title) continue;
+    const updated = await db
+      .update(texts)
+      .set({ title })
+      .where(and(eq(texts.userId, userId), eq(texts.id, id)))
+      .returning({ id: texts.id });
+    if (updated.length > 0) accepted.titleUpdates.push(id);
   }
 
   const response: SyncPushResponse = {
     preferences: prefsPayload,
+    preferencesStatus,
     accepted,
+    suppressed,
+    settled,
     rejected,
     syncedAt: syncedAt.toISOString(),
   };
@@ -440,6 +747,10 @@ export async function DELETE(request: Request): Promise<Response> {
       .delete(texts)
       .where(and(eq(texts.userId, userId), eq(texts.id, id)));
   }
+  await db
+    .insert(deletions)
+    .values({ userId, kind, id, deletedAt: new Date() })
+    .onConflictDoNothing();
 
   return NextResponse.json({ ok: true });
 }

@@ -1,6 +1,7 @@
 import { getSql } from "@/lib/server/postgres";
 import {
   contexts,
+  deletions,
   lookups,
   preferences,
   texts,
@@ -17,12 +18,13 @@ export async function DELETE(): Promise<Response> {
   }
 
   const db = getSql();
-  await Promise.all([
-    db.delete(texts).where(eq(texts.userId, userId)),
-    db.delete(lookups).where(eq(lookups.userId, userId)),
-    db.delete(contexts).where(eq(contexts.userId, userId)),
-    db.delete(preferences).where(eq(preferences.userId, userId)),
-  ]);
+  await db.transaction(async (tx) => {
+    await tx.delete(texts).where(eq(texts.userId, userId));
+    await tx.delete(lookups).where(eq(lookups.userId, userId));
+    await tx.delete(contexts).where(eq(contexts.userId, userId));
+    await tx.delete(preferences).where(eq(preferences.userId, userId));
+    await tx.delete(deletions).where(eq(deletions.userId, userId));
+  });
 
   return NextResponse.json({ ok: true });
 }

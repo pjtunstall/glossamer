@@ -1,8 +1,10 @@
 # Plan: fixing the correctness review
 
-Work through the issues in `reviews/correctness.md` in the order below. Later phases assume the earlier ones are in place. In particular, do not teach sync about deletes until a write can no longer land in the wrong database, and do not page the pull until deletes are explicit tombstones. Inferring “missing from this response” as “deleted” will wipe a library the first time a response is truncated.
+Work through the issues in `docs/reviews/correctness-issues.md` in the order below. Later phases assume the earlier ones are in place. In particular, do not teach sync about deletes until a write can no longer land in the wrong database, and do not page the pull until deletes are explicit tombstones. Inferring “missing from this response” as “deleted” will wipe a library the first time a response is truncated.
 
 `docs/description.md` is the description of the app as it runs. Update it in the **same change** as the behaviour it describes. Do not leave a phase “done” with the code and the doc disagreeing. `plan.md` is the original design note, not the living spec; leave it unless a phase makes one of its sentences actively misleading, in which case correct that sentence rather than rewriting the build history.
+
+After each phase, update `docs/reviews/correctness-progress.md` in the same change: what landed, what was left on purpose, and which description sections changed. Do not leave the progress note a phase behind.
 
 Each phase lists the end state, the work, how to know it holds, and the description sections to edit. Ship one phase per change so a regression has a small surface.
 
@@ -39,18 +41,18 @@ Out of scope: continuous multi-device sync while both are open, highlighting eve
 - Every storage call captures the Dexie handle (and the user id, or null for guest) at the start of the user action and threads that handle through. `getDb()` after an `await` is not how a write chooses its database.
 - `runAccountSync` captures an epoch at start. Before it applies a pull or sends a push, it checks the epoch. Logout, cancel, clear, and a user-id change bump the epoch so a late apply does nothing.
 - Account mutations share one queue: sync, preference push, remote delete, import-sync, clear, logout flush, and the login choice. `"online"` does not start a sync while the login dialog is open or while epoch has been bumped for a teardown.
-- Sync and account-data fetches abort after `SYNC_FETCH_TIMEOUT_MS` in `src/lib/config.ts`. Abort fails that operation, releases the queue, and does not apply a partial pull. Logout’s flush can therefore fail and keep the session, instead of waiting forever inside `performSync`. The aborted request is not sent again until the next sync trigger (page load, `"online"`, or another user action).
+- Sync and account-data fetches abort after a deadline. This was deferred until paging existed, and is Phase 8. A timed-out page follows the Phase 6 rule: pages already applied stay, the download is unfinished, and the upload still runs.
 - Lookup handlers capture `{db, userId, textId, requestId}`. History is written to that database. `setLookup` runs only if `textId` is still the open text and `requestId` is the latest for it. A finished lookup syncs only if that user id is still the session.
 - Logout: flush on the queue; on failure, leave the session and the local rows in place. On success, wipe the account database, then sign out.
 - Close account: `deleteUser()` first; wipe the local account database only after it succeeds.
 - `DELETE /api/account/data` runs in one database transaction.
 - The session effect does not jump the reader to the newest text when the user id has not changed.
 
-**Work.** `src/lib/db/schema.ts`, the db helpers that call `getDb()` (`unsynced`, `lookups`, `contexts`, `texts`, `definitions`, `clearAll`, `exportImport`, `mergeGuest`), `src/lib/sync/runSync.ts`, `src/components/AppShell.tsx`, `src/app/api/account/data/route.ts`. Add `fetchWithDeadline` (one `fetch`, `AbortSignal.timeout` or an equivalent timer, no retry) and use it for `/api/sync` and `/api/account/data`.
+**Work.** `src/lib/db/schema.ts`, the db helpers that call `getDb()` (`unsynced`, `lookups`, `contexts`, `texts`, `definitions`, `clearAll`, `exportImport`, `mergeGuest`), `src/lib/sync/runSync.ts`, `src/components/AppShell.tsx`, `src/app/api/account/data/route.ts`. `fetchWithDeadline` is added here for definition fetches. Account requests use it in Phase 8.
 
-**Done when.** A lookup started signed in cannot insert into `glossamer-guest` if logout or cancel finishes first. Cancel during an in-flight pull does not repopulate the account database and does not push guest rows. A failed flush aborts logout. Two overlapping clicks cannot show the older definition after the newer one, and cannot show it after the user switches texts. Clearing account data on a failing server leaves all four tables unchanged. A sync request that never responds fails within `SYNC_FETCH_TIMEOUT_MS`, does not apply a pull, and the next queued account operation still runs.
+**Done when.** A lookup started signed in cannot insert into `glossamer-guest` if logout or cancel finishes first. Cancel during an in-flight pull does not repopulate the account database and does not push guest rows. A failed flush aborts logout. Two overlapping clicks cannot show the older definition after the newer one, and cannot show it after the user switches texts. Clearing account data on a failing server leaves all four tables unchanged. The sync deadline in this list is Phase 8.
 
-**Description.** Rewrite the auth-lifecycle diagram and the paragraphs on cancel, logout, close account, and clear data. Say that logout keeps the session when the flush fails, and that close account does not clear this browser until the server user is gone. Mention the single queue and the epoch only as behaviour: in-flight sync does not apply after those actions. Say that a sync request that does not finish in time fails, the queue moves on, and logout does not sit inside the flush with no note. Do not describe automatic retries.
+**Description.** Rewrite the auth-lifecycle diagram and the paragraphs on cancel, logout, close account, and clear data. Say that logout keeps the session when the flush fails, and that close account does not clear this browser until the server user is gone. Mention the single queue and the epoch only as behaviour: in-flight sync does not apply after those actions. The request deadline is described with Phase 8.
 
 ---
 
@@ -183,6 +185,24 @@ Out of scope: continuous multi-device sync while both are open, highlighting eve
 
 ---
 
+## Phase 8 — A deadline for account requests
+
+**Why after the other phases.** Phase 1 named this deadline, and then left it until the sync path stopped changing. Paging, tombstones, and the lookup update all land in the same requests. A timeout written earlier would have been rewritten with each of them.
+
+**End state.**
+
+- `SYNC_FETCH_TIMEOUT_MS` lives in `src/lib/config.ts`. Each sync download page, each sync upload, and `DELETE /api/account/data` uses `fetchWithDeadline`. One attempt. The aborted request is not sent again until the next sync, logout, or clear.
+- A download page that never responds does not get applied. Pages that already arrived stay. The download is unfinished, local changes are still uploaded, and the queue moves on. Logout’s flush can therefore fail and keep the session.
+- A clear-account delete that never responds leaves the local database and the preference slot in place, the same as a failed response.
+
+**Work.** `src/lib/config.ts`, `src/lib/sync/runSync.ts` (`fetchSyncPage` and the push), `AppShell`’s account-data delete.
+
+**Done when.** A sync request that never responds fails within `SYNC_FETCH_TIMEOUT_MS`, does not apply that page, and the next queued account operation still runs. A delete of account data that never responds does not wipe the local database.
+
+**Description.** The sync-queue paragraph and the logout and clear paragraphs. Say that a request that does not finish in time fails, the queue moves on, and logout does not sit inside the flush. Do not describe automatic retries. Add the constant to the configuration table.
+
+---
+
 ## What to update in `docs/description.md`, by section
 
 | Section | Phases |
@@ -193,7 +213,7 @@ Out of scope: continuous multi-device sync while both are open, highlighting eve
 | Import and guest merge | 3 |
 | Data model: lookups, contexts, deletions | 3, 4, 5 |
 | Lookup behavior, definition cache, not-found note, Wiktapi proxy deadline | 5 |
-| Sync fetch deadline (queue moves on; no automatic retry) | 1 |
+| Sync fetch deadline (queue moves on; no automatic retry) | 8 |
 | Limits table, quota, unbounded history | 4, 6 |
 | Rendering and page model | 7 |
 
@@ -201,7 +221,7 @@ If a phase’s behaviour turns out different from this plan, change this plan an
 
 ## Tests
 
-There is no test runner yet. Add Vitest for the pure functions below. Write those tests first, against the extracted function, and treat a red test as the start of that phase. A full TDD loop through `AppShell`, Better Auth, and IndexedDB would lock in the structure the early phases replace.
+Vitest is installed (`npm test` runs `vitest run`). The characterisation tests and the Phase 1 epoch and scope tests are already in the tree. Add tests for the pure functions below. Write those tests first, against the extracted function, and treat a red test as the start of that phase. A full TDD loop through `AppShell`, Better Auth, and IndexedDB would lock in the structure the early phases replace.
 
 The bugs worth pinning are combinations of sync, epoch, and lookup state. A click-through will not show whether a stale pull resurrected a row. Browser tests cannot see “this pull snapshot was taken before the delete” without a fake of the queue, and that fake goes stale as the pipeline changes. After Phase 3, one browser check for each of cancel-sign-in, delete-immediately-after-save, and signed-in import is enough to prove the wiring. Do not start with Playwright, and do not add a browser suite per phase.
 
@@ -216,3 +236,4 @@ Mocking today’s `runAccountSync` or rendering `AppShell` is out. Those tests w
 | 5. Lookups | Reopen of a stored chain, depth cap leaving a link, `not_found` becoming `found` on the same id, case fold for the text language. `normaliseHeadwords` is already pure. Also: a cached 404 is not reused on retry, and reopen of a two-step chain requests each stored title. A timed-out define maps to `status: "error"` with nothing opened and nothing written to `sessionCache`; the mapper does not schedule another fetch. | The definition panel layout. |
 | 6. Quota and paging | Client rule that an intermediate page never deletes local rows. The advisory lock needs a real Postgres test if one is available. | — |
 | 7. Reader | `paginateText` and `contextSentenceForOffset` are already pure. A page boundary that used to drop the gap, and a non-BMP window that stays on code-point boundaries. | The second tab. |
+| 8. Account deadline | `fetchWithDeadline`: a fetch that never responds rejects once, with no second attempt. The caller treats that as a failed page or a failed upload and does not apply the missing response. | Logout and clear on a live account. |

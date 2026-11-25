@@ -2,7 +2,7 @@
 
 import { textDirection } from "@/lib/text/dir";
 import { textScript } from "@/lib/text/script";
-import { segmentWords } from "@/lib/text/words";
+import { foldForLanguage, segmentWords } from "@/lib/text/words";
 import { useMemo, type MouseEvent } from "react";
 
 type ReaderPageProps = {
@@ -26,7 +26,7 @@ export function ReaderPage({
   );
 
   const highlightFolded =
-    highlighting && highlight ? highlight.toLocaleLowerCase() : null;
+    highlighting && highlight ? foldForLanguage(highlight, language) : null;
 
   function handleClick(event: MouseEvent<HTMLElement>) {
     const target = (event.target as HTMLElement).closest("[data-word]");
@@ -58,7 +58,7 @@ export function ReaderPage({
 
         const active =
           highlightFolded !== null &&
-          token.text.toLocaleLowerCase() === highlightFolded;
+          foldForLanguage(token.text, language) === highlightFolded;
 
         return (
           <button

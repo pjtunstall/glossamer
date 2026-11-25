@@ -60,6 +60,19 @@ export const BYTES_PER_MB = 1024 * 1024;
 /** Max estimated bytes of saved texts per user ({@link MAX_TEXTS_MB}). */
 export const MAX_TEXTS_BYTES = MAX_TEXTS_MB * BYTES_PER_MB;
 
+/**
+ * Max lookup history rows per user. A new row past this is refused.
+ * Older rows are kept. The Postgres trigger in drizzle/0006_row_caps.sql
+ * uses the same number.
+ */
+export const MAX_LOOKUPS = 10_000;
+
+/**
+ * Max context sentences per user. A new row past this is refused.
+ * Older rows are kept. Same number in drizzle/0006_row_caps.sql.
+ */
+export const MAX_CONTEXTS = 10_000;
+
 /** Cached definitions are evicted (LRU) above this size, in megabytes. */
 export const DEFINITIONS_MAX_MB = 100;
 
@@ -93,8 +106,22 @@ export const WIKTAPI_RATE_BURST = 8;
 
 /**
  * How long to wait for a Wiktapi rate-limit token before failing with 429.
+ * That wait is not a retry. The lookup deadline below is a separate abort.
  */
 export const WIKTAPI_RATE_WAIT_MS = 5_000;
+
+/**
+ * One attempt for a definition or language-list fetch. The client and the
+ * server both abort when this elapses. Try again is the only retry.
+ */
+export const LOOKUP_FETCH_TIMEOUT_MS = 20_000;
+
+/**
+ * One attempt for a sync download page, a sync upload, or clearing account
+ * data. The request aborts when this elapses and is not sent again until
+ * the next sync, logout, or clear.
+ */
+export const SYNC_FETCH_TIMEOUT_MS = 30_000;
 
 /** Bump when the trimmed definition shape changes (forces refetch). */
 export const DEFINITION_SCHEMA_VERSION = 1;

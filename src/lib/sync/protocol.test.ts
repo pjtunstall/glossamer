@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest";
+import {
+  decideGuestRow,
+  insertAgainstTombstone,
+  planTitleEdits,
+  rowsMissingLocally,
+  sameTextBody,
+  titleAfterPull,
+  titleUpdatesToPush,
+  tombstoneIdSet,
+  tombstonesForImport,
+  withoutTombstoned,
+  type TitleRow,
+  type TombstoneRef,
+} from "./protocol";
+
+describe("create then delete", () => {
+  it("ends with the row absent locally and not recreated from a later snapshot", () => {
+    const tombstones: TombstoneRef[] = [{ kind: "text", id: "a" }];
+    const dead = tombstoneIdSet(tombstones, "text");
+    const live = new Set<string>();
+
+    expect(withoutTombstoned([{ id: "a" }], dead)).toEqual([]);
+    expect(insertAgainstTombstone("a", dead)).toBe("suppress");
+    expect(rowsMissingLocally([{ id: "a" }], live, dead)).toEqual([]);
+    expect(live.has("a")).toBe(false);
+  });
+});
+
+describe("delete during a pull", () => {
+  it("does not put back a row the snapshot still contains", () => {
+    const snapshot = [{ id: "a", title: "Note" }];
+    const tombstones: TombstoneRef[] = [{ kind: "text", id: "a" }];
+    const dead = tombstoneIdSet(tombstones, "text");
+    const live = new Set<string>();
+
+    expect(rowsMissingLocally(snapshot, live, dead)).toEqual([]);
+    expect(insertAgainstTombstone("a", new Set(["a"]))).toBe("suppress");
+  });
+});
+
+describe("titles", () => {
+  it("keeps a dirty local title and copies the server title when clean", () => {
+    expect(titleAfterPull("Note 2", true, "Note")).toEqual({
+      title: "Note 2",
+      titleDirty: true,
+    });
+    expect(titleAfterPull("Note", false, "Note 2")).toEqual({
+      title: "Note 2",
+      titleDirty: false,
+    });
+  });
+
+  it("pushes a title update only, and two devices rename the same row", () => {
+    const pair: TitleRow[] = [
+      {
+        id: "b",
+        title: "Note",
+        languageLabel: "Latin",
+        created_at: 2,
+        synced: true,
+        titleDirty: false,
+      },
+      {
+        id: "a",
+        title: "Note",
+        languageLabel: "Latin",
+        created_at: 1,
+        synced: true,
+        titleDirty: false,
+      },
+    ];
+    const deviceA = planTitleEdits(pair);
+    const deviceB = planTitleEdits([...pair].reverse());
+    expect(deviceA.map((row) => [row.id, row.title])).toEqual(
+      deviceB.map((row) => [row.id, row.title]),
+    );
+    expect(titleUpdatesToPush(deviceA)).toEqual([
+      { id: "b", title: "Note 2" },
+    ]);
+
+    const serverTitle = "Note 2";
+    const otherDevice = titleAfterPull("Note", false, serverTitle);
+    expect(otherDevice).toEqual({ title: "Note 2", titleDirty: false });
+    expect(deviceA.find((row) => row.id === "b")?.title).toBe(otherDevice.title);
+  });
+});
+
+describe("import tombstones", () => {
+  it("tombstones every server id the file does not keep", () => {
+    expect(tombstonesForImport("text", ["a", "b"], ["a"])).toEqual([
+      { kind: "text", id: "b" },
+    ]);
+  });
+});
+
+describe("guest id collision", () => {
+  it("saves a different body under a new id and skips the same body", () => {
+    const taken = new Set(["a"]);
+    const ids = ["new-1"];
+    const different = decideGuestRow(
+      { id: "a", content: "guest" },
+      { id: "a", content: "account" },
+      sameTextBody,
+      taken,
+      () => ids.shift() ?? "new-2",
+    );
+    expect(different).toEqual({
+      action: "reassign",
+      row: { id: "new-1", content: "guest" },
+    });
+
+    const same = decideGuestRow(
+      { id: "a", content: "account" },
+      { id: "a", content: "account" },
+      sameTextBody,
+      taken,
+      () => "unused",
+    );
+    expect(same).toEqual({ action: "skip" });
+  });
+});

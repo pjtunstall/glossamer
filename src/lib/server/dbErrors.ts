@@ -1,5 +1,7 @@
 import {
+  contextsCapMessage,
   dbConstraintMessage,
+  lookupsCapMessage,
   textsQuotaMessage,
   type LimitFailure,
 } from "@/lib/limitMessages";
@@ -25,13 +27,25 @@ export function limitFailureFromDbError(error: unknown): LimitFailure | null {
   ) {
     return { code: "texts_quota", message: textsQuotaMessage() };
   }
+  if (
+    message.includes("LOOKUPS_CAP_EXCEEDED") ||
+    hint.includes("Lookup history is full")
+  ) {
+    return { code: "lookups_cap", message: lookupsCapMessage() };
+  }
+  if (
+    message.includes("CONTEXTS_CAP_EXCEEDED") ||
+    hint.includes("Context sentences are full")
+  ) {
+    return { code: "contexts_cap", message: contextsCapMessage() };
+  }
 
   // 23514 = check_violation
   if (code === "23514" || /check constraint/i.test(message)) {
     if (/content_len|text_too_long|texts_content/i.test(message)) {
       return {
         code: "text_too_long",
-        message: dbConstraintMessage(),
+        message: "That text is too long to save.",
       };
     }
     return { code: "db_constraint", message: dbConstraintMessage() };

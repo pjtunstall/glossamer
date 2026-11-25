@@ -1,6 +1,8 @@
 import { MAX_TITLE_CHARS } from "@/lib/config";
 import { charLength, truncateChars } from "@/lib/charLength";
-import { getDb } from "./schema";
+import type { GlossamerDB } from "./schema";
+import { SyncAborted } from "@/lib/sync/abort";
+import { planTitleEdits, type TitleRow } from "@/lib/sync/protocol";
 import type { TextRow } from "./types";
 
 export function truncateTitle(title: string): string {
@@ -50,37 +52,46 @@ export function allocateUniqueTitle(
   return fallback;
 }
 
+function asTitleRow(row: TextRow): TitleRow {
+  return {
+    id: row.id,
+    title: row.title,
+    languageLabel: row.languageLabel,
+    created_at: row.created_at,
+    synced: Boolean(row.synced_at),
+    titleDirty: row.title_dirty === true,
+  };
+}
+
 /**
  * Ensure every local text has a non-empty, unique title.
- * Synced rows are assigned first (so remotes keep their names when possible);
- * unsynced locals that collide get a serial suffix and stay unsynced if renamed.
+ * Synced rows are assigned first (so remotes keep their names when possible).
+ * A rename sets `title_dirty` and leaves `synced_at` alone, so the next push
+ * updates the server title without resending the body.
  */
-export async function disambiguateTextTitles(): Promise<number> {
-  const db = getDb();
-  const all = await db.texts.orderBy("created_at").toArray();
-  const synced = all.filter((row) => Boolean(row.synced_at));
-  const unsynced = all.filter((row) => !row.synced_at);
-
-  const taken = new Set<string>();
+export async function disambiguateTextTitles(
+  db: GlossamerDB,
+  stillCurrent: () => boolean = () => true,
+): Promise<number> {
+  const all = await db.texts.toArray();
+  const planned = planTitleEdits(all.map(asTitleRow));
+  const byId = new Map(all.map((row) => [row.id, row]));
   let updated = 0;
 
-  async function assign(row: TextRow): Promise<void> {
-    const next = allocateUniqueTitle(row.title, taken, row.languageLabel);
-    if (next === row.title) return;
-    const patched: TextRow = {
-      ...row,
-      title: next,
-      // Clear synced_at so this row is eligible to push again. The sync
-      // API uses insert-or-ignore, so an already-synced id will not get
-      // the new title on the server — local and account may diverge.
-      synced_at: "",
-    };
-    await db.texts.put(patched);
+  for (const next of planned) {
+    if (!stillCurrent()) throw new SyncAborted();
+    const prev = byId.get(next.id);
+    if (!prev) continue;
+    if (prev.title === next.title && (prev.title_dirty === true) === next.titleDirty) {
+      continue;
+    }
+    await db.texts.put({
+      ...prev,
+      title: next.title,
+      title_dirty: next.titleDirty,
+    });
     updated += 1;
   }
-
-  for (const row of synced) await assign(row);
-  for (const row of unsynced) await assign(row);
 
   return updated;
 }

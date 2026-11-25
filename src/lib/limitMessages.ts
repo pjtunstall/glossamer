@@ -1,10 +1,12 @@
-import { MAX_TEXTS_MB } from "@/lib/config";
+import { MAX_CONTEXTS, MAX_LOOKUPS, MAX_TEXTS_MB } from "@/lib/config";
 import { textLimitLabel } from "@/lib/formatSyncLimit";
 
 /** Machine-readable limit failure codes (API + local storage). */
 export type LimitCode =
   | "text_too_long"
   | "texts_quota"
+  | "lookups_cap"
+  | "contexts_cap"
   | "invalid_id"
   | "invalid_text"
   | "invalid_lookup"
@@ -29,6 +31,14 @@ export function textsQuotaMessage(): string {
   return `Saved texts would exceed ${MAX_TEXTS_MB} MB. Remove a text and try again.`;
 }
 
+export function lookupsCapMessage(): string {
+  return `Lookup history is full (${MAX_LOOKUPS.toLocaleString()} words). Remove a history row and try again.`;
+}
+
+export function contextsCapMessage(): string {
+  return `Saved context sentences are full (${MAX_CONTEXTS.toLocaleString()}). Remove a history row and try again.`;
+}
+
 export function invalidIdMessage(): string {
   return "That item has an invalid id and could not be saved.";
 }
@@ -50,7 +60,7 @@ export function batchTooLargeMessage(): string {
 }
 
 export function dbConstraintMessage(): string {
-  return "Could not save because a size limit was exceeded.";
+  return "Could not save that item.";
 }
 
 export function messageForLimitCode(
@@ -62,6 +72,10 @@ export function messageForLimitCode(
       return textTooLongMessage(detail?.length ?? 0);
     case "texts_quota":
       return textsQuotaMessage();
+    case "lookups_cap":
+      return lookupsCapMessage();
+    case "contexts_cap":
+      return contextsCapMessage();
     case "invalid_id":
       return invalidIdMessage();
     case "invalid_text":

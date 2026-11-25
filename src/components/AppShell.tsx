@@ -16,15 +16,22 @@ import { deleteUser, signOut, useSession } from "@/lib/auth-client";
 import {
   MAX_TEXT_CHARS,
   MAX_TITLE_CHARS,
+  SYNC_FETCH_TIMEOUT_MS,
   WIKTAPI_RATE_PER_MINUTE,
 } from "@/lib/config";
 import { clearActiveDatabase, clearGuestDatabase } from "@/lib/db/clearAll";
 import { addContextIfNew, listContextsForLemma } from "@/lib/db/contexts";
-import { exportGuestData, importGuestData } from "@/lib/db/exportImport";
+import { clearSyncErrors, hasParkedRows, hasUnsyncedRows } from "@/lib/db/unsynced";
+import {
+  exportGuestData,
+  importGuestData,
+  writeImportTombstones,
+} from "@/lib/db/exportImport";
 import {
   addLookup,
   deleteLookup,
   listLookupsForLanguage,
+  promoteNotFoundLookup,
 } from "@/lib/db/lookups";
 import {
   countGuestData,
@@ -32,10 +39,19 @@ import {
   mergeGuestIntoActiveDb,
   type GuestDataCounts,
 } from "@/lib/db/mergeGuest";
-import { setDbUser } from "@/lib/db/schema";
+import { getActiveUserId, getDb, setDbUser } from "@/lib/db/schema";
+import {
+  LIBRARY_CHANNEL,
+  acceptsLibrarySignal,
+  announceLibraryChange,
+  libraryTabId,
+  type LibrarySignal,
+} from "@/lib/db/tabSignal";
+import { captureScope, scopeWritable, type DbScope } from "@/lib/db/scope";
 import { deleteText, listTexts, saveText, truncateTitle } from "@/lib/db/texts";
 import type { LookupRow, TextRow } from "@/lib/db/types";
 import { charLength } from "@/lib/charLength";
+import { fetchWithDeadline } from "@/lib/net/fetchWithDeadline";
 import { textLimitLabel } from "@/lib/formatSyncLimit";
 import { textTooLongMessage } from "@/lib/limitMessages";
 import { findExactCodeMatch, findExactLabelMatch } from "@/lib/languages/match";
@@ -45,20 +61,30 @@ import {
   type LanguageOption,
 } from "@/lib/languages/types";
 import { useLanguages } from "@/lib/languages/useLanguages";
+import { clearDefineCache } from "@/lib/lookup/fetchDefine";
 import { reopenHistoryLookup } from "@/lib/lookup/reopenHistory";
 import {
   openLemmaLink,
   runLookup,
   type LookupResult,
 } from "@/lib/lookup/runLookup";
-import { readPreferences, updatePreferences } from "@/lib/preferences";
+import {
+  editPreferences,
+  readPreferences,
+  resetPreferences,
+  writePreferenceRecord,
+  type LocalPreferences,
+} from "@/lib/preferences";
 import { requestPersistentStorage } from "@/lib/storagePersist";
 import {
-  deleteRemoteLookup,
-  deleteRemoteText,
-  pushPreferencesOnly,
-  runAccountSync,
-} from "@/lib/sync/runSync";
+  currentEpoch,
+  currentSyncHold,
+  holdSync,
+  releaseSyncHold,
+  syncAcceptsNewWork,
+} from "@/lib/sync/epoch";
+import { enqueueAccountWork } from "@/lib/sync/queue";
+import { fetchAccountSnapshot, runAccountSync } from "@/lib/sync/runSync";
 import { contextSentenceForOffset } from "@/lib/text/contextSentence";
 import { paginateText } from "@/lib/text/paginate";
 import {
@@ -99,8 +125,11 @@ export function AppShell({ oauth }: AppShellProps) {
     left: 0,
     width: 0,
   });
-  const syncQueueRef = useRef(Promise.resolve());
-  const previousUserIdRef = useRef<string | null>(null);
+  const previousUserIdRef = useRef<string | null | undefined>(undefined);
+  const activeIdRef = useRef<string | null>(null);
+  const lookupRequestRef = useRef(0);
+  const showFormRef = useRef(true);
+  const loginPrefSnapshotRef = useRef<LocalPreferences | null>(null);
 
   const initialPrefs = useMemo(() => readPreferences(), []);
 
@@ -135,6 +164,8 @@ export function AppShell({ oauth }: AppShellProps) {
   const [history, setHistory] = useState<LookupRow[]>([]);
   const [highlighting, setHighlighting] = useState(initialPrefs.highlighting);
   const [showLoginSyncPrompt, setShowLoginSyncPrompt] = useState(false);
+  const [showImportPrompt, setShowImportPrompt] = useState(false);
+  const importPendingRef = useRef<unknown>(null);
   const [showClearBrowserPrompt, setShowClearBrowserPrompt] = useState(false);
   const [showClearAccountPrompt, setShowClearAccountPrompt] = useState(false);
   const [showCloseAccountPrompt, setShowCloseAccountPrompt] = useState(false);
@@ -149,7 +180,19 @@ export function AppShell({ oauth }: AppShellProps) {
   const [defsOpen, setDefsOpen] = useState(false);
   /** Header search: show the word lookup form in the definitions panel. */
   const [showWordSearch, setShowWordSearch] = useState(false);
-  const [storageNote, setStorageNote] = useState<string | null>(null);
+  const [storageNote, setStorageNoteState] = useState<string | null>(null);
+  const [noteRetry, setNoteRetry] = useState(false);
+  const noteRetryRef = useRef(false);
+  function setStorageNote(message: string | null) {
+    setStorageNoteState(message);
+    noteRetryRef.current = false;
+    setNoteRetry(false);
+  }
+  function showParkedNote(message: string) {
+    setStorageNoteState(message);
+    noteRetryRef.current = true;
+    setNoteRetry(true);
+  }
 
   const choosingLanguage = showForm;
   // Keep the language list reachable while pasting a text on portrait.
@@ -166,8 +209,9 @@ export function AppShell({ oauth }: AppShellProps) {
 
   const currentPage = pages[pageIndex] ?? null;
 
-  async function reloadTextsFromDb() {
-    const rows = await listTexts();
+  async function reloadTextsFromDb(db: DbScope["db"], userId: string | null) {
+    const rows = await listTexts(db);
+    if (getActiveUserId() !== userId) return;
     setTexts(rows);
     setActiveId((current) => {
       if (current && rows.some((row) => row.id === current)) return current;
@@ -177,39 +221,65 @@ export function AppShell({ oauth }: AppShellProps) {
     if (rows.length === 0) setShowForm(true);
   }
 
+  /** Apply one sync. Caller must already be on the account queue, or be the queue. */
+  async function syncNow(quiet: boolean, scope: DbScope): Promise<void> {
+    if (!scope.userId || getActiveUserId() !== scope.userId) return;
+    const result = await runAccountSync(scope.db, scope.epoch);
+    if (result.aborted || getActiveUserId() !== scope.userId) return;
+    announceLibraryChange(scope.userId);
+    applyPreferencesToUi(readPreferences());
+    await reloadTextsFromDb(scope.db, scope.userId);
+    if (result.limitError && result.error) {
+      showParkedNote(result.error);
+      return;
+    }
+    if (result.parkedNote) {
+      showParkedNote(result.parkedNote);
+      return;
+    }
+    if (result.ok && result.pullFailed) {
+      setStorageNote(
+        "Could not download account data. Local changes were still uploaded.",
+      );
+      return;
+    }
+    if (!result.ok) {
+      if (!quiet) setStorageNote(result.error ?? "Sync failed.");
+      return;
+    }
+    if (
+      !quiet &&
+      (result.pulled.texts > 0 ||
+        result.pulled.lookups > 0 ||
+        result.pulled.contexts > 0)
+    ) {
+      setStorageNote(
+        `Synced from account: ${result.pulled.texts} texts, ${result.pulled.lookups} lookups, ${result.pulled.contexts} contexts.`,
+      );
+    }
+  }
+
+  async function releaseParkedNote(db: DbScope["db"]) {
+    if (!noteRetryRef.current) return;
+    if (await hasParkedRows(db)) return;
+    setStorageNote(null);
+  }
+
+  async function retryParked() {
+    const scope = captureScope();
+    setStorageNote(null);
+    await enqueueAccountWork(async () => {
+      if (!scopeWritable(scope)) return;
+      await clearSyncErrors(scope.db);
+      if (scope.userId) await syncNow(false, scope);
+    });
+  }
+
   function performSync(quiet = false): Promise<void> {
-    const task = async () => {
-      if (!session?.user) return;
-      const result = await runAccountSync();
-      const prefs = readPreferences();
-      setHighlighting(prefs.highlighting);
-      setDraftLanguage(prefs.language);
-      setDraftLanguageLabel(prefs.languageLabel || prefs.language);
-      await reloadTextsFromDb();
-      if (!result.ok) {
-        // Always surface size/quota failures; other sync errors stay quiet in background.
-        if (!quiet || result.limitError) {
-          setStorageNote(result.error ?? "Sync failed.");
-        }
-        return;
-      }
-      if (
-        !quiet &&
-        (result.pulled.texts > 0 ||
-          result.pulled.lookups > 0 ||
-          result.pulled.contexts > 0)
-      ) {
-        setStorageNote(
-          `Synced from account: ${result.pulled.texts} texts, ${result.pulled.lookups} lookups, ${result.pulled.contexts} contexts.`,
-        );
-      }
-    };
-    const queued = syncQueueRef.current.then(task, task);
-    syncQueueRef.current = queued.then(
-      () => undefined,
-      () => undefined,
-    );
-    return queued;
+    if (!syncAcceptsNewWork()) return Promise.resolve();
+    const scope = captureScope();
+    if (!scope.userId) return Promise.resolve();
+    return enqueueAccountWork(() => syncNow(quiet, scope));
   }
 
   useEffect(() => {
@@ -220,20 +290,35 @@ export function AppShell({ oauth }: AppShellProps) {
     const previousUserId = previousUserIdRef.current;
     const justLoggedIn = Boolean(userId && userId !== previousUserId);
 
+    const userChanged = userId !== previousUserId;
+    if (userChanged) clearDefineCache();
+
     async function load() {
       try {
+        // Hold before the first await so "online" cannot sync before the choice.
+        if (justLoggedIn && userId) holdSync("login-choice");
         setDbUser(userId);
-        previousUserIdRef.current = userId;
+        const db = captureScope().db;
 
-        const rows = await listTexts();
-        if (cancelled) return;
+        const rows = await listTexts(db);
+        if (cancelled || getActiveUserId() !== userId) return;
+        previousUserIdRef.current = userId;
         setTexts(rows);
-        if (rows.length > 0) {
-          setActiveId(rows[rows.length - 1]!.id);
-          setShowForm(false);
+        if (userChanged) {
+          if (rows.length > 0) {
+            setActiveId(rows[rows.length - 1]!.id);
+            setShowForm(false);
+          } else {
+            setActiveId(null);
+            setShowForm(true);
+          }
         } else {
-          setActiveId(null);
-          setShowForm(true);
+          setActiveId((current) => {
+            if (current && rows.some((row) => row.id === current)) return current;
+            if (rows.length > 0) return rows[rows.length - 1]!.id;
+            return null;
+          });
+          if (rows.length === 0) setShowForm(true);
         }
 
         const prefs = readPreferences();
@@ -241,11 +326,14 @@ export function AppShell({ oauth }: AppShellProps) {
 
         if (justLoggedIn && userId) {
           const guestData = await guestHasData();
+          if (cancelled || getActiveUserId() !== userId) return;
           if (guestData) {
             // One-time choice: bring guest rows into the account, or discard.
+            loginPrefSnapshotRef.current = readPreferences();
             setLoginGuestCounts(await countGuestData());
             setShowLoginSyncPrompt(true);
           } else {
+            if (currentSyncHold() === "login-choice") releaseSyncHold();
             await performSync(true);
           }
         } else if (userId) {
@@ -272,12 +360,27 @@ export function AppShell({ oauth }: AppShellProps) {
 
   useEffect(() => {
     function onOnline() {
-      if (session?.user) void performSync(true);
+      if (session?.user && syncAcceptsNewWork()) void performSync(true);
     }
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.user?.id]);
+
+  useEffect(() => {
+    showFormRef.current = showForm;
+  }, [showForm]);
+
+  function applyPreferencesToUi(
+    prefs: LocalPreferences,
+    forceDraft = false,
+  ) {
+    setHighlighting(prefs.highlighting);
+    if (forceDraft || !showFormRef.current) {
+      setDraftLanguage(prefs.language);
+      setDraftLanguageLabel(prefs.languageLabel || prefs.language);
+    }
+  }
 
   useEffect(() => {
     setActiveIndex(0);
@@ -289,6 +392,9 @@ export function AppShell({ oauth }: AppShellProps) {
   }, [draftLanguage, languages]);
 
   useEffect(() => {
+    activeIdRef.current = activeId;
+    lookupRequestRef.current += 1;
+    setLookupLoading(false);
     setPageIndex(0);
     setLookup(null);
     setStashedLookup(null);
@@ -310,12 +416,14 @@ export function AppShell({ oauth }: AppShellProps) {
       return;
     }
     let cancelled = false;
+    const db = captureScope().db;
+    const userId = getActiveUserId();
     async function loadHistory() {
       try {
-        const rows = await listLookupsForLanguage(activeText!.language);
-        if (!cancelled) setHistory(rows);
+        const rows = await listLookupsForLanguage(db, activeText!.language);
+        if (!cancelled && getActiveUserId() === userId) setHistory(rows);
       } catch {
-        if (!cancelled) setHistory([]);
+        if (!cancelled && getActiveUserId() === userId) setHistory([]);
       }
     }
     void loadHistory();
@@ -324,30 +432,43 @@ export function AppShell({ oauth }: AppShellProps) {
     };
   }, [activeText?.id, activeText?.language, lookup]);
 
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(LIBRARY_CHANNEL);
+    channel.onmessage = (event: MessageEvent<LibrarySignal>) => {
+      if (!acceptsLibrarySignal(getActiveUserId(), libraryTabId(), event.data)) {
+        return;
+      }
+      const userId = getActiveUserId();
+      const db = getDb();
+      void (async () => {
+        await reloadTextsFromDb(db, userId);
+        if (getActiveUserId() !== userId) return;
+        const rows = await listTexts(db);
+        const open = rows.find((row) => row.id === activeIdRef.current);
+        if (!open) {
+          setHistory([]);
+          setLookup(null);
+          return;
+        }
+        const historyRows = await listLookupsForLanguage(db, open.language);
+        if (getActiveUserId() !== userId) return;
+        setHistory(historyRows);
+      })();
+    };
+    return () => channel.close();
+  }, []);
+
   function chooseLanguage(language: LanguageOption) {
     setDraftLanguage(language.code);
     setDraftLanguageLabel(language.label);
     setLanguageQuery(language.label);
-    {
-      const prefs = updatePreferences({
-        language: language.code,
-        languageLabel: language.label,
-      });
-      if (session?.user) void pushPreferencesOnly(prefs);
-    }
+    editPreferences({
+      language: language.code,
+      languageLabel: language.label,
+    });
+    if (session?.user && syncAcceptsNewWork()) void performSync(true);
   }
-
-  useEffect(() => {
-    // Wait for the full list so a temporary single hit while loading
-    // (e.g. only "Any") is not committed.
-    if (!languages) return;
-    if (!languageQuery.trim() || matches.length !== 1) return;
-    const only = matches[0];
-    if (only.code === draftLanguage) return;
-    chooseLanguage(only);
-    // chooseLanguage closes over session; selection only depends on matches.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [languages, matches, languageQuery, draftLanguage]);
 
   function languageFromEnter(): LanguageOption | null {
     if (languages) {
@@ -426,51 +547,117 @@ export function AppShell({ oauth }: AppShellProps) {
 
   const showOverlay = showInfo || showLegal;
 
-  async function refreshHistory(language: string) {
-    try {
-      setHistory(await listLookupsForLanguage(language));
-    } catch {
-      // ignore
-    }
+  function beginLookup(textId: string): {
+    scope: DbScope;
+    textId: string;
+    requestId: number;
+  } {
+    lookupRequestRef.current += 1;
+    return {
+      scope: captureScope(),
+      textId,
+      requestId: lookupRequestRef.current,
+    };
   }
 
-  async function contextsForLemma(
-    language: string,
-    lemma: string | null,
+  function lookupIsCurrent(request: {
+    textId: string;
+    requestId: number;
+  }): boolean {
+    return (
+      lookupRequestRef.current === request.requestId &&
+      activeIdRef.current === request.textId
+    );
+  }
+
+  async function recordLookup(
+    scope: DbScope,
+    input: {
+      language: string;
+      surface: string;
+      sentence: string;
+      lemma: string | null;
+      status: "found" | "not_found";
+      chain?: string[];
+    },
   ): Promise<string[]> {
-    if (!lemma) return [];
     try {
-      const rows = await listContextsForLemma(language, lemma);
-      return rows.map((row) => row.sentence);
-    } catch {
-      return [];
-    }
-  }
-
-  async function recordLookup(input: {
-    language: string;
-    surface: string;
-    sentence: string;
-    lemma: string | null;
-    status: "found" | "not_found";
-  }): Promise<string[]> {
-    try {
-      await addLookup(input);
+      const saved = await addLookup(scope.db, input);
+      if (!saved.ok) {
+        setStorageNote(saved.error.message);
+        return [];
+      }
       if (input.status === "found" && input.lemma) {
-        await addContextIfNew({
+        const context = await addContextIfNew(scope.db, {
           language: input.language,
           lemma: input.lemma,
           sentence: input.sentence,
         });
+        if (!context.ok) setStorageNote(context.error.message);
       }
       await requestPersistentStorage();
-      await refreshHistory(input.language);
-      if (session?.user) void performSync(true);
-      return contextsForLemma(input.language, input.lemma);
+      if (
+        scope.userId &&
+        scope.userId === getActiveUserId() &&
+        syncAcceptsNewWork()
+      ) {
+        void performSync(true);
+      }
+      if (!input.lemma) return [];
+      const rows = await listContextsForLemma(
+        scope.db,
+        input.language,
+        input.lemma,
+      );
+      return rows.map((row) => row.sentence);
     } catch {
       // Storage failure shouldn’t block the definition view.
       return [];
     }
+  }
+
+  async function settleLookup(
+    request: { scope: DbScope; textId: string; requestId: number },
+    input: {
+      language: string;
+      surface: string;
+      sentence: string;
+      result: LookupResult;
+      displaySurface?: string;
+    },
+  ): Promise<void> {
+    if (input.result.status === "error") {
+      if (!lookupIsCurrent(request)) return;
+      setLookupLoading(false);
+      setLookup(
+        input.displaySurface
+          ? { ...input.result, surface: input.displaySurface }
+          : input.result,
+      );
+      return;
+    }
+
+    let contexts: string[] = [];
+    if (scopeWritable(request.scope)) {
+      contexts = await recordLookup(request.scope, {
+        language: input.language,
+        surface: input.surface,
+        sentence: input.sentence,
+        lemma: input.result.lemma,
+        status: input.result.status === "found" ? "found" : "not_found",
+        chain:
+          input.result.status === "found"
+            ? input.result.opened.map((entry) => entry.word)
+            : undefined,
+      });
+    }
+    if (!lookupIsCurrent(request)) return;
+    setLookupLoading(false);
+    setLookup({
+      ...input.result,
+      contexts,
+      ...(input.displaySurface ? { surface: input.displaySurface } : {}),
+    });
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -494,20 +681,22 @@ export function AppShell({ oauth }: AppShellProps) {
       synced_at: "",
     };
 
+    const scope = captureScope();
     let stored = saved;
     try {
-      const result = await saveText(saved);
+      const result = await saveText(scope.db, saved);
       if (!result.ok) {
         setFormError(result.error.message);
         return;
       }
       stored = result.text;
+      announceLibraryChange(scope.userId);
     } catch {
       setFormError("Could not save the text in this browser.");
       return;
     }
 
-    const prefs = updatePreferences({
+    editPreferences({
       language: draftLanguage,
       languageLabel: draftLanguageLabel,
     });
@@ -518,8 +707,11 @@ export function AppShell({ oauth }: AppShellProps) {
     setShowForm(false);
     resetDraft();
 
-    if (session?.user) {
-      await pushPreferencesOnly(prefs);
+    if (
+      scope.userId &&
+      getActiveUserId() === scope.userId &&
+      syncAcceptsNewWork()
+    ) {
       await performSync(true);
     }
   }
@@ -528,11 +720,17 @@ export function AppShell({ oauth }: AppShellProps) {
     setShowRemoveTextPrompt(false);
     if (!activeId) return;
     const id = activeId;
-    const removing = texts.find((text) => text.id === id);
+    const scope = captureScope();
     try {
-      await deleteText(id);
-      if (session?.user && removing?.synced_at) {
-        void deleteRemoteText(id);
+      await deleteText(scope.db, id);
+      announceLibraryChange(scope.userId);
+      await releaseParkedNote(scope.db);
+      if (
+        scope.userId &&
+        getActiveUserId() === scope.userId &&
+        syncAcceptsNewWork()
+      ) {
+        void performSync(true);
       }
     } catch {
       // Still drop from UI if the row is already gone.
@@ -564,41 +762,40 @@ export function AppShell({ oauth }: AppShellProps) {
     setLastSentence(sentence);
     setTryAlternativeSeed(null);
     setLookupLoading(true);
-    const result = await runLookup(word, activeText.language);
-    setLookupLoading(false);
-
-    if (result.status === "error") {
-      setLookup(result);
-      return;
-    }
-    const contexts = await recordLookup({
+    const request = beginLookup(activeText.id);
+    const result = await runLookup(request.scope, word, activeText.language);
+    await settleLookup(request, {
       language: activeText.language,
       surface: word,
       sentence,
-      lemma: result.lemma,
-      status: result.status === "found" ? "found" : "not_found",
+      result,
     });
-    setLookup({ ...result, contexts });
   }
 
   async function handleOpenLemma(word: string) {
     if (!activeText || !lookup) return;
     setLookupLoading(true);
-    const result = await openLemmaLink(lookup, word, activeText.language);
-    setLookupLoading(false);
-
-    if (result.status === "error") {
+    const request = beginLookup(activeText.id);
+    const surface = lookup.surface;
+    const sentence = lastSentence;
+    const result = await openLemmaLink(
+      request.scope,
+      lookup,
+      word,
+      activeText.language,
+    );
+    if (result.linkError) {
+      if (!lookupIsCurrent(request)) return;
+      setLookupLoading(false);
       setLookup(result);
       return;
     }
-    const contexts = await recordLookup({
+    await settleLookup(request, {
       language: activeText.language,
-      surface: lookup.surface,
-      sentence: lastSentence,
-      lemma: result.lemma,
-      status: "found",
+      surface,
+      sentence,
+      result,
     });
-    setLookup({ ...result, contexts });
   }
 
   async function handleRetry() {
@@ -606,20 +803,19 @@ export function AppShell({ oauth }: AppShellProps) {
     // Retry without a precise offset — reuse last sentence if any.
     setTryAlternativeSeed(null);
     setLookupLoading(true);
-    const result = await runLookup(lastClicked, activeText.language);
-    setLookupLoading(false);
-    if (result.status === "error") {
-      setLookup(result);
-      return;
-    }
-    const contexts = await recordLookup({
+    const request = beginLookup(activeText.id);
+    const result = await runLookup(
+      request.scope,
+      lastClicked,
+      activeText.language,
+      { bypassSession: true },
+    );
+    await settleLookup(request, {
       language: activeText.language,
       surface: lastClicked,
       sentence: lastSentence,
-      lemma: result.lemma,
-      status: result.status === "found" ? "found" : "not_found",
+      result,
     });
-    setLookup({ ...result, contexts });
   }
 
   async function handleTryAlternative(word: string) {
@@ -627,29 +823,18 @@ export function AppShell({ oauth }: AppShellProps) {
     const trimmed = word.trim();
     if (!trimmed) return;
     setShowWordSearch(false);
+    setLastClicked(trimmed);
     setTryAlternativeSeed(trimmed);
     setLookupLoading(true);
-    const result = await runLookup(trimmed, activeText.language);
-    setLookupLoading(false);
-
-    if (result.status === "error") {
-      setLookup({
-        ...result,
-        surface: lastClicked ?? result.surface,
-      });
-      return;
-    }
-    const contexts = await recordLookup({
+    const request = beginLookup(activeText.id);
+    const result = await runLookup(request.scope, trimmed, activeText.language, {
+      bypassSession: true,
+    });
+    await settleLookup(request, {
       language: activeText.language,
       surface: trimmed,
       sentence: lastSentence,
-      lemma: result.lemma,
-      status: result.status === "found" ? "found" : "not_found",
-    });
-    setLookup({
-      ...result,
-      surface: lastClicked ?? result.surface,
-      contexts,
+      result,
     });
   }
 
@@ -663,39 +848,93 @@ export function AppShell({ oauth }: AppShellProps) {
     setLastSentence("");
     setTryAlternativeSeed(trimmed);
     setLookupLoading(true);
-    const result = await runLookup(trimmed, activeText.language);
-    setLookupLoading(false);
-
-    if (result.status === "error") {
-      setLookup(result);
-      return;
-    }
-    const contexts = await recordLookup({
+    const request = beginLookup(activeText.id);
+    const result = await runLookup(request.scope, trimmed, activeText.language, {
+      bypassSession: true,
+    });
+    await settleLookup(request, {
       language: activeText.language,
       surface: trimmed,
       sentence: "",
-      lemma: result.lemma,
-      status: result.status === "found" ? "found" : "not_found",
+      result,
     });
-    setLookup({ ...result, contexts });
   }
 
   async function handleSelectHistory(row: LookupRow) {
+    if (!activeText) return;
     setShowWordSearch(false);
     setLastClicked(row.surface);
     setLastSentence(row.sentence);
     setTryAlternativeSeed(null);
     setLookupLoading(true);
-    const result = await reopenHistoryLookup(row);
+    const request = beginLookup(activeText.id);
+    if (row.status === "not_found") {
+      const result = await runLookup(request.scope, row.surface, row.language, {
+        bypassSession: true,
+      });
+      if (!lookupIsCurrent(request)) return;
+      if (result.status === "found" && scopeWritable(request.scope)) {
+        const promoted = await promoteNotFoundLookup(request.scope.db, row.id, {
+          lemma: result.lemma,
+          chain: result.opened.map((entry) => entry.word),
+        });
+        if (promoted && result.lemma) {
+          const context = await addContextIfNew(request.scope.db, {
+            language: row.language,
+            lemma: result.lemma,
+            sentence: row.sentence,
+          });
+          if (!context.ok && lookupIsCurrent(request)) {
+            setStorageNote(context.error.message);
+          }
+        }
+        const history = await listLookupsForLanguage(
+          request.scope.db,
+          activeText.language,
+        );
+        if (lookupIsCurrent(request)) setHistory(history);
+        if (
+          promoted &&
+          request.scope.userId &&
+          syncAcceptsNewWork()
+        ) {
+          void performSync(true);
+        }
+      }
+      if (!lookupIsCurrent(request)) return;
+      const contexts =
+        result.lemma && result.status === "found"
+          ? (
+              await listContextsForLemma(
+                request.scope.db,
+                row.language,
+                result.lemma,
+              )
+            ).map((context) => context.sentence)
+          : [];
+      setLookup({ ...result, contexts });
+      setLookupLoading(false);
+      return;
+    }
+    const result = await reopenHistoryLookup(request.scope, row, {
+      bypassSession: true,
+    });
+    if (!lookupIsCurrent(request)) return;
     setLookup(result);
     setLookupLoading(false);
   }
 
   async function handleDeleteHistory(row: LookupRow) {
+    const scope = captureScope();
     try {
-      await deleteLookup(row.id);
-      if (session?.user && row.synced_at) {
-        void deleteRemoteLookup(row.id);
+      await deleteLookup(scope.db, row.id);
+      await releaseParkedNote(scope.db);
+      if (
+        scope.userId &&
+        getActiveUserId() === scope.userId &&
+        syncAcceptsNewWork()
+      ) {
+        void performSync(true);
       }
     } catch {
       // Still drop from UI if the row is already gone.
@@ -766,96 +1005,151 @@ export function AppShell({ oauth }: AppShellProps) {
   function toggleHighlighting() {
     const next = !highlighting;
     setHighlighting(next);
-    const prefs = updatePreferences({ highlighting: next });
-    if (session?.user) void pushPreferencesOnly(prefs);
+    editPreferences({ highlighting: next });
+    if (session?.user && syncAcceptsNewWork()) void performSync(true);
+  }
+
+  function reopenHoldIf(expected: "login-choice" | "flushing" | "teardown") {
+    if (currentSyncHold() === expected) releaseSyncHold();
   }
 
   async function handleLoginBringGuest() {
+    const scope = captureScope();
     setShowLoginSyncPrompt(false);
     setLoginGuestCounts(null);
 
-    if (await guestHasData()) {
-      try {
-        const merged = await mergeGuestIntoActiveDb();
-        if (!merged.ok) {
-          setStorageNote(merged.error);
-        } else {
-          await reloadTextsFromDb();
-          setStorageNote(
-            `Moved ${merged.counts.texts} texts, ${merged.counts.lookups} lookups, and ${merged.counts.contexts} context sentences into this account.`,
-          );
+    await enqueueAccountWork(async () => {
+      if (await guestHasData()) {
+        try {
+          const merged = await mergeGuestIntoActiveDb(scope.db);
+          if (!merged.ok) {
+            setStorageNote(merged.error);
+          } else {
+            await reloadTextsFromDb(scope.db, scope.userId);
+            const reassigned = merged.reassigned
+              ? ` ${merged.reassigned} kept under a new id because that id was already in the account with different text.`
+              : "";
+            setStorageNote(
+              `Moved ${merged.counts.texts} texts, ${merged.counts.lookups} lookups, and ${merged.counts.contexts} context sentences into this account.${reassigned}`,
+            );
+          }
+        } catch {
+          setStorageNote("Could not move data from before sign-in.");
         }
-      } catch {
-        setStorageNote("Could not move data from before sign-in.");
       }
-    }
 
-    await performSync();
+      reopenHoldIf("login-choice");
+      await syncNow(false, captureScope());
+    });
   }
 
   async function handleLoginDiscardGuest() {
     setShowLoginSyncPrompt(false);
     setLoginGuestCounts(null);
 
-    try {
-      await clearGuestDatabase();
-      setStorageNote("Discarded browser data from before sign-in.");
-    } catch {
-      setStorageNote("Could not discard browser data.");
-    }
+    await enqueueAccountWork(async () => {
+      try {
+        await clearGuestDatabase();
+        setStorageNote("Discarded browser data from before sign-in.");
+      } catch {
+        setStorageNote("Could not discard browser data.");
+      }
 
-    await performSync(true);
+      reopenHoldIf("login-choice");
+      await syncNow(true, captureScope());
+    });
   }
 
   async function handleLoginCancelGuest() {
     // Abort sign-in: leave guest data alone, do not sync, sign out.
+    const scope = captureScope();
     setShowLoginSyncPrompt(false);
     setLoginGuestCounts(null);
-    const userId = session?.user?.id ?? null;
-    if (userId) {
-      setDbUser(userId);
-      try {
-        await clearActiveDatabase();
-      } catch {
-        // Still sign out.
+    holdSync("teardown");
+    const snapshot = loginPrefSnapshotRef.current;
+    if (snapshot) {
+      writePreferenceRecord(snapshot);
+      applyPreferencesToUi(snapshot);
+    }
+    await enqueueAccountWork(async () => {
+      if (scope.userId) {
+        try {
+          await clearActiveDatabase(scope.db);
+          announceLibraryChange(scope.userId);
+        } catch {
+          // Still sign out.
+        }
       }
-    }
-    try {
-      await signOut();
-    } catch {
-      setStorageNote("Could not cancel sign-in.");
-    }
+      try {
+        await signOut();
+      } catch {
+        reopenHoldIf("teardown");
+        setStorageNote("Could not cancel sign-in.");
+      }
+    });
   }
 
   async function requestSignOut() {
-    const userId = session?.user?.id ?? null;
-    if (userId) {
-      setDbUser(userId);
-      // Finish uploading before wiping the local account copy. Remote stays.
+    const scope = captureScope();
+    if (!scope.userId) {
       try {
-        await pushPreferencesOnly(readPreferences());
-        await performSync(true);
+        await signOut();
       } catch {
-        // Still sign out; local clear / remote may be incomplete.
+        setStorageNote("Could not sign out.");
+      }
+      return;
+    }
+
+    holdSync("flushing");
+    const epoch = currentEpoch();
+    await enqueueAccountWork(async () => {
+      const first = await runAccountSync(scope.db, epoch);
+      const unsyncedAfter = first.ok
+        ? await hasUnsyncedRows(scope.db)
+        : true;
+      const second =
+        first.ok && unsyncedAfter
+          ? await runAccountSync(scope.db, epoch)
+          : first;
+      const stillUnsynced =
+        second.ok && unsyncedAfter ? await hasUnsyncedRows(scope.db) : unsyncedAfter;
+      if (second.aborted || !second.ok || stillUnsynced) {
+        if (!second.aborted) {
+          setStorageNote(
+            second.error ??
+              "Could not sign out because local changes are still unsynced.",
+          );
+        }
+        reopenHoldIf("flushing");
+        return;
+      }
+
+      holdSync("teardown");
+      try {
+        await clearActiveDatabase(scope.db);
+        announceLibraryChange(scope.userId);
+      } catch {
+        reopenHoldIf("teardown");
+        setStorageNote("Could not sign out.");
+        return;
       }
       try {
-        await clearActiveDatabase();
+        await signOut();
       } catch {
-        // Still sign out even if clearing fails.
+        reopenHoldIf("teardown");
+        setStorageNote("Could not sign out.");
       }
-    }
-    try {
-      await signOut();
-    } catch {
-      setStorageNote("Could not sign out.");
-    }
+    });
   }
 
   async function confirmClearBrowser() {
     setShowClearBrowserPrompt(false);
+    const scope = captureScope();
     try {
       await clearGuestDatabase();
-      await reloadTextsFromDb();
+      announceLibraryChange(null);
+      applyPreferencesToUi(resetPreferences(), true);
+      await reloadTextsFromDb(scope.db, scope.userId);
       setStorageNote("Cleared all data stored in this browser.");
     } catch {
       setStorageNote("Could not clear browser data.");
@@ -863,45 +1157,67 @@ export function AppShell({ oauth }: AppShellProps) {
   }
 
   async function confirmClearAccountData() {
+    const scope = captureScope();
     setShowClearAccountPrompt(false);
-    try {
-      const response = await fetch("/api/account/data", { method: "DELETE" });
-      if (!response.ok) {
-        setStorageNote("Could not clear account data on the server.");
-        return;
+    holdSync("teardown");
+    await enqueueAccountWork(async () => {
+      try {
+        const response = await fetchWithDeadline(
+          "/api/account/data",
+          { method: "DELETE" },
+          SYNC_FETCH_TIMEOUT_MS,
+        );
+        if (!response.ok) {
+          reopenHoldIf("teardown");
+          setStorageNote("Could not clear account data on the server.");
+          return;
+        }
+        await clearActiveDatabase(scope.db);
+        announceLibraryChange(scope.userId);
+        applyPreferencesToUi(resetPreferences(), true);
+        await reloadTextsFromDb(scope.db, scope.userId);
+        reopenHoldIf("teardown");
+        setStorageNote("Cleared account data from this browser and the server.");
+      } catch {
+        reopenHoldIf("teardown");
+        setStorageNote("Could not clear account data.");
       }
-      await clearActiveDatabase();
-      await reloadTextsFromDb();
-      setStorageNote("Cleared account data from this browser and the server.");
-    } catch {
-      setStorageNote("Could not clear account data.");
-    }
+    });
   }
 
   async function confirmCloseAccount() {
+    const scope = captureScope();
     setShowCloseAccountPrompt(false);
-    try {
-      await clearActiveDatabase();
-      const result = await deleteUser();
-      if (result.error) {
+    holdSync("teardown");
+    await enqueueAccountWork(async () => {
+      try {
+        const result = await deleteUser();
+        if (result.error) {
+          reopenHoldIf("teardown");
+          setStorageNote(
+            result.error.message ||
+              "Could not close the account. Try signing in again, then retry.",
+          );
+          return;
+        }
+        await clearActiveDatabase(scope.db);
+        announceLibraryChange(scope.userId);
+        applyPreferencesToUi(resetPreferences(), true);
+        setStorageNote("Account closed and personal data removed.");
+      } catch {
+        reopenHoldIf("teardown");
         setStorageNote(
-          result.error.message ||
-            "Could not close the account. Try signing in again, then retry.",
+          "Could not close the account. Try signing in again, then retry.",
         );
-        return;
       }
-      setStorageNote("Account closed and personal data removed.");
-    } catch {
-      setStorageNote(
-        "Could not close the account. Try signing in again, then retry.",
-      );
-    }
+    });
   }
 
   async function handleExport() {
     closeMenu();
+    const scope = captureScope();
     try {
-      const data = await exportGuestData();
+      const data = await exportGuestData(scope.db);
       const blob = new Blob([JSON.stringify(data, null, 2)], {
         type: "application/json",
       });
@@ -917,6 +1233,78 @@ export function AppShell({ oauth }: AppShellProps) {
     }
   }
 
+  function importNote(result: {
+    texts: number;
+    lookups: number;
+    contexts: number;
+    skipped: { kind: string; id: string; reason: string }[];
+  }): string {
+    let note = `Imported ${result.texts} texts, ${result.lookups} lookups, ${result.contexts} contexts.`;
+    if (result.skipped.length > 0) {
+      const sample = result.skipped
+        .slice(0, 3)
+        .map((row) => `${row.kind} ${row.id || "(no id)"} (${row.reason})`)
+        .join("; ");
+      note = `${note} Skipped ${result.skipped.length}: ${sample}.`;
+    }
+    return note;
+  }
+
+  async function applyImport(parsed: unknown, signedIn: boolean): Promise<void> {
+    const scope = captureScope();
+    if (!scopeWritable(scope)) {
+      setStorageNote("Could not import because the account changed.");
+      return;
+    }
+    let remote: Awaited<ReturnType<typeof fetchAccountSnapshot>> = null;
+    if (signedIn) {
+      remote = await fetchAccountSnapshot();
+      if (!remote) {
+        setStorageNote("Could not import because the account could not be read.");
+        return;
+      }
+      if (!scopeWritable(scope)) {
+        setStorageNote("Could not import because the account changed.");
+        return;
+      }
+    }
+    const result = await importGuestData(scope.db, parsed);
+    if (!result.ok) {
+      setStorageNote(result.error);
+      return;
+    }
+    announceLibraryChange(scope.userId);
+    if (signedIn && remote) {
+      await writeImportTombstones(scope.db, remote, {
+        texts: result.textIds,
+        lookups: result.lookupIds,
+        contexts: result.contextIds,
+      });
+    }
+    const rows = await listTexts(scope.db);
+    setTexts(rows);
+    applyPreferencesToUi(readPreferences(), true);
+    if (rows.length > 0) {
+      setActiveId(rows[rows.length - 1]!.id);
+      setShowForm(false);
+    } else {
+      setActiveId(null);
+      setShowForm(true);
+    }
+    setLookup(null);
+
+    let note = importNote(result);
+    if (signedIn) {
+      try {
+        await syncNow(true, captureScope());
+        note = `${note} Replaced the account with this file.`;
+      } catch {
+        note = `${note} Could not sync to your account.`;
+      }
+    }
+    setStorageNote(note);
+  }
+
   async function handleImportFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -925,40 +1313,34 @@ export function AppShell({ oauth }: AppShellProps) {
     try {
       const text = await file.text();
       const parsed: unknown = JSON.parse(text);
-      const result = await importGuestData(parsed);
-      if (!result.ok) {
-        setStorageNote(result.error);
+      if (session?.user) {
+        importPendingRef.current = parsed;
+        setShowImportPrompt(true);
         return;
       }
-      const rows = await listTexts();
-      setTexts(rows);
-      const prefs = readPreferences();
-      setDraftLanguage(prefs.language);
-      setDraftLanguageLabel(prefs.languageLabel || prefs.language);
-      setHighlighting(prefs.highlighting);
-      if (rows.length > 0) {
-        setActiveId(rows[rows.length - 1]!.id);
-        setShowForm(false);
-      } else {
-        setActiveId(null);
-        setShowForm(true);
-      }
-      setLookup(null);
-
-      let note = `Imported ${result.texts} texts, ${result.lookups} lookups, ${result.contexts} contexts.`;
-      if (session?.user) {
-        try {
-          await pushPreferencesOnly(readPreferences());
-          await performSync(true);
-          note = `${note} Synced to your account.`;
-        } catch {
-          note = `${note} Could not sync to your account.`;
-        }
-      }
-      setStorageNote(note);
+      await applyImport(parsed, false);
     } catch {
       setStorageNote("Could not read that import file.");
     }
+  }
+
+  async function confirmImportReplace() {
+    const parsed = importPendingRef.current;
+    importPendingRef.current = null;
+    setShowImportPrompt(false);
+    if (!parsed) return;
+    const scope = captureScope();
+    await enqueueAccountWork(async () => {
+      if (!scopeWritable(scope)) {
+        setStorageNote("Could not import because the account changed.");
+        return;
+      }
+      try {
+        await applyImport(parsed, true);
+      } catch {
+        setStorageNote("Could not import that file.");
+      }
+    });
   }
 
   const selected = findByCode(draftLanguage);
@@ -999,9 +1381,23 @@ export function AppShell({ oauth }: AppShellProps) {
         />
       ) : null}
       <ConfirmDialog
+        open={showImportPrompt}
+        title="Replace account data?"
+        body="This replaces the texts, lookup history, and context sentences in your account with this file. Anything in the account that is not in the file is deleted. Preferences in the file are saved too."
+        confirmLabel="Replace account"
+        danger
+        onConfirm={() => {
+          void confirmImportReplace();
+        }}
+        onCancel={() => {
+          importPendingRef.current = null;
+          setShowImportPrompt(false);
+        }}
+      />
+      <ConfirmDialog
         open={showClearBrowserPrompt}
         title="Clear browser data?"
-        body="This permanently removes texts, lookup history, and context sentences stored in this browser. Export first if you want a backup."
+        body="This permanently removes texts, lookup history, and context sentences stored in this browser. Language and highlighting return to the defaults. Export first if you want a backup."
         confirmLabel="Clear browser data"
         danger
         onConfirm={() => {
@@ -1012,7 +1408,7 @@ export function AppShell({ oauth }: AppShellProps) {
       <ConfirmDialog
         open={showClearAccountPrompt}
         title="Clear account data?"
-        body="This removes texts, lookup history, and context sentences from your account and from this browser. Your login stays open."
+        body="This removes texts, lookup history, and context sentences from your account and from this browser. Language and highlighting return to the defaults and are not uploaded again until you change them. Your login stays open."
         confirmLabel="Clear account data"
         danger
         onConfirm={() => {
@@ -1023,7 +1419,7 @@ export function AppShell({ oauth }: AppShellProps) {
       <ConfirmDialog
         open={showCloseAccountPrompt}
         title="Close account?"
-        body="This permanently deletes your Glossamer account and personal data on the server, and clears account data in this browser. You can sign in again later with the same provider, but it will be a new empty account."
+        body="This permanently deletes your Glossamer account and personal data on the server, and clears account data in this browser. Language and highlighting return to the defaults. You can sign in again later with the same provider, but it will be a new empty account."
         confirmLabel="Close account"
         danger
         onConfirm={() => {
@@ -1036,7 +1432,7 @@ export function AppShell({ oauth }: AppShellProps) {
         title="Remove this text?"
         body={
           activeText
-            ? `“${activeText.title}” will be removed from this browser${session?.user ? " and your account" : ""}. Lookup history for other texts is kept.`
+            ? `“${activeText.title}” will be removed from this browser${session?.user ? " and your account" : ""}. Lookup history and context sentences for this language stay, including ones from other texts.`
             : "This text will be removed."
         }
         confirmLabel="Remove text"
@@ -1291,13 +1687,25 @@ export function AppShell({ oauth }: AppShellProps) {
       {storageNote ? (
         <p className="storage-banner" role="status">
           {storageNote}{" "}
-          <button
-            type="button"
-            className="btn btn--quiet"
-            onClick={() => setStorageNote(null)}
-          >
-            Dismiss
-          </button>
+          {noteRetry ? (
+            <button
+              type="button"
+              className="btn btn--quiet"
+              onClick={() => {
+                void retryParked();
+              }}
+            >
+              Try again
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn--quiet"
+              onClick={() => setStorageNote(null)}
+            >
+              Dismiss
+            </button>
+          )}
         </p>
       ) : null}
 
@@ -1589,12 +1997,15 @@ export function AppShell({ oauth }: AppShellProps) {
                   are saved to your account. If this browser still has data from
                   before sign-in, you can bring it into the account once or
                   discard it. Logging out clears account data from this browser;
-                  it stays on the server.
+                  it stays on the server. The language you last used stays
+                  on this browser.
                 </p>
                 <p>
                   From the menu, <strong>Clear data</strong> wipes browser
-                  storage when logged out, or account data when logged in. Close
-                  account deletes the account. Each asks for confirmation first.
+                  storage when logged out, or account data when logged in, and
+                  returns language and highlighting to the defaults. Close
+                  account deletes the account and does the same. Each asks for
+                  confirmation first. Log out does not reset the language.
                 </p>
                 <p>
                   If you prefer not to log in, be aware that browsers may clear
@@ -1603,8 +2014,9 @@ export function AppShell({ oauth }: AppShellProps) {
                   <strong>Export</strong> downloads a JSON file with your saved
                   texts, lookup history, context sentences, and preferences.{" "}
                   <strong>Import</strong> replaces the data in this browser with
-                  a previously exported file; when signed in, it's also synced
-                  to your account.
+                  a previously exported file. When signed in, it asks first,
+                  then replaces the account: rows that are not in the file are
+                  deleted.
                 </p>
                 <p>
                   Definitions are fetched from{" "}
@@ -1768,8 +2180,8 @@ export function AppShell({ oauth }: AppShellProps) {
                     onKeyDown={handleLanguageKeyDown}
                   />
                   <p className="field__hint" id="language-hint">
-                    Type a name or code — selects when one match remains, or
-                    press Enter / click a result in the other panel.
+                    Type a name or code. Press Enter or click a result to
+                    choose it. A single match is only highlighted.
                   </p>
                 </div>
 

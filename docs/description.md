@@ -21,8 +21,8 @@ There is no `middleware.ts`. Route handlers enforce auth themselves, or they do 
 | `GET /api/languages` | None | Proxies the Wiktapi language list. |
 | `GET /api/health/db` | None | Runs `select 1`. On failure returns the driver error message. |
 | `GET/POST /api/auth/[...all]` | Better Auth | OAuth start, callback, session, sign-out, delete-user. |
-| `GET /api/sync` | Session | Returns this user’s preferences, texts, lookups, and contexts. |
-| `POST /api/sync` | Session | Upserts preferences; inserts texts, lookups, and contexts. |
+| `GET /api/sync` | Session | Returns one page of this user’s preferences, texts, lookups, contexts, and tombstones. The client asks for the next page until every kind is done. |
+| `POST /api/sync` | Session | Upserts preferences when the client’s `updatedAt` is not older than the server row; inserts texts, lookups, and contexts. |
 | `DELETE /api/sync?kind&id` | Session | Deletes one text or one lookup for this user. |
 | `DELETE /api/account/data` | Session | Deletes this user’s app rows. Does not delete the auth user. |
 
@@ -36,23 +36,25 @@ Landscape layout puts definitions on the left and the reader on the right. Portr
 
 **Read and look up.** Each word-like token is a button. A click resolves the word against Wiktionary, shows the entry, and appends a history row for that language. The history list is the default definitions view. Clicking a history row redisplays it and does not add a row. A trash control deletes that history row. Highlighting (menu) marks every case-insensitive match of the last clicked surface on the current page. A header search looks up a typed word in the open text’s language, with an empty context sentence.
 
-**Account.** Log in is GitHub and/or Google, whichever credentials exist. The login dialog says that logging in starts saving texts, lookup history, and context sentences to the account. If this browser still has guest rows, a second dialog offers: bring them into the account, discard them, or cancel (sign out and leave the guest rows alone). Log out uploads pending rows, deletes the local account database, and signs out. Remote rows stay. Menu → Clear data wipes the guest database when logged out, or account app data (server and this browser) when logged in, and leaves the login in place. Menu → Close account deletes the Better Auth user. Foreign keys cascade, so preferences, texts, lookups, and contexts go with it.
+**Account.** Log in is GitHub and/or Google, whichever credentials exist. The login dialog says that logging in starts saving texts, lookup history, and context sentences to the account. If this browser still has guest rows, a second dialog offers: bring them into the account, discard them, or cancel (sign out and leave the guest rows alone). Log out uploads pending rows, deletes the local account database, and signs out. If that upload fails, the session stays and the local rows stay. Remote rows stay. Menu → Clear data wipes the guest database when logged out, or account app data (server and this browser) when logged in, and leaves the login in place. Either way, language and highlighting return to Any and highlighting on, and that default is not uploaded until the user changes it. Menu → Close account deletes the Better Auth user first; this browser’s account database is wiped only after that succeeds, and the language slot returns to the defaults so a new account on this browser is not seeded from the closed one. Log out keeps the last language so the guest session stays usable. Foreign keys cascade, so preferences, texts, lookups, and contexts go with the user.
 
-**Export / import.** Export downloads the active database (guest or account) plus preferences as JSON. Import replaces texts, lookups, and contexts in the active database. If signed in, it then syncs. There is no second confirmation beyond the file picker.
+**Export / import.** Export downloads the active database (guest or account) plus preferences as JSON. Import replaces texts, lookups, and contexts in the active database. Signed in, a confirmation explains that this replaces the account, and rows the file does not contain are deleted. Guest import does not ask.
 
 Info and legal copy live in the reader panel (`AppShell`). Dictionary text is rendered as React text nodes. The app does not use `dangerouslySetInnerHTML`. External links use `target="_blank"` and `rel="noreferrer"`.
 
 ## Configuration
 
-All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints and the texts-quota trigger in `drizzle/0003_size_limits.sql` repeat the same numbers. Lengths are Unicode code points (`char_length` / `charLength`), not UTF-16 units.
+All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, the texts-quota trigger, and the lookup and context caps in `drizzle/0006_row_caps.sql` repeat the same numbers. Lengths are Unicode code points (`char_length` / `charLength`), not UTF-16 units.
 
 | Name | Value | Meaning |
 | --- | --- | --- |
 | `EDITION` | `en` | Only the English Wiktionary edition is requested. |
-| `PAGE_SIZE` | 5000 | Target characters per reader page. |
+| `PAGE_SIZE` | 5000 | Target code points per reader page. |
 | `CONTEXT_MAX` | 300 | Max saved context sentence. |
 | `MAX_TEXT_CHARS` | 20,000 | Max one source text. |
 | `MAX_TEXTS_MB` | 20 | Max total saved texts per user. |
+| `MAX_LOOKUPS` | 10,000 | Max lookup history rows per user. A further row is refused. |
+| `MAX_CONTEXTS` | 10,000 | Max context sentences per user. A further row is refused. |
 | `MAX_TITLE_CHARS` | 48 | Title length. |
 | `MAX_LANGUAGE_CHARS` | 32 | Language code. |
 | `MAX_LANGUAGE_LABEL_CHARS` | 120 | Language label. |
@@ -63,6 +65,7 @@ All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints and
 | `DEFINITIONS_MAX_MB` | 100 | LRU cap on the local definition cache. |
 | `FORM_OF_MAX_DEPTH` | 3 | Auto-followed form-of / alt-of steps. |
 | `SYNC_BATCH` | 500 | Max rows of each kind per sync request. |
+| `SYNC_FETCH_TIMEOUT_MS` | 30,000 | One sync page, sync upload, or account-data delete. Not sent again until the next sync, logout, or clear. |
 | `WIKTAPI_RATE_PER_MINUTE` | 30 | Refill rate of the outbound token bucket. |
 | `WIKTAPI_RATE_BURST` | 8 | Bucket capacity. |
 | `WIKTAPI_RATE_WAIT_MS` | 5,000 | Max wait for a token before HTTP 429. |
@@ -70,13 +73,15 @@ All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints and
 | `LOOKUP_STRIP_DIACRITICS_LANGS` | `ang`, `la` | Also try the headword with combining marks removed. |
 | `LOOKUP_ETH_TO_THORN_LANG` | `ang` | Also try lowercase eth rewritten to thorn. History still stores the clicked spelling. |
 
-The per-user text quota is an estimate: `(char_length(title) + language + language_label + content) * 2`, compared with 20 MiB. It is not the byte size of the UTF-8 string.
+The per-user text quota is an estimate: `(char_length(title) + language + language_label + content) * 2`, compared with 20 MiB. It is not the byte size of the UTF-8 string. Before a new text id is summed, the trigger takes a per-user advisory lock and holds it until the transaction ends, so two inserts cannot both pass the check. An id that already exists skips the lock and the sum. Lookup history and context sentences use the same kind of lock, then a row count. Past 10,000 of either kind, the new row is refused and older rows stay.
 
 ## Data model
 
 ### Browser
 
-`localStorage["glossamer.preferences"]` holds `{ language, languageLabel, highlighting }`. It is one key for the whole origin. It is not partitioned by user id. Defaults are language `?` (“Any”) and highlighting on. Reads during SSR return the defaults so the server-rendered page does not depend on `localStorage`.
+`localStorage["glossamer.preferences"]` holds `{ language, languageLabel, highlighting, updatedAt, dirty }`. It is one key for the whole origin. It is not partitioned by user id. Defaults are language `?` (“Any”), highlighting on, `dirty: false`, and `updatedAt: null`. `updatedAt` is the server time this browser last accepted. A user edit sets `dirty` and leaves `updatedAt` unchanged. Reads during SSR return the defaults so the server-rendered page does not depend on `localStorage`.
+
+The paste form’s `draftLanguage` and `draftLanguageLabel` are form state. A sync does not overwrite them while the form is open. Choosing a language (click or Enter) or submitting the form writes the preference. A language search that has a single hit highlights that row and does not write the preference.
 
 IndexedDB database name:
 
@@ -87,12 +92,13 @@ IndexedDB database name:
 
 | Store | Contents | Evicted automatically? |
 | --- | --- | --- |
-| `texts` | `id`, `title`, `language`, `languageLabel`, `content`, `created_at`, `synced_at` | No. Insert rejected over the per-text and total caps. |
-| `lookups` | `id`, `language`, `edition`, `surface`, `sentence`, `lemma`, `status` (`found` \| `not_found`), `looked_up_at`, `synced_at` | No. No row-count cap. |
-| `contexts` | `id`, `language`, `lemma`, `sentence`, `created_at`, `synced_at`. Unique on language + lemma + sentence. | No. No row-count cap. |
+| `texts` | `id`, `title`, `language`, `languageLabel`, `content`, `created_at`, `synced_at`, `title_dirty` (absent means false) | No. Insert rejected over the per-text and total caps. |
+| `deletions` | `kind` (`text` \| `lookup` \| `context`), `id`, `deleted_at`, `synced_at` | No. Kept. |
+| `lookups` | `id`, `language`, `edition`, `surface`, `sentence`, `lemma`, `chain` (page titles shown; absent on old rows), `status` (`found` \| `not_found`), `looked_up_at`, `synced_at`, `found_dirty` when a synced miss became a hit | No. A new row past 10,000 is refused. |
+| `contexts` | `id`, `language`, `lemma`, `sentence`, `created_at`, `synced_at`. Unique on language + lemma + sentence. `sync_error` when the server refused the row. | No. A new row past 10,000 is refused. |
 | `definitions` | Key `[edition, language, headword]`, trimmed JSON, timestamps, `schema_version` | Yes. LRU above 100 MB. Never synced. |
 
-`synced_at` is `""` until the server accepts the row. Ids are `crypto.randomUUID()` for rows the app creates. Import and sync trust ids that pass the length check; they are not required to be UUIDs.
+`synced_at` is `""` until the server accepts the row. A refused text, lookup, or context keeps `sync_error` and is not sent again until that code is cleared. Ids are `crypto.randomUUID()` for rows the app creates. Import and sync trust ids that pass the length check; they are not required to be UUIDs.
 
 After the first successful recorded lookup, the app calls `navigator.storage.persist()` once per page load (`src/lib/storagePersist.ts`). The browser may still refuse. Guest data can disappear if the browser evicts storage.
 
@@ -101,9 +107,10 @@ After the first successful recorded lookup, the app calls `navigator.storage.per
 App tables (`src/lib/server/schema/app.ts`), all keyed by the Better Auth user id:
 
 - `preferences` — one row per user. Language, label, highlighting, `updated_at`.
-- `texts` — primary key `(user_id, id)`. `CHECK` lengths. `BEFORE INSERT` trigger `texts_enforce_user_quota` rejects a new id that would pass 20 MiB. Re-insert of an existing id skips the quota check.
-- `lookups` — primary key `(user_id, id)`. `CHECK` lengths. No quota trigger.
-- `contexts` — primary key `(user_id, id)` plus unique `(user_id, language, lemma, sentence)`. `CHECK` lengths. No quota trigger.
+- `deletions` — `(user_id, kind, id)` with `kind` in `text | lookup | context`, plus `deleted_at`. Tombstones are kept. A missing id in a pull is not a delete.
+- `texts` — primary key `(user_id, id)`. `CHECK` lengths. `BEFORE INSERT` trigger `texts_enforce_user_quota` takes a per-user advisory lock, then rejects a new id that would pass 20 MiB. Re-insert of an existing id skips the lock and the check.
+- `lookups` — primary key `(user_id, id)`. `CHECK` lengths. `BEFORE INSERT` trigger `lookups_enforce_user_cap` locks per user and rejects a new id past 10,000 rows. Re-insert of an existing id skips that check.
+- `contexts` — primary key `(user_id, id)` plus unique `(user_id, language, lemma, sentence)`. `CHECK` lengths. `BEFORE INSERT` trigger `contexts_enforce_user_cap` locks per user and rejects a new id past 10,000 rows. Re-insert of an existing id skips that check.
 
 `ON DELETE CASCADE` from `user.id` removes these rows when the auth user is deleted.
 
@@ -129,77 +136,91 @@ Wiktionary glosses, examples, IPA, and inflection forms are shown in the panel a
 
 ## Lookup behavior
 
-Candidate headwords (`normaliseHeadwords`): the NFC surface, then that string lowercased. For Latin (`la`) and Old English (`ang`), also the same forms with diacritics stripped. For Old English, also lowercase forms with `ð` rewritten to `þ`. The first candidate that returns at least one entry wins. With language Any (`?`), the define route omits Wiktapi’s `lang` filter and keeps entries for every language. Diacritics are not stripped in that mode, so a Latin or Old English word that Wiktionary indexes without marks can miss when Any is selected.
+Candidate headwords (`normaliseHeadwords`): the NFC surface, then that string lowercased with the text language (`segmenterLocale`; Any uses the root locale `und`, not the browser’s locale). For Latin (`la`) and Old English (`ang`), also the same forms with diacritics stripped. For Old English, also lowercase forms with `ð` rewritten to `þ`. The first candidate that returns at least one entry wins. Highlighting and form-of deduplication use the same fold. With language Any (`?`), the define route omits Wiktapi’s `lang` filter and keeps entries for every language. Diacritics are not stripped in that mode, so a Latin or Old English word that Wiktionary indexes without marks can miss when Any is selected.
 
-A hit is followed automatically when every `form_of` and `alt_of` across its entries names a single next word, up to three steps. Several targets become links; the history row’s lemma stays null until the user opens one. Opening a link fetches that word and appends it. It does not auto-follow further; the next targets stay as links, and the lemma recorded for the click is the opened word. If the chain is still a single form-of when depth runs out, that further target is not added to `pendingLemmas`, so it is drawn as text rather than a button.
+A hit is followed automatically when every `form_of` and `alt_of` across its entries names a single next word, up to three steps. Several targets become links; the history row’s lemma stays null until the user opens one. Opening a link fetches that word and appends it. It does not auto-follow further; the next targets stay as links, and the lemma recorded for the click is the opened word. If the link fails, the entries already open stay, and the error is shown on that link. If the chain is still a single form-of when depth runs out, that further target stays in `pendingLemmas` as a link. The stored lemma is the last page opened. The history row stores that opened chain, the page titles in order.
 
-Network errors and HTTP 429 are not written to history. The panel shows the error and a Try again button, which calls `runLookup` again. A genuine miss is stored as `status: "not_found"` and shown dimmed in history.
+Network errors, timeouts, and HTTP 429 are not written to history or to the in-memory map. The panel shows the error and a Try again button, which calls `runLookup` again. A genuine miss is stored as `status: "not_found"` and shown dimmed in history. Try again, clicking that history row, and submitting a word from the search or “Try another form” skip the in-memory map. “Try another form” records, displays, and highlights the word that was submitted.
 
-`fetchDefine` keeps an in-memory map for the page lifetime, including empty 404 bodies. `clearDefineCache` is never called. A second click on the same miss in the same page load does not hit the network; it replays the cached empty result and can append another history row. 404 responses from `/api/define` are also sent with `Cache-Control: public, s-maxage=86400, stale-while-revalidate=604800`, so a miss can stay cached at the CDN for a day (stale for a week) even after Wiktionary adds the word. Successful definitions use the same cache header. 429 and unexpected errors use `Cache-Control: no-store`.
+`fetchDefine` keeps an in-memory map for the page lifetime of hits only. An empty 404 is not stored there. `clearDefineCache` runs when the signed-in user id changes. 404 and 504 responses from `/api/define` use `Cache-Control: no-store`. Successful definitions stay publicly cached. 429 and unexpected errors also use `no-store`. A define request that does not finish within `LOOKUP_FETCH_TIMEOUT_MS` (20 seconds) fails once. The panel clears “Looking up…”, shows the error and Try again, and writes nothing. The server answers 504 with `no-store`. Try again is the only retry. The Wiktapi token bucket still waits up to 5 seconds and then returns 429; that wait is not a retry loop.
 
-Found definitions are written to IndexedDB under the Wiktapi page title (`entry.word`), which may differ from the string that was requested. The in-memory map is keyed by the requested language and word.
+Found definitions are written to IndexedDB under the Wiktapi page title (`entry.word`) and also under the headword that was requested, so the next lookup of the clicked surface finds the hit. The in-memory map is keyed by the requested language and word. IndexedDB still stores hits only.
 
-Context sentence (`contextSentenceForOffset`): the `Intl.Segmenter` sentence containing the click, if it is at most 300 characters; otherwise a 300-character window around the word, cut on spaces. That string is stored on the history row (clamped to 600). When a lemma is settled, the same string is also stored in `contexts` under `(language, lemma, sentence)` if that triple is new. Misses do not get a context row. Header search stores an empty sentence, and an empty sentence is not inserted into `contexts`.
+Context sentence (`contextSentenceForOffset`): the `Intl.Segmenter` sentence containing the click, if it is at most 300 code points; otherwise a 300-code-point window around the word, cut on spaces and never inside a surrogate pair. That string is stored on the history row (clamped to 600). When a lemma is settled, the same string is also stored in `contexts` under `(language, lemma, sentence)` if that triple is new. The triple is a unique index, so two overlapping lookups store one row. An existing database drops the extra copies of that triple, keeping the oldest `created_at` (then the smaller id). Misses do not get a context row. Header search stores an empty sentence, and an empty sentence is not inserted into `contexts`.
 
-Clicking a history row (`reopenHistoryLookup`) does not insert a row. For `not_found` it returns immediately. Otherwise it loads the surface entry, then any lemma that appears as `lemma` on some history row in that language. The row’s own lemma, if set, loads saved context sentences for display.
+Clicking a history row does not insert a row. A stored chain is fetched title by title, so a two-step open comes back as the same entries. An older row with no chain still opens: the surface, then the stored lemma, and a direct form-of target when that target is the lemma under the text language’s case fold. Clicking a `not_found` row fetches again. A hit updates that same row to `found`, fills in the lemma and chain, and clears `synced_at`. If the server already had the miss, the next sync updates those fields only. A repeated miss does not add a second row. A new click in the text still appends a row. The row’s lemma, if set, loads saved context sentences for display.
 
-Removing a text deletes that text only. Lookups and contexts for its language remain. Deleting a history row deletes that row only, locally and (best effort) on the server. It does not delete context rows.
+Removing a text deletes that text only, and writes a local tombstone in the same transaction whether or not the row had been synced. Lookup history and context sentences for that language stay, including ones from other texts. Deleting a history row tombstones that lookup. If no remaining lookup in that language has the same lemma and sentence, the context row is tombstoned in the same transaction. The next sync pushes those tombstones.
 
 ## Sync rules
 
 Saving is local-first. The UI writes IndexedDB, then calls `runAccountSync` if there is a session.
 
-1. `GET /api/sync` downloads every row for the user. There is no paging.
-2. If the server has preferences, they replace `localStorage`.
-3. Rows whose `id` is absent locally are inserted and marked synced. Existing local ids are left unchanged, even when the body differs.
-4. Local titles are disambiguated (`Untitled {language}`, then `" 2"`, `" 3"`, …). Renaming a row clears `synced_at`.
-5. Unsynced rows are `POST`ed in batches of 500, at most 20 rounds per sync (10,000 rows of each kind per call). Accepted ids are stamped with the server’s `syncedAt`.
+1. `GET /api/sync` returns one page of each kind, up to 500 rows, ordered by id. Deletions are ordered by kind, then id. The response says whether that kind is finished and, if not, the last id on the page. The client asks again with that id until texts, lookups, contexts, and deletions have each finished. A page adds the rows it carries. It does not delete a local row that the page left out, even when the page finishes its kind. Only a tombstone named on the page removes a row. If a later page fails, the pages already applied stay, the download is not finished, and unsynced creates, title updates, and tombstones are still uploaded.
+2. If the local preference record is clean, server preferences replace it, including `updatedAt`. A dirty local edit is kept.
+3. Remote tombstones delete the local row and are stored as already synced. Rows whose `id` is absent locally and not tombstoned are inserted and marked synced. Existing local ids are left unchanged, except a title, which is copied from the server when the local row is not `title_dirty`. Content is not updated.
+4. Local titles are disambiguated (`Untitled {language}`, then `" 2"`, `" 3"`, …), synced rows first, ordered by `created_at` then id. A rename sets `title_dirty` and does not clear `synced_at`.
+5. Unsynced rows, unsynced tombstones, and dirty titles are `POST`ed in batches of 500, at most 20 rounds per sync. A create whose id is tombstoned locally is not sent. Accepted ids are stamped with the server’s `syncedAt`. A create the server suppresses because a tombstone already exists is deleted locally.
 
 Server insert semantics:
 
-- Preferences: `INSERT … ON CONFLICT (user_id) DO UPDATE`. Last successful push wins. No version column.
-- Texts, lookups, contexts: `INSERT … ON CONFLICT DO NOTHING`. A second push of the same `(user_id, id)` does not change title, body, lemma, or sentence. If the row exists, the id is still returned in `accepted`, and the client marks it synced. Local and server copies can then disagree forever, because pull also refuses to overwrite an existing id.
-- The text quota and `CHECK` constraints reject individual items. The response lists them in `rejected` and still returns 200. The client surfaces the first rejection as a limit error. Other sync failures are quiet unless the caller asked for a visible result.
+- Preferences are sent only when the local record is dirty. The body includes the `updatedAt` the client last saw. If the server row is newer, the push is rejected and the row stays as it is. Otherwise `INSERT … ON CONFLICT (user_id) DO UPDATE`, and `updated_at` becomes the time of that push. A clean sync does not bump the preference time and does not recreate a deleted row.
+- Texts, lookups, contexts: `INSERT … ON CONFLICT DO NOTHING` for the body. A second push of the same `(user_id, id)` does not change content, lemma, or sentence. Title is the exception: a `titleUpdates` entry runs `UPDATE` of `title` only. If a tombstone exists for that id, the insert is suppressed and the row is not stored. Tombstones are `INSERT … ON CONFLICT DO NOTHING` after the live row is deleted. They are kept.
+- A context whose `(user_id, language, lemma, sentence)` is already stored is not accepted under the new id. The response lists the existing id in `settled`. The client deletes its duplicate and keeps the existing id, marked synced.
+- The text quota, the lookup and context caps, and length checks reject individual items. The response lists them in `rejected` and still returns 200. A quota, a row cap, or a length failure is a limit error. Any other refusal is stored on the row as `sync_error` and left out of later batches, so it cannot sit at the front of the queue. The note names the text or the looked-up word and stays until that row is deleted or Try again clears the code. An unknown database error is not described as a size limit. A batch that accepts nothing still continues to later ids.
 - Field strings are clamped (title, language, sentences, lemma, surface). Text **content** is rejected when longer than 20,000 characters, not truncated. Invalid ids, empty titles, and bad dates are rejected. Client-supplied ids are accepted up to 64 characters.
 
-`pushPreferencesOnly` posts preferences and nothing else. It does not go through the sync queue, so it can race a pull that is already in flight.
+Account work shares one queue: sync, preference posts, remote deletes, the login choice, logout, clear, and close account. A sync captures a generation when it starts. Logout, cancel, clear, close account, and a change of signed-in user advance that generation. A sync that has already started does not apply its download or send a further upload after the generation changes. `"online"` does not start a sync while the login dialog is open or while a teardown is in progress.
 
-`DELETE /api/sync` is best effort and is not retried. `deleteRemoteText` / `deleteRemoteLookup` ignore network failure. The next pull inserts any remote row whose id is missing locally, so a failed delete comes back. A pull that was already running when the delete finished can do the same. There is no delete API for contexts or for preferences alone.
+Each sync download page, sync upload, and account-data delete aborts after 30 seconds, once. That attempt is not sent again until the next sync, logout, or clear. The queue moves on. A download page that already arrived stays. The page that did not finish leaves the download unfinished, and local changes are still uploaded. Logout therefore fails the flush and stays signed in, instead of waiting inside it.
 
-Two devices converge by union of ids, not by merging fields. Deletes and title edits do not propagate reliably. Preference writes are last-push-wins.
+Preference edits are not a separate request. They are marked dirty and travel in the next queued sync. A download that started before the edit cannot write `localStorage` once the record is dirty, and the push sends the dirty values rather than the download. If the server rejects that push because its row is newer, a clean client takes the server row; a dirty client keeps the local edit and tries again later. Two devices still meet on the last push the server accepted. One device cannot roll its own newer edit back to the download it already had in flight.
+
+Deletes travel in the same queued `POST` as creates. `DELETE /api/sync` still deletes one text or lookup and writes the same tombstone, but the app does not call it. A pull that already passed its generation check can still insert a row; the tombstone written for that delete makes the next apply skip it, and the push removes it on the server. There is no separate delete for preferences. Deleting the last history row for a lemma and sentence tombstones that context. Import can tombstone contexts too.
+
+Two devices converge on tombstones and on titles. Content of an existing id is still not merged. Preference writes are last-accepted-push: a client that has not seen the current server time cannot overwrite it.
+
+Another tab on this browser reloads its texts and history after a sync, an import, a save, a delete, or a clear in this tab. It stops showing a text this browser no longer holds. Two devices that are both open do not push to each other until one of them syncs.
 
 ## Auth lifecycle
 
 ```text
 logged out  --OAuth-->  session
                          |
-                         +-- guest DB has rows --> prompt
+                         +-- guest DB has rows --> prompt (sync held)
                          |     bring: copy into user DB (skip existing ids), clear guest texts/lookups/contexts, sync
                          |     discard: wipe guest DB (including its definition cache), sync
-                         |     cancel: wipe the user DB, sign out, leave guest DB in place
+                         |     cancel: drop in-flight account sync, wipe the user DB, sign out, leave guest DB
                          |
                          +-- no guest rows --> sync
                          |
-logged in --log out--> push prefs, sync, wipe user DB, signOut
-logged in --clear data--> DELETE /api/account/data, wipe user DB, stay signed in
-logged in --close account--> wipe user DB, Better Auth deleteUser (cascade deletes server rows)
+logged in --log out--> flush on the queue; if the flush fails, stay signed in
+                       if it succeeds, wipe user DB, signOut
+logged in --clear data--> stop in-flight sync from applying,
+                          DELETE /api/account/data in one transaction,
+                          wipe user DB, reset preferences to defaults, stay signed in
+logged in --close account--> deleteUser first (cascade); wipe user DB and reset preferences only after that succeeds
 ```
 
-Cancel on the guest prompt deletes the local account database before sign-out. That includes unsynced rows left from an earlier session on this browser. Remote data is not pushed in that branch. The next login downloads the server copy again; anything that existed only in that local database is gone.
+Cancel on the guest prompt advances the sync generation, so a pull or push already in flight does not apply, then deletes the local account database and signs out. It does not upload. It restores the preference snapshot taken when that dialog opened, so the guest language is the one from before the prompt. That includes unsynced rows left from an earlier session on this browser. The guest database is left in place. The next login downloads the server copy again; anything that existed only in that local database is gone.
 
-Log out still clears the local account database if the pre-logout sync throws. Unsynced rows that failed to upload are dropped from this browser. They remain on the server only if an earlier push had accepted them.
+Log out flushes on the queue, and tries once more if rows were written during the flush. If the upload fails, does not finish within 30 seconds, or rows are still unsynced, the session and the local account database stay. If the flush succeeds, the local account database is wiped and then the session ends. Preferences stay, so the guest session keeps the last language. A lookup that started while signed in writes into the database captured at the click, and does not write into the guest database after sign-out. If the generation has moved into a flush or a teardown, that write is dropped instead of being put back after the wipe.
 
-Bring-guest copies texts, lookups, and contexts. It does not copy definitions or `localStorage`. Guest rows whose id already exists in the user database are skipped. A text over the character cap or a merge that would pass 20 MiB aborts the merge before any copy; the guest database is left intact in that failure path. On success the guest texts, lookups, and contexts are cleared. Guest definitions stay in `glossamer-guest`.
+Switching texts, or starting another lookup, drops a definition that arrives late. The history row is still stored when the captured database is still the right one to write.
 
-Close account clears IndexedDB first, then calls `deleteUser()`. If delete fails, the local copy is already gone and the server account is still there. The next login pulls it back. `localStorage` preferences are not cleared by log out, clear data, or close account. The next sync can write them back to a new or surviving account.
+Bring-guest copies texts, lookups, and contexts. It does not copy definitions or `localStorage`. The same id with the same body is skipped. The same id with a different body is saved under a new id, and the note says so. A text over the character cap or a merge that would pass 20 MiB aborts the merge before any copy; the guest database is left intact in that failure path. On success the guest texts, lookups, and contexts that were copied, skipped, or saved under a new id are cleared. Guest definitions stay in `glossamer-guest`.
 
-Clear data while signed in deletes server app rows and the local account database. It does not delete the Better Auth user, sessions, or OAuth account row. Because preferences live in `localStorage`, the next sync pushes them and recreates the `preferences` row.
+Close account calls `deleteUser()` first. Foreign keys cascade, so server rows go with the user. The local account database is wiped only after that succeeds, and `localStorage` preferences return to the defaults (clean, no server time). If delete fails, the local copy, the session, and the preference slot stay.
+
+Clear data while signed in deletes server app rows in one transaction (texts, lookups, contexts, and preferences together) and then the local account database. If the server delete fails or does not finish within 30 seconds, the local database and the preference slot stay. It does not delete the Better Auth user, sessions, or OAuth account row. An in-flight sync does not apply after clear starts. On success the preference slot is reset to the defaults and marked clean, so the next sync does not recreate the deleted row. Clear data while logged out resets the same slot after wiping the guest database.
+
+Reloading the page while the same user is signed in does not jump the reader back to the newest text. A change of user does.
 
 ## Import
 
-`importGuestData` checks `version === 1`, then in one transaction clears texts, lookups, and contexts and inserts the file. Definitions are untouched. Oversized text content or a total over 20 MiB fails the whole import before the transaction. Invalid lookup and context rows are skipped silently. Valid texts keep their ids and are stored with `synced_at: ""`. Preferences in the file overwrite `localStorage` (language, label, highlighting), clamped to the max lengths.
+`importGuestData` checks `version === 1`, then in one transaction clears texts, lookups, contexts, and tombstones, and inserts the file. Definitions are untouched. Oversized text content or a total over 20 MiB fails the whole import before the transaction. Invalid ids, bad statuses, and empty required fields are skipped and named in the result. Lookup and context ids that are not valid ids are refused, not truncated. Valid texts keep their ids and are stored with `synced_at: ""`. Preferences in the file become a dirty local edit (language, label, highlighting, clamped to the max lengths) and keep the `updatedAt` this browser last accepted, so the next sync pushes them through the same check as any other edit.
 
-While signed in, import then syncs. Pull runs first, so server rows whose ids were not in the file are copied back into the database the import just replaced. Imported ids that already exist on the server are not updated (`ON CONFLICT DO NOTHING`) and are then marked synced. An import is not a full account replace.
+While signed in, import asks first. The confirmation says the file replaces the account’s texts, lookups, and contexts. On confirm, the client reads the current server ids without writing them into the database the import is about to replace, loads the file, and tombstones every server id of that kind that the file did not keep. The following sync pushes those tombstones and the file’s rows. The same id on the server is not rewritten (`ON CONFLICT DO NOTHING` for the body; a title edit still syncs if it is dirty). Content of an id that already exists stays as the server first stored it.
 
 ## Wiktapi proxy
 
@@ -207,7 +228,7 @@ While signed in, import then syncs. Pull runs first, so server rows whose ids we
 
 The bucket starts with 8 tokens and refills at 30 per minute, up to 8. Callers on one Node process share it and wait up to 5 seconds. On serverless, each isolate has its own bucket, and `/api/define` is unauthenticated, so the cap is not a global or per-user limit. A caller can use the deployment as an open proxy for English Wiktionary word lookups, bounded mainly by how many isolates are warm and by Wiktapi itself.
 
-`trimWordResponse` keeps part of speech, language, senses (raw glosses if present, otherwise glosses; tags; `form_of`; `alt_of`; links; examples), IPA and rhymes, and forms. It drops forms tagged `table-tags`, `inflection-template`, or `class`. It drops anything else in the upstream JSON (categories, translations, and similar). If `lang` was requested, entries whose `lang_code` differs are dropped. A 404 from Wiktapi becomes `{ entries: [] }` and HTTP 404 from this app. A malformed body becomes HTTP 502. Upstream 429 is passed through. Other upstream 5xx become 502; other 4xx are forwarded.
+`trimWordResponse` keeps part of speech, language, senses (raw glosses if present, otherwise glosses; tags; `form_of`; `alt_of`; links; examples), IPA and rhymes, and forms. It drops forms tagged `table-tags`, `inflection-template`, or `class`. It drops anything else in the upstream JSON (categories, translations, and similar). If `lang` was requested, entries whose `lang_code` differs are dropped. A 404 from Wiktapi becomes `{ entries: [] }` and HTTP 404 from this app, with `Cache-Control: no-store`. A request that does not finish within `LOOKUP_FETCH_TIMEOUT_MS` becomes HTTP 504, also `no-store`, and is not retried. A malformed body becomes HTTP 502. Upstream 429 is passed through. Other upstream 5xx become 502; other 4xx are forwarded. Successful definitions may stay publicly cached.
 
 `/api/languages` applies the same bucket, keeps codes that match a conservative Latin-tag pattern, have at least one entry, and are not `unknown` / `mul` / `mult` / `inter` / `conv`, and labels them with a small override table, then `Intl.DisplayNames`, then the Wiktapi name if it looks like Latin text, otherwise the code.
 
@@ -215,9 +236,9 @@ The bucket starts with 8 tokens and refills at 30 per minute, up to 8. Callers o
 
 ## Rendering and page model
 
-`paginateText` splits on `Intl.Segmenter` sentences, packing them into pages of about 5,000 characters. A sentence longer than 5,000 characters is hard-split on whitespace. `segmentWords` tokenises the current page with the text language (`und` when the language is Any). If `Segmenter` is missing, it falls back to a Unicode-letter regex. `lang` and `dir` are set on the page (`rtl` for a fixed set of language codes: Arabic, Hebrew, Persian, Urdu, Yiddish, Pashto, Sindhi, Uyghur, Dhivehi, Central Kurdish, Syriac). `data-script` selects a self-hosted font stack (Literata for Latin/Cyrillic/Greek, Noto for Arabic, Hebrew, Devanagari, Thai; CJK uses fonts already on the device).
+`paginateText` splits on `Intl.Segmenter` sentences and packs them into pages of about 5,000 code points. Each page starts where the previous page ended, so a gap between sentences, including a blank line, stays on one of the two pages. Offsets stay absolute into the full text. A sentence longer than 5,000 code points is hard-split on whitespace, and that split never cuts a surrogate pair. `segmentWords` tokenises the current page with the text language (`und` when the language is Any). If `Segmenter` is missing, it falls back to a Unicode-letter regex. `lang` and `dir` are set on the page (`rtl` for a fixed set of language codes: Arabic, Hebrew, Persian, Urdu, Yiddish, Pashto, Sindhi, Uyghur, Dhivehi, Central Kurdish, Syriac). `data-script` selects a self-hosted font stack (Literata for Latin/Cyrillic/Greek, Noto for Arabic, Hebrew, Devanagari, Thai; CJK uses fonts already on the device).
 
-The reader attaches one click handler. It reads `data-word` and `data-start` from the button. Highlighting compares `toLocaleLowerCase()` of the last clicked surface to each token.
+The reader attaches one click handler. It reads `data-word` and `data-start` from the button. `data-start` is an offset into the page, added to the page’s absolute start. Highlighting folds case with the text language.
 
 ## Call graphs
 
@@ -253,10 +274,8 @@ flowchart TD
   quota -->|no| err
   quota -->|yes| put["texts.put"]
   put --> idb[("IndexedDB")]
-  form --> pref["updatePreferences"]
+  form --> pref["editPreferences (dirty)"]
   pref --> ls[("localStorage")]
-  form -->|"signed in"| pushPref["pushPreferencesOnly"]
-  pushPref --> post["POST /api/sync preferences only"]
   form -->|"signed in"| sync["performSync → runAccountSync"]
 ```
 
@@ -299,18 +318,20 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  run["runAccountSync"] --> pull["GET /api/sync"]
+  run["runAccountSync"] --> pull["GET /api/sync, page until each kind is done"]
   pull --> auth["getSessionUserId"]
   auth -->|missing| u401["401"]
   auth --> db[("Postgres: preferences, texts, lookups, contexts")]
-  pull --> overwrite["remote prefs replace localStorage"]
-  pull --> missing["putMissingRows: insert ids absent locally"]
-  missing --> titles["disambiguateTextTitles"]
-  titles --> push["POST /api/sync unsynced batch"]
-  push --> prefsW["upsert preferences"]
-  push --> insT["insert texts, quota trigger, on conflict do nothing"]
+  pull --> overwrite["clean local prefs take the server row"]
+  pull --> tombs["apply tombstones, skip those ids"]
+  tombs --> missing["putMissingRows: insert ids absent locally"]
+  missing --> titles["copy clean titles, then disambiguate"]
+  titles --> push["POST creates, tombstones, title updates"]
+  push --> prefsW["upsert preferences when dirty"]
+  push --> insT["insert texts, or update title only"]
   push --> insL["insert lookups, on conflict do nothing"]
-  push --> insC["insert contexts, on conflict do nothing"]
+  push --> insC["insert contexts, or settle on the existing sentence"]
+  push --> delT["delete live row and store tombstone"]
   push --> mark["mark accepted ids synced_at"]
   mark --> more{"accepted any and unsynced remain and round < 20?"}
   more -->|yes| push
@@ -320,18 +341,23 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  rmText["confirmRemoveActiveText"] --> delLocal["deleteText"]
-  delLocal --> delRemote["DELETE /api/sync?kind=text&id"]
-  rmHist["handleDeleteHistory"] --> delL["deleteLookup"]
-  delL --> delRL["DELETE /api/sync?kind=lookup&id"]
+  rmText["confirmRemoveActiveText"] --> delLocal["deleteText and tombstone"]
+  rmHist["handleDeleteHistory"] --> delL["deleteLookup and tombstone"]
+  delLocal --> syncDel["queued sync pushes the tombstone"]
+  delL --> syncDel
   exp["handleExport"] --> dump["exportGuestData: active DB + localStorage prefs"]
-  imp["handleImportFile"] --> replace["importGuestData: clear and replace texts, lookups, contexts"]
-  replace -->|"signed in"| sync["pushPreferencesOnly + runAccountSync"]
+  imp["handleImportFile"] --> ask{"signed in?"}
+  ask -->|no| replace["importGuestData replaces local stores"]
+  ask -->|yes| confirm["confirm replace"]
+  confirm --> catalog["GET ids, do not write them"]
+  catalog --> replace
+  replace --> tomb["tombstone server ids missing from the file"]
+  tomb --> sync["runAccountSync"]
   clearOut["Clear data, logged out"] --> guestWipe["clearGuestDatabase"]
   clearIn["Clear data, logged in"] --> apiDel["DELETE /api/account/data"]
   apiDel --> userWipe["clearActiveDatabase"]
-  close["Close account"] --> userWipe2["clearActiveDatabase"]
-  userWipe2 --> delUser["deleteUser → Better Auth, cascade"]
+  close["Close account"] --> delUser["deleteUser → Better Auth, cascade"]
+  delUser --> userWipe2["clearActiveDatabase"]
 ```
 
 ## Reviewer notes
@@ -344,19 +370,21 @@ These are behaviors of the current code that are easy to miss from the product d
 
 **`/api/health/db` is public and can echo a database error string.**
 
-**There is no cap on how many lookup or context rows a user can store.** Each context sentence is truncated to `CONTEXT_MAX` (300 characters), and each history sentence to 600, in the browser, on import, and again on the server (`CHECK` constraints). That matches the plan. What the plan does not limit, and the code also does not, is the number of those rows. Texts are capped per item and at about 20 MiB per user. History and context rows are not. Each signed-in client syncs them in batches, and `GET /api/sync` returns the entire set in one response. A large history is both a storage cost and a large download on every sync.
+**History and context rows are capped, and a download is paged.** Each user can store 10,000 lookup rows and 10,000 context rows. A new row past that is refused in the browser and again by a Postgres trigger. Older rows are not deleted to make room. The note tells the user to remove a history row. Each context sentence is still truncated to 300 characters, and each history sentence to 600. `GET /api/sync` returns pages of 500. The client keeps asking until every kind, including tombstones, is finished. A page does not delete local rows it omitted, so a download that stops midway does not wipe the library, and the rows still waiting to upload are still uploaded.
 
 **Ids are client-chosen.** The server accepts any id up to 64 characters for the session’s own user. It does not accept another user’s rows, because `user_id` is taken from the session, not the body.
 
-**Insert-only sync plus best-effort delete.** Updates to an existing text or lookup do not reach the server. A failed or in-flight delete can put the row back on the next pull. Context rows have no delete path. Title disambiguation can rename a synced row locally, clear `synced_at`, and then have the push “succeed” without changing the server title (`src/lib/db/titles.ts` comments on this).
+**Content stays insert-once.** A second push does not change a text body, a lookup’s surface or sentence, or a context sentence. Titles do update. A lookup may change in one case: the same id, from `not_found` to `found`, with the lemma and chain filled in. The same context sentence is stored once; the losing id is dropped and the existing id is kept. Tombstones are how deletes travel, including to another device on its next sync. Deleting the last history row for a sentence removes that context. Removing a text does not. A pull that was already past its generation check can insert a row once; the tombstone stops the one after that.
 
-**Preferences are global on the origin.** The account’s language and highlighting overwrite the same `localStorage` key a guest uses. They survive log out and account deletion, and the next sync can recreate the server preference row after Clear data.
+**A refused row steps aside.** Quota, history and context caps, and length failures are the limit errors. Other refusals are parked on the row, named in a note, and left out of the next batch until the user deletes the row or tries again. They do not block later ids, and they are not described as a size limit.
 
-**Cancel sign-in and failed log out can drop local account data.** Cancel wipes the user database without pushing. Log out wipes it even when the flush fails.
+**Preferences are one slot on the origin.** The account and the guest share `glossamer.preferences`. A sync copies the server row into that slot only when it is clean. Log out leaves the slot so the guest session keeps the last language. Clear data and close account reset it to Any and highlighting on, and a clean default is not pushed, so Clear data does not recreate the server row. Cancel sign-in puts back the snapshot from when the guest prompt opened.
 
-**Import is not a confirmation-gated replace of the account.** It replaces the local stores immediately. The following pull reinserts server rows that were not in the file. Same ids do not update server content.
+**Cancel sign-in drops the local account copy without uploading.** Log out does not. If the flush fails, the session stays and the local rows stay with it. An in-flight sync does not apply after cancel, logout, clear, or close account. A lookup that finishes after sign-out is not written into the guest database.
 
-**Not-found is sticky for the page, and often for the CDN.** The in-memory map caches empty definitions. The define route caches 404s publicly for a day. Try again helps network and rate-limit errors, which are not cached that way. Clicking the same missing word again records another history row from the cached miss.
+**Signed-in import replaces the account after confirmation.** Ids in the file and not on the server are created. Ids on the server and not in the file are tombstoned. The same id does not change server content. Guest import only replaces this browser.
+
+**A miss is not cached.** The in-memory map and the public cache do not store an empty definition. Try again, a history click, and submitting the word again each fetch once. A history click that now finds the word updates that row from `not_found` to `found`. A click in the text still appends a row. A define request that runs out of time shows an error, stores nothing, and does not call Wiktapi again until the user retries.
 
 **Guest and account definition caches are separate.** Merge does not copy them. They are rebuilt on demand and can be evicted LRU. Texts, lookups, and contexts are not evicted to make room.
 

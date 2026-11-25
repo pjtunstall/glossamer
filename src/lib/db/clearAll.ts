@@ -1,20 +1,21 @@
-import { getDb, getGuestDb } from "./schema";
+import { getGuestDb, type GlossamerDB } from "./schema";
 
-/** Wipe every store in the active (guest or account) database. */
-export async function clearActiveDatabase(): Promise<void> {
-  const db = getDb();
+/** Wipe every store in a captured database handle. */
+export async function clearActiveDatabase(db: GlossamerDB): Promise<void> {
   await db.transaction(
     "rw",
     db.texts,
     db.lookups,
     db.contexts,
     db.definitions,
+    db.deletions,
     async () => {
       await Promise.all([
         db.texts.clear(),
         db.lookups.clear(),
         db.contexts.clear(),
         db.definitions.clear(),
+        db.deletions.clear(),
       ]);
     },
   );
@@ -29,12 +30,14 @@ export async function clearGuestDatabase(): Promise<void> {
     db.lookups,
     db.contexts,
     db.definitions,
+    db.deletions,
     async () => {
       await Promise.all([
         db.texts.clear(),
         db.lookups.clear(),
         db.contexts.clear(),
         db.definitions.clear(),
+        db.deletions.clear(),
       ]);
     },
   );

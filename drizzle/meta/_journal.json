@@ -29,6 +29,27 @@
       "when": 1795600743378,
       "tag": "0003_size_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795680000000,
+      "tag": "0004_deletions",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795760000000,
+      "tag": "0005_lookup_chain",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795840000000,
+      "tag": "0006_row_caps",
+      "breakpoints": true
     }
   ]
 }

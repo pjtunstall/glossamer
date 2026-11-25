@@ -1,4 +1,5 @@
-import { EDITION } from "@/lib/config";
+import { EDITION, LOOKUP_FETCH_TIMEOUT_MS } from "@/lib/config";
+import { fetchWithDeadline, isTimeoutError } from "@/lib/net/fetchWithDeadline";
 import { acquireWiktapiSlot } from "./rateLimit";
 import {
   WIKTAPI_USER_AGENT,
@@ -27,15 +28,21 @@ export async function fetchTrimmedWord(
 
   let upstream: Response;
   try {
-    upstream = await fetch(url, {
-      headers: {
-        Accept: "application/json",
-        "User-Agent": WIKTAPI_USER_AGENT,
+    upstream = await fetchWithDeadline(
+      url,
+      {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": WIKTAPI_USER_AGENT,
+        },
+        cache: "no-store",
       },
-      // Dictionary entries change rarely; allow Next/CDN to reuse responses.
-      next: { revalidate: 86_400 },
-    });
-  } catch {
+      LOOKUP_FETCH_TIMEOUT_MS,
+    );
+  } catch (error) {
+    if (isTimeoutError(error)) {
+      throw new WiktapiError("Timed out waiting for Wiktapi", 504);
+    }
     throw new WiktapiError("Failed to reach Wiktapi", 502);
   }
 

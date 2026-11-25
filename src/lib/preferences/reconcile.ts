@@ -1,0 +1,114 @@
+/**
+ * Pure preference sync rules. localStorage is applied by the caller.
+ *
+ * A dirty local edit wins over a pull. A push sends the server `updatedAt`
+ * this edit was based on. The server rejects that push when its row is newer.
+ */
+
+export type PreferenceValues = {
+  language: string;
+  languageLabel: string;
+  highlighting: boolean;
+};
+
+export type LocalPreferences = PreferenceValues & {
+  /** Server `updated_at` last accepted. Null until a server row has been accepted. */
+  updatedAt: string | null;
+  dirty: boolean;
+};
+
+export type ServerPreferences = PreferenceValues & {
+  updatedAt: string;
+};
+
+export type PreferencePushBody = PreferenceValues & {
+  updatedAt: string | null;
+};
+
+export function reconcilePull(
+  local: LocalPreferences,
+  server: ServerPreferences | null,
+): LocalPreferences {
+  if (local.dirty || !server) return local;
+  return {
+    language: server.language,
+    languageLabel: server.languageLabel || server.language,
+    highlighting: server.highlighting,
+    updatedAt: server.updatedAt,
+    dirty: false,
+  };
+}
+
+/**
+ * Accept when this client has seen a server time at least as new as the row.
+ * A missing server row is an insert. A client that has never seen the row
+ * must not overwrite one.
+ */
+export function preferencePushVerdict(
+  clientUpdatedAt: string | null,
+  serverUpdatedAt: string | null,
+): "accept" | "reject" {
+  if (serverUpdatedAt == null) return "accept";
+  if (clientUpdatedAt == null) return "reject";
+  const serverMs = Date.parse(serverUpdatedAt);
+  const clientMs = Date.parse(clientUpdatedAt);
+  if (Number.isNaN(serverMs) || Number.isNaN(clientMs)) return "reject";
+  if (serverMs > clientMs) return "reject";
+  return "accept";
+}
+
+/** After a rejected push, take the server row only while this client is clean. */
+export function reconcileRejectedPush(
+  local: LocalPreferences,
+  server: ServerPreferences,
+): LocalPreferences {
+  if (local.dirty) return local;
+  return {
+    language: server.language,
+    languageLabel: server.languageLabel || server.language,
+    highlighting: server.highlighting,
+    updatedAt: server.updatedAt,
+    dirty: false,
+  };
+}
+
+/**
+ * The write succeeded. If the user edited again while it was in flight, keep
+ * those values dirty and move the base forward to the time just written, so
+ * the next push is not rejected for this device's own update.
+ */
+export function notePreferencePushAccepted(
+  local: LocalPreferences,
+  sent: LocalPreferences,
+  serverUpdatedAt: string,
+): LocalPreferences {
+  const unchanged =
+    local.language === sent.language &&
+    local.languageLabel === sent.languageLabel &&
+    local.highlighting === sent.highlighting &&
+    local.dirty === sent.dirty &&
+    local.updatedAt === sent.updatedAt;
+  if (unchanged) {
+    return {
+      language: sent.language,
+      languageLabel: sent.languageLabel,
+      highlighting: sent.highlighting,
+      updatedAt: serverUpdatedAt,
+      dirty: false,
+    };
+  }
+  return { ...local, updatedAt: serverUpdatedAt, dirty: true };
+}
+
+/** Clean records are not pushed, so a reset cannot recreate the server row. */
+export function preferencePushBody(
+  local: LocalPreferences,
+): PreferencePushBody | null {
+  if (!local.dirty) return null;
+  return {
+    language: local.language,
+    languageLabel: local.languageLabel,
+    highlighting: local.highlighting,
+    updatedAt: local.updatedAt,
+  };
+}

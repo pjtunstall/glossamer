@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import {
+  MAX_TEXT_CHARS,
+  MAX_TEXTS_BYTES,
+  MAX_TITLE_CHARS,
+} from "./config";
+import { charLength } from "./charLength";
+import {
+  clampTitle,
+  contentTooLong,
+  estimateTextBytes,
+  normalizeTextFields,
+  quotaWouldExceed,
+} from "./validateLimits";
+
+describe("estimateTextBytes", () => {
+  it("matches the Postgres quota estimate: code-point lengths times two", () => {
+    expect(
+      estimateTextBytes({
+        title: "🙂",
+        language: "é",
+        languageLabel: "ü",
+        content: "🙂",
+      }),
+    ).toBe(8);
+  });
+});
+
+describe("contentTooLong", () => {
+  it("accepts a text of MAX_TEXT_CHARS code points and rejects one more", () => {
+    expect(contentTooLong("a".repeat(MAX_TEXT_CHARS))).toBeNull();
+    expect(contentTooLong("🙂".repeat(MAX_TEXT_CHARS))).toBeNull();
+
+    const tooLong = contentTooLong("🙂".repeat(MAX_TEXT_CHARS + 1));
+    expect(tooLong?.code).toBe("text_too_long");
+    expect(charLength("🙂".repeat(MAX_TEXT_CHARS + 1))).toBe(MAX_TEXT_CHARS + 1);
+  });
+});
+
+describe("quotaWouldExceed", () => {
+  it("allows a total equal to the cap and rejects one byte over", () => {
+    expect(quotaWouldExceed(MAX_TEXTS_BYTES)).toBeNull();
+    expect(quotaWouldExceed(MAX_TEXTS_BYTES + 1)?.code).toBe("texts_quota");
+  });
+});
+
+describe("clampTitle / normalizeTextFields", () => {
+  it("truncates a title to MAX_TITLE_CHARS code points", () => {
+    expect(charLength(clampTitle("a".repeat(MAX_TITLE_CHARS + 12)))).toBe(
+      MAX_TITLE_CHARS,
+    );
+  });
+
+  it("rejects an empty title and a text over the character cap", () => {
+    expect(
+      normalizeTextFields({
+        id: "text-1",
+        title: "   ",
+        language: "la",
+        content: "hello",
+      }).ok,
+    ).toBe(false);
+
+    const over = normalizeTextFields({
+      id: "text-1",
+      title: "Note",
+      language: "la",
+      content: "a".repeat(MAX_TEXT_CHARS + 1),
+    });
+    expect(over.ok).toBe(false);
+    if (!over.ok) expect(over.error.code).toBe("text_too_long");
+  });
+
+  it("keeps a title that fits after trimming", () => {
+    const result = normalizeTextFields({
+      id: "text-1",
+      title: "  Note  ",
+      language: "la",
+      languageLabel: "Latin",
+      content: "hello",
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.title).toBe("Note");
+      expect(result.value.languageLabel).toBe("Latin");
+    }
+  });
+});
