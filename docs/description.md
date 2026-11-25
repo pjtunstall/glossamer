@@ -211,7 +211,7 @@ Cancel on the guest prompt advances the sync generation, so a pull or push alrea
 
 Log out flushes on the queue, and tries once more if rows were written during the flush. If the upload fails, does not finish within 30 seconds, or rows are still unsynced, the session and the local account database stay. If the flush succeeds, the local account database is wiped and then the session ends. Preferences stay, so the guest session keeps the last language. A lookup that started while signed in writes into the database captured at the click, and does not write into the guest database after sign-out. If the generation has moved into a flush or a teardown, that write is dropped instead of being put back after the wipe.
 
-Switching texts, or starting another lookup, drops a definition that arrives late. The history row is still stored when the captured database is still the right one to write.
+Switching texts clears the definition on screen before the new page is shown. A definition that arrives after that switch, or after a newer lookup has started, is dropped. The history row is still stored when the captured database is still the right one to write.
 
 Bring-guest copies texts, lookups, and contexts. It does not copy definitions or `localStorage`. The same id with the same body is skipped. The same id with a different body is saved under a new id, and the note says so. A text over the character cap or a merge that would pass 20 MiB aborts the merge before any copy; the guest database is left intact in that failure path. On success the guest texts, lookups, and contexts that were copied, skipped, or saved under a new id are cleared. Guest definitions stay in `glossamer-guest`.
 

@@ -23,6 +23,7 @@ import { getActiveUserId } from "@/lib/db/schema";
 import type { TextRow } from "@/lib/db/types";
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type Dispatch,
@@ -70,6 +71,23 @@ export function useLookup({
     null,
   );
   const [history, setHistory] = useState<LookupRow[]>([]);
+  const [seenActiveId, setSeenActiveId] = useState(activeId);
+  if (activeId !== seenActiveId) {
+    setSeenActiveId(activeId);
+    // Cleared before paint. The generation bump is the layout effect below:
+    // react-hooks/refs rejects writing the ref during this render.
+    setLookupLoading(false);
+    setLookup(null);
+    setStashedLookup(null);
+    setLastClicked(null);
+    setLastSentence("");
+    setTryAlternativeSeed(null);
+    setShowWordSearch(false);
+  }
+
+  useLayoutEffect(() => {
+    lookupRequestRef.current += 1;
+  }, [activeId]);
 
   function beginLookup(textId: string): LookupRequest {
     lookupRequestRef.current += 1;
@@ -397,20 +415,6 @@ export function useLookup({
   function clearTryAlternativeSeed() {
     setTryAlternativeSeed(null);
   }
-
-  useEffect(() => {
-    lookupRequestRef.current += 1;
-    // The generation bump and the panel clear have to land together, or a
-    // lookup started on the previous text can paint over this one.
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- paired with the ref bump above
-    setLookupLoading(false);
-    setLookup(null);
-    setStashedLookup(null);
-    setLastClicked(null);
-    setLastSentence("");
-    setTryAlternativeSeed(null);
-    setShowWordSearch(false);
-  }, [activeId, setShowWordSearch]);
 
   useEffect(() => {
     if (!activeText) return;

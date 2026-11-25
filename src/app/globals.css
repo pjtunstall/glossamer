@@ -754,20 +754,34 @@ body {
   white-space: nowrap;
 }
 
-/* Fixed overlay — avoids growing the panel scroll area / pushing toolbar. */
+/* Popover top layer. Anchor positioning is gated so a browser without
+   position-area keeps the user-agent centering until script places the menu. */
 .reader-switcher__menu {
-  position: fixed;
-  z-index: 40;
   max-width: min(calc(100vw - 1rem), 22rem);
   max-height: min(50dvh, 20rem);
   overflow: auto;
-  margin: 0;
   padding: 0.35rem;
   border: 1px solid var(--color-border);
   border-radius: 0.45rem;
   background: color-mix(in oklch, var(--color-parchment) 92%, white);
   box-shadow: 0 0.55rem 1.4rem color-mix(in oklch, var(--color-espresso) 16%, transparent);
   color: var(--color-text);
+}
+
+@supports (position-area: block-end) {
+  .reader-switcher__trigger {
+    anchor-name: --reader-switcher;
+  }
+
+  .reader-switcher__menu {
+    position-anchor: --reader-switcher;
+    inset: auto;
+    margin: 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    width: anchor-size(width);
+    min-width: 16rem;
+  }
 }
 
 .reader-switcher__item {

@@ -35,12 +35,14 @@ import { runAccountSync } from "@/lib/sync/runSync";
 import { paginateText } from "@/lib/text/paginate";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type FormEvent,
   type RefObject,
 } from "react";
+import { followTextRemoval } from "./followTextRemoval";
 import type { ChromeApi } from "./useChrome";
 import { useDraft } from "./useDraft";
 import type { StorageNoteApi } from "./useStorageNote";
@@ -75,6 +77,11 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const [loginGuestCounts, setLoginGuestCounts] =
     useState<GuestDataCounts | null>(null);
   const [showRemoveTextPrompt, setShowRemoveTextPrompt] = useState(false);
+
+  useLayoutEffect(() => {
+    activeIdRef.current = activeId;
+    showFormRef.current = showForm;
+  }, [activeId, showForm]);
 
   const draft = useDraft({
     initialPrefs,
@@ -265,15 +272,24 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
         void performSync(true);
       }
     } catch {
-      // Still drop from UI if the row is already gone.
+      // Refresh from the database anyway. A row that is already gone
+      // stays gone; a row the delete did not remove stays on screen.
     }
-    const remaining = texts.filter((text) => text.id !== id);
-    setTexts(remaining);
-    if (remaining.length === 0) {
+    if (getActiveUserId() !== scope.userId) return;
+    let rows: TextRow[];
+    try {
+      rows = await listTexts(scope.db);
+    } catch {
+      return;
+    }
+    if (getActiveUserId() !== scope.userId) return;
+    const follow = followTextRemoval(rows, id, activeIdRef.current);
+    setTexts(rows);
+    if (follow.kind === "cleared") {
       setActiveId(null);
       startNewText();
-    } else {
-      setActiveId(remaining[remaining.length - 1]!.id);
+    } else if (follow.kind === "opened") {
+      setActiveId(follow.id);
       setShowForm(false);
     }
   }
@@ -362,14 +378,6 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     return () => window.removeEventListener("online", onOnline);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.user?.id]);
-
-  useEffect(() => {
-    showFormRef.current = showForm;
-  }, [showForm]);
-
-  useEffect(() => {
-    activeIdRef.current = activeId;
-  }, [activeId]);
 
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;

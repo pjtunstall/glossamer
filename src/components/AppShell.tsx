@@ -11,7 +11,7 @@ import { useChrome } from "@/components/app/useChrome";
 import { useLibrary, type RemoteLibrarySink } from "@/components/app/useLibrary";
 import { useLookup } from "@/components/app/useLookup";
 import { useStorageNote } from "@/components/app/useStorageNote";
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 type AppShellProps = {
   oauth: { github: boolean; google: boolean };
@@ -33,7 +33,7 @@ export function AppShell({ oauth }: AppShellProps) {
     setDefsOpen: chrome.setDefsOpen,
     setShowWordSearch: chrome.setShowWordSearch,
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     remoteLibrary.current = {
       onTextMissing: lookup.onTextMissing,
       onHistory: lookup.onHistory,

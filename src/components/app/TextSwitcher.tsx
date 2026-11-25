@@ -1,8 +1,7 @@
 "use client";
 
 import type { TextRow } from "@/lib/db/types";
-import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useId, useLayoutEffect, useRef, useState, type ToggleEvent } from "react";
 import { ChevronIcon } from "./icons";
 
 type TextSwitcherProps = {
@@ -14,6 +13,39 @@ type TextSwitcherProps = {
   onSelect: (id: string) => void;
 };
 
+function anchorPositioning(): boolean {
+  return typeof CSS !== "undefined" && CSS.supports("position-area: block-end");
+}
+
+/** Place the menu when CSS anchor positioning is unavailable. */
+function placeMenu(trigger: HTMLButtonElement, menu: HTMLElement) {
+  const rect = trigger.getBoundingClientRect();
+  const margin = 8;
+  const width = Math.min(
+    Math.max(rect.width, 16 * 16),
+    window.innerWidth - margin * 2,
+  );
+  let left = rect.left;
+  if (left + width > window.innerWidth - margin) {
+    left = rect.right - width;
+  }
+  left = Math.max(margin, left);
+
+  const maxHeight = Math.min(window.innerHeight * 0.5, 20 * 16);
+  const height = Math.min(menu.scrollHeight || maxHeight, maxHeight);
+  let top = rect.bottom + 6;
+  if (top + height > window.innerHeight - margin) {
+    top = Math.max(margin, rect.top - 6 - height);
+  }
+
+  menu.style.position = "fixed";
+  menu.style.inset = "auto";
+  menu.style.margin = "0";
+  menu.style.top = `${top}px`;
+  menu.style.left = `${left}px`;
+  menu.style.width = `${width}px`;
+}
+
 export function TextSwitcher({
   texts,
   activeId,
@@ -24,126 +56,87 @@ export function TextSwitcher({
 }: TextSwitcherProps) {
   const textSwitcherId = useId();
   const textSwitcherMenuId = useId();
-  const textSwitcherRef = useRef<HTMLDivElement>(null);
-  const textSwitcherTriggerRef = useRef<HTMLButtonElement>(null);
-  const textSwitcherMenuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [menuPos, setMenuPos] = useState({ top: 0, left: 0, width: 0 });
   const closeKey = `${activeId ?? ""}\0${showForm}`;
-  const [openKey, setOpenKey] = useState(closeKey);
 
-  useEffect(() => {
-    if (!open) return;
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (menu?.matches(":popover-open")) menu.hidePopover();
+  }, [closeKey]);
 
-    function placeMenu() {
-      const trigger = textSwitcherTriggerRef.current;
-      if (!trigger) return;
-      const rect = trigger.getBoundingClientRect();
-      const margin = 8;
-      const width = Math.min(
-        Math.max(rect.width, 16 * 16),
-        window.innerWidth - margin * 2,
-      );
-      let left = rect.left;
-      if (left + width > window.innerWidth - margin) {
-        left = rect.right - width;
-      }
-      left = Math.max(margin, left);
+  useLayoutEffect(() => {
+    if (!open || anchorPositioning()) return;
+    const trigger = triggerRef.current;
+    const menu = menuRef.current;
+    if (!trigger || !menu) return;
+    placeMenu(trigger, menu);
 
-      let top = rect.bottom + 6;
-      const estimatedMaxHeight = Math.min(window.innerHeight * 0.5, 20 * 16);
-      if (top + estimatedMaxHeight > window.innerHeight - margin) {
-        top = Math.max(margin, rect.top - 6 - estimatedMaxHeight);
-      }
-
-      setMenuPos({ top, left, width });
+    function onMove() {
+      const nextTrigger = triggerRef.current;
+      const nextMenu = menuRef.current;
+      if (!nextTrigger || !nextMenu) return;
+      placeMenu(nextTrigger, nextMenu);
     }
 
-    placeMenu();
-
-    function onPointerDown(event: PointerEvent) {
-      const target = event.target as Node;
-      const inTrigger = textSwitcherRef.current?.contains(target);
-      const inMenu = textSwitcherMenuRef.current?.contains(target);
-      if (!inTrigger && !inMenu) setOpen(false);
-    }
-
-    function onKeyDown(event: globalThis.KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-    }
-
-    window.addEventListener("resize", placeMenu);
-    window.addEventListener("scroll", placeMenu, true);
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onMove);
+    window.addEventListener("scroll", onMove, true);
     return () => {
-      window.removeEventListener("resize", placeMenu);
-      window.removeEventListener("scroll", placeMenu, true);
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onMove);
+      window.removeEventListener("scroll", onMove, true);
     };
   }, [open]);
 
-  if (openKey !== closeKey) {
-    setOpenKey(closeKey);
-    setOpen(false);
-  }
-
   return (
-    <div className="reader-switcher" ref={textSwitcherRef}>
+    <div className="reader-switcher">
       <button
         type="button"
-        ref={textSwitcherTriggerRef}
+        ref={triggerRef}
         id={textSwitcherId}
         className="reader-switcher__trigger"
-        aria-haspopup="menu"
+        popoverTarget={textSwitcherMenuId}
         aria-expanded={open}
         aria-controls={textSwitcherMenuId}
         title={title}
-        onClick={() => {
-          setOpen((current) => !current);
-        }}
       >
         <span className="reader-switcher__label">{label}</span>
         <span className="reader-switcher__chevron" aria-hidden="true">
           <ChevronIcon />
         </span>
       </button>
-      {open
-        ? createPortal(
-            <div
-              ref={textSwitcherMenuRef}
-              id={textSwitcherMenuId}
-              className="reader-switcher__menu"
-              role="menu"
-              aria-labelledby={textSwitcherId}
-              style={{
-                top: menuPos.top,
-                left: menuPos.left,
-                width: menuPos.width,
-              }}
-            >
-              {texts.map((text) => (
-                <button
-                  key={text.id}
-                  type="button"
-                  role="menuitem"
-                  className="reader-switcher__item"
-                  aria-current={
-                    !showForm && text.id === activeId ? "true" : undefined
-                  }
-                  onClick={() => {
-                    onSelect(text.id);
-                    setOpen(false);
-                  }}
-                >
-                  {text.title} ({text.languageLabel})
-                </button>
-              ))}
-            </div>,
-            document.body,
-          )
-        : null}
+      <div
+        ref={menuRef}
+        id={textSwitcherMenuId}
+        popover="auto"
+        className="reader-switcher__menu"
+        aria-labelledby={textSwitcherId}
+        onToggle={(event: ToggleEvent<HTMLDivElement>) => {
+          const next = event.newState === "open";
+          setOpen(next);
+          if (!next || anchorPositioning()) return;
+          const trigger = triggerRef.current;
+          const menu = menuRef.current;
+          if (trigger && menu) placeMenu(trigger, menu);
+        }}
+      >
+        {texts.map((text) => (
+          <button
+            key={text.id}
+            type="button"
+            className="reader-switcher__item"
+            aria-current={!showForm && text.id === activeId ? "true" : undefined}
+            onClick={() => {
+              onSelect(text.id);
+              if (menuRef.current?.matches(":popover-open")) {
+                menuRef.current.hidePopover();
+              }
+            }}
+          >
+            {text.title} ({text.languageLabel})
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

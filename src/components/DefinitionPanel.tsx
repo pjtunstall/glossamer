@@ -10,7 +10,7 @@ import type {
   TrimmedSense,
   TrimmedWordResponse,
 } from "@/lib/wiktapi/types";
-import { FormEvent, useEffect, useId, useState } from "react";
+import { FormEvent, useId, useState } from "react";
 
 type DefinitionPanelProps = {
   languageCode: string;
@@ -406,10 +406,6 @@ function WordSearchForm({
   const fieldId = useId();
   const [draft, setDraft] = useState(seed);
 
-  useEffect(() => {
-    setDraft(seed);
-  }, [seed]);
-
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const next = draft.trim();
@@ -593,6 +589,7 @@ export function DefinitionPanel({
         <div className="definition-empty">
           <p className="definition-empty__word">word</p>
           <WordSearchForm
+            key={tryAlternativeSeed ?? ""}
             seed={tryAlternativeSeed ?? ""}
             label="Look up a word"
             hint={WORD_SEARCH_HINT}
@@ -650,6 +647,7 @@ export function DefinitionPanel({
               : `No entry found for this word in ${languageLabel}.`}
           </p>
           <WordSearchForm
+            key={tryAlternativeSeed ?? lookup.surface}
             seed={tryAlternativeSeed ?? lookup.surface}
             label="Try another form?"
             hint={ALTERNATIVE_FORM_HINT}
