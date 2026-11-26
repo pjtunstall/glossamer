@@ -6,14 +6,37 @@ The app works without an account. Guests keep texts, lookup history, context sen
 
 This document describes the code as it runs, including limits, failure modes, and places where data can be lost, resurrected, or left inconsistent. It is meant to be enough for a reviewer to see what the system can do.
 
+## Contents
+
+- [Stack and entry points](#stack-and-entry-points)
+- [What the user can do](#what-the-user-can-do)
+- [Configuration](#configuration)
+- [Data model](#data-model)
+  - [Browser](#browser)
+  - [Server](#server)
+- [What leaves the browser](#what-leaves-the-browser)
+- [Lookup behavior](#lookup-behavior)
+- [Sync rules](#sync-rules)
+- [Auth lifecycle](#auth-lifecycle)
+- [Import](#import)
+- [Wiktapi proxy](#wiktapi-proxy)
+- [Rendering and page model](#rendering-and-page-model)
+- [Call graphs](#call-graphs)
+- [Rate limiting](#rate-limiting)
+  - [Inbound (this app)](#inbound-this-app)
+  - [Outbound (Wiktapi)](#outbound-wiktapi)
+  - [Auth](#auth)
+  - [Vercel Firewall](#vercel-firewall)
+- [Reviewer notes](#reviewer-notes)
+
 ## Stack and entry points
 
-- Next.js App Router (`next` 16), one UI route: `src/app/page.tsx` renders `AppShell`.
+- Next.js App Router (`next` 16), one UI route: `src/app/page.tsx` renders `AppShell`. `AppShell` is the composition root: `useLibrary`, `useLookup`, and `useAccount` own library, definitions, and account flows; header, definitions column, reader column, and dialogs live under `src/components/app/`.
 - Postgres on Neon via Drizzle (`src/lib/server/postgres.ts`). The pooled `DATABASE_URL` is used for app traffic. `sslmode` is always rewritten to `verify-full`, including when the URL says `disable` or `allow`.
 - Auth is [Better Auth](https://www.better-auth.com) with the Drizzle adapter, OAuth only (`src/lib/auth.ts`). GitHub and Google are registered only when both the client id and secret are set. There is no email/password provider in the auth config. `user.deleteUser` is enabled and succeeds only while the session is younger than `SESSION_FRESH_AGE_SECONDS` (10 minutes). Sessions are Better Auth cookies (`nextCookies()`). In production the process refuses to boot unless `BETTER_AUTH_URL` starts with `https://`.
 - Browser storage is Dexie/IndexedDB (`src/lib/db/schema.ts`) plus one `localStorage` key for preferences.
 
-There is no `middleware.ts`. Route handlers enforce auth themselves, or they do not.
+There is no `middleware.ts`. Document requests go through `src/proxy.ts`, which sets the per-request CSP nonce; it does not enforce auth. Route handlers enforce auth themselves, or they do not.
 
 | Route | Auth | What it does |
 | --- | --- | --- |
@@ -27,7 +50,7 @@ There is no `middleware.ts`. Route handlers enforce auth themselves, or they do 
 
 Mutating app routes read the Better Auth session from the incoming request headers. Every Postgres query on app tables includes `user_id = session user`. The app does not add its own CSRF token. `POST /api/sync`, `DELETE /api/sync`, and `DELETE /api/account/data` reject a request whose `Origin` header is present and is neither the request URL nor `BETTER_AUTH_URL`. A missing `Origin` is allowed. State-changing fetches are same-origin `fetch` calls that send the session cookie (`credentials` default is `same-origin`). A sync upload larger than `SYNC_MAX_BODY_BYTES` is refused before it is parsed.
 
-`/api/sync` is limited per user, and `/api/define` and `/api/languages` per client address, by a process-local token bucket (`SYNC_INBOUND_*`, `DEFINE_INBOUND_*`). Each serverless isolate has its own bucket. Better Auth’s own limiter on `/api/auth/*` is also in-memory per isolate.
+Inbound and outbound rate limits, including the Vercel Firewall rule and Better Auth’s limiter, are described under [Rate limiting](#rate-limiting).
 
 Every response sends `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy: camera=(), microphone=(), geolocation=()`. Document responses also get a nonce CSP from `src/proxy.ts` (`default-src 'self'`, nonce scripts with `strict-dynamic`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`). The home route sets `instant = false` and waits for the request so that nonce can be applied; it is not prerendered. Development adds `'unsafe-eval'` and does not send `upgrade-insecure-requests`. Production responses also send `Strict-Transport-Security: max-age=63072000; includeSubDomains`. A development server does not, so localhost is not pinned to HTTPS.
 
@@ -35,7 +58,7 @@ Every response sends `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame
 
 Landscape layout puts definitions on the left and the reader on the right. Portrait puts the reader on top and hides definitions until the header toggle or a word click opens them.
 
-**Add a text.** The user searches the Wiktapi language list (plus a synthetic “Any | ?”), pastes a passage, and optionally types a title. Submit writes the text locally, then, if signed in, syncs. The reader shows one page at a time.
+**Add a text.** The user searches the Wiktapi language list (plus a synthetic “Any | ?”), pastes a passage, and optionally types a title. Submit refuses a passage longer than 20,000 Unicode code points (not UTF-16 units), writes the text locally when it fits, then, if signed in, syncs. The reader shows one page at a time.
 
 **Read and look up.** Each word-like token is a button. A click resolves the word against Wiktionary, shows the entry, and appends a history row for that language. The history list is the default definitions view. Clicking a history row redisplays it and does not add a row. A trash control deletes that history row. Highlighting (menu) marks every case-insensitive match of the last clicked surface on the current page. A header search looks up a typed word in the open text’s language, with an empty context sentence.
 
@@ -47,7 +70,7 @@ Info and legal copy live in the reader panel (`AppShell`). Dictionary text is re
 
 ## Configuration
 
-All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, the texts-quota trigger, the lookup and context caps in `drizzle/0006_row_caps.sql`, and the tombstone cap in `drizzle/0007_deletion_cap.sql` repeat the same numbers. Lengths are Unicode code points (`char_length` / `charLength`), not UTF-16 units.
+All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, the texts-quota trigger, the lookup and context caps in `drizzle/0006_row_caps.sql`, the tombstone cap in `drizzle/0007_deletion_cap.sql`, and the lookup-chain shape check in `drizzle/0009_lookup_chain_shape.sql` repeat the same numbers. Lengths are Unicode code points (`char_length` / `charLength`), not UTF-16 units.
 
 | Name | Value | Meaning |
 | --- | --- | --- |
@@ -72,7 +95,7 @@ All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, th
 | `DEFINE_INBOUND_BURST` / `DEFINE_INBOUND_PER_MINUTE` | 30 / 60 | Per-isolate cap on `/api/define` and `/api/languages` for one client address. |
 | `SYNC_MAX_BODY_BYTES` | 48 MiB | Largest sync upload body that is buffered. |
 | `MAX_DELETIONS` | 30,000 | Max tombstones per user. A further delete drops the oldest tombstone. |
-| `SESSION_FRESH_AGE_SECONDS` | 600 | Close account is accepted only while the session is younger than this. |
+| `SESSION_FRESH_AGE_SECONDS` | 600 | Close account and clear account data are accepted only while the session is younger than this. |
 | `SYNC_FETCH_TIMEOUT_MS` | 30,000 | One sync page, sync upload, or account-data delete. Not sent again until the next sync, logout, or clear. |
 | `WIKTAPI_RATE_PER_MINUTE` | 30 | Refill rate of the outbound token bucket. |
 | `WIKTAPI_RATE_BURST` | 8 | Bucket capacity and the deepest queue. A further caller is refused immediately. |
@@ -152,7 +175,7 @@ A hit is followed automatically when every `form_of` and `alt_of` across its ent
 
 Network errors, timeouts, and HTTP 429 are not written to history or to the in-memory map. The panel shows the error and a Try again button, which calls `runLookup` again. A genuine miss is stored as `status: "not_found"` and shown dimmed in history. Try again, clicking that history row, and submitting a word from the search or “Try another form” skip the in-memory map. “Try another form” records, displays, and highlights the word that was submitted.
 
-`fetchDefine` keeps an in-memory map for the page lifetime of hits only. An empty 404 is not stored there. `clearDefineCache` runs when the signed-in user id changes. Empty, overlong, and error responses from `/api/define`, including 400, 429, 502, and 504, use `Cache-Control: no-store`. Successful definitions stay publicly cached. A define request that does not finish within `LOOKUP_FETCH_TIMEOUT_MS` (20 seconds) fails once. The panel clears “Looking up…”, shows the error and Try again, and writes nothing. The server answers 504 with `no-store`. Try again is the only retry. The Wiktapi token bucket waits at most 5 seconds from the moment the lookup asks for a token, then returns 429. That wait is not a retry. A caller past the burst of 8 is refused immediately and does not join the queue. A word longer than 500 code points, or a language code other than Any longer than 32, is 400 and does not take a token.
+`fetchDefine` keeps an in-memory map for the page lifetime of hits only. An empty 404 is not stored there. `clearDefineCache` runs when the signed-in user id changes. Empty, overlong, and error responses from `/api/define`, including 400, 429, 502, and 504, use `Cache-Control: no-store`. Successful definitions use `Cache-Control: public, s-maxage=86400, stale-while-revalidate=604800`. A define request that does not finish within `LOOKUP_FETCH_TIMEOUT_MS` (20 seconds) fails once. The panel clears “Looking up…”, shows the error and Try again, and writes nothing. The server answers 504 with `no-store`. Try again is the only retry. The Wiktapi token bucket waits at most 5 seconds from the moment the lookup asks for a token, then returns 429. That wait is not a retry. A caller past the burst of 8 is refused immediately and does not join the queue. A word longer than 500 code points, or a language code other than Any longer than 32, is 400 and does not take a token.
 
 Found definitions are written to IndexedDB under the Wiktapi page title (`entry.word`) and also under the headword that was requested, so the next lookup of the clicked surface finds the hit. The in-memory map is keyed by the requested language and word. IndexedDB still stores hits only.
 
@@ -160,7 +183,7 @@ Context sentence (`contextSentenceForOffset`): the `Intl.Segmenter` sentence con
 
 Clicking a history row does not insert a row. A stored chain is fetched title by title, so a two-step open comes back as the same entries. An older row with no chain still opens: the surface, then the stored lemma, and a direct form-of target when that target is the lemma under the text language’s case fold. Clicking a `not_found` row fetches again. A hit updates that same row to `found`, fills in the lemma and chain, and clears `synced_at`. If the server already had the miss, the next sync updates those fields only. A repeated miss does not add a second row. A new click in the text still appends a row. The row’s lemma, if set, loads saved context sentences for display.
 
-Removing a text deletes that text only, and writes a local tombstone in the same transaction whether or not the row had been synced. Lookup history and context sentences for that language stay, including ones from other texts. Deleting a history row tombstones that lookup. If no remaining lookup in that language has the same lemma and sentence, the context row is tombstoned in the same transaction. The next sync pushes those tombstones.
+Removing a text deletes that text only, and writes a local tombstone in the same transaction whether or not the row had been synced. Lookup history and context sentences for that language stay, including ones from other texts. After the delete, the reader reloads the library from the database: if another text was open, it stays; if the removed text was open and siblings remain, the last remaining row (`created_at` order) opens; if the library is empty, the paste form opens. Deleting a history row tombstones that lookup. If no remaining lookup in that language has the same lemma and sentence, the context row is tombstoned in the same transaction. The next sync pushes those tombstones.
 
 ## Sync rules
 
@@ -217,9 +240,9 @@ Cancel on the guest prompt advances the sync generation, so a pull or push alrea
 
 Log out flushes on the queue, and tries once more if rows were written during the flush. Each flush keeps going, up to five passes, when a pass stops only because it hit the 20-round cap. If the upload fails, does not finish within 30 seconds, rows are still unsynced, or a row is parked because the server refused it, the session and the local account database stay. If the flush succeeds, the local account database is wiped and then the session ends. Preferences stay, so the guest session keeps the last language. A lookup that started while signed in writes into the database captured at the click, and does not write into the guest database after sign-out. If the generation has moved into a flush or a teardown, that write is dropped instead of being put back after the wipe.
 
-Switching texts clears the definition on screen before the new page is shown. A definition that arrives after that switch, or after a newer lookup has started, is dropped. The history row is still stored when the captured database is still the right one to write.
+Switching texts clears the definition on screen and resets the reader to page 0 before the new page is shown. A definition that arrives after that switch, or after a newer lookup has started, is dropped. The history row is still stored when the captured database is still the right one to write.
 
-Bring-guest copies texts, lookups, and contexts. It does not copy definitions or `localStorage`. The same id with the same body is skipped. The same id with a different body is saved under a new id, and the note says so. A text over the character cap or a merge that would pass 20 MiB aborts the merge before any copy; the guest database is left intact in that failure path. On success the guest texts, lookups, and contexts that were copied, skipped, or saved under a new id are cleared. Guest definitions stay in `glossamer-guest`.
+Bring-guest copies texts, lookups, and contexts. It does not copy definitions or `localStorage`. The same id with the same body is skipped. The same id with a different body is saved under a new id, and the note says so. A text over the character cap, a merge that would pass 20 MiB, or a merge that would pass the 10,000 lookup or context cap aborts the merge before any copy; the guest database is left intact in that failure path. On success the guest texts, lookups, and contexts that were copied, skipped, or saved under a new id are cleared. Guest definitions stay in `glossamer-guest`.
 
 Close account calls `deleteUser()` first. There is still no password, and the existing confirmation is the extra click. The delete is accepted only while the session is younger than 10 minutes. After that, Better Auth refuses it and the error tells the user to sign in again, then retry. Clear data uses the same freshness rule: a session older than 10 minutes gets the same “sign in again” note and deletes nothing. Foreign keys cascade, so server rows go with the user. The local account database is wiped only after that succeeds, and `localStorage` preferences return to the defaults (clean, no server time). If delete fails, the local copy, the session, and the preference slot stay.
 
@@ -229,7 +252,7 @@ Reloading the page while the same user is signed in does not jump the reader bac
 
 ## Import
 
-`importGuestData` checks `version === 1`, then in one transaction clears texts, lookups, contexts, and tombstones, and inserts the file. Definitions are untouched. Oversized text content or a total over 20 MiB fails the whole import before the transaction. Invalid ids, bad statuses, and empty required fields are skipped and named in the result. Lookup and context ids that are not valid ids are refused, not truncated. Valid texts keep their ids and are stored with `synced_at: ""`. Preferences in the file become a dirty local edit (language, label, highlighting, clamped to the max lengths) and keep the `updatedAt` this browser last accepted, so the next sync pushes them through the same check as any other edit.
+`importGuestData` checks `version === 1`, then in one transaction clears texts, lookups, contexts, and tombstones, and inserts the file. Definitions are untouched. Oversized text content, a total over 20 MiB, or a file that would pass the 10,000 lookup or context cap fails the whole import before the transaction. Invalid ids, bad statuses, and empty required fields are skipped and named in the result. Lookup and context ids that are not valid ids are refused, not truncated. Valid texts keep their ids and are stored with `synced_at: ""`. Preferences in the file become a dirty local edit (language, label, highlighting, clamped to the max lengths) and keep the `updatedAt` this browser last accepted, so the next sync pushes them through the same check as any other edit.
 
 While signed in, import asks first. The confirmation says the file replaces the account’s texts, lookups, and contexts. On confirm, the client reads the current server ids without writing them into the database the import is about to replace, loads the file, and tombstones every server id of that kind that the file did not keep. The following sync pushes those tombstones and the file’s rows. The same id is accepted only when the body matches what the server already stored. A different body is parked and the note does not say the account was replaced. A title-only difference is not a conflict. The note after a failed upload says the sync did not finish, instead of claiming the replacement.
 
@@ -237,11 +260,11 @@ While signed in, import asks first. The confirmation says the file replaces the 
 
 `fetchTrimmedWord` waits for a process-local token bucket, then `GET {WIKTAPI_BASE_URL}/v1/en/word/{encodeURIComponent(word)}` with optional `?lang=`. The base URL comes from the environment and must be an absolute URL without a trailing slash. The word is a single encoded path segment, so it cannot add extra path segments. `lang` is passed through as a query parameter. The define route does not check `lang` against the language list. Any is the only special case: blank or `?` omits `lang`. An empty word, a word longer than 500 code points, or a language code other than Any longer than 32 code points is HTTP 400 and does not take a token.
 
-The bucket starts with 8 tokens and refills at 30 per minute, up to 8. The queue is also 8 deep. A ninth caller is refused at once. An admitted caller waits at most 5 seconds from the moment it asked, including time already spent in the queue, then gets 429. That wait is not a retry. Callers on one Node process share the bucket. On serverless, each isolate has its own bucket. `/api/define` and `/api/languages` are also capped per client address at 30 burst and 60 per minute on that same isolate, and `/api/define` is unauthenticated, so neither cap is global. A caller can still use the deployment as an open proxy for English Wiktionary word lookups, bounded by the per-process queues, by how many isolates are warm, and by Wiktapi itself. A deadline abort is a 504. A caller’s own abort is not reported as a timeout.
+Outbound Wiktapi calls share a process-local token bucket; `/api/define` and `/api/languages` are also capped inbound per client address on that isolate. Neither cap is global across serverless isolates. How those layers stack with the Vercel Firewall rule is under [Rate limiting](#rate-limiting). A caller can still use the deployment as an open proxy for English Wiktionary word lookups, bounded by those queues, by how many isolates are warm, and by Wiktapi itself. A deadline abort is a 504. A caller’s own abort is not reported as a timeout.
 
 The upstream fetch uses `redirect: "error"` and stops reading at `WIKTAPI_MAX_BODY_BYTES` (8 MiB). A redirect, a body over that cap, a timeout, or malformed JSON becomes an error response with `Cache-Control: no-store`. Timeout is 504. The others are 502. This cap is only on the server’s Wiktapi fetches. Sync downloads are not limited to 8 MiB.
 
-`trimWordResponse` keeps part of speech, language, senses (raw glosses if present, otherwise glosses; tags; `form_of`; `alt_of`; links; examples), IPA and rhymes, and forms. It drops forms tagged `table-tags`, `inflection-template`, or `class`. It drops anything else in the upstream JSON (categories, translations, and similar). If `lang` was requested, entries whose `lang_code` differs are dropped. A 404 from Wiktapi becomes `{ entries: [] }` and HTTP 404 from this app, with `Cache-Control: no-store`. A request that does not finish within `LOOKUP_FETCH_TIMEOUT_MS` becomes HTTP 504, also `no-store`, and is not retried. A malformed or oversized body becomes HTTP 502. Upstream 429 is passed through. Other upstream 5xx become 502; other 4xx are forwarded. Successful definitions may stay publicly cached.
+`trimWordResponse` keeps part of speech, language, senses (raw glosses if present, otherwise glosses; tags; `form_of`; `alt_of`; links; examples), IPA and rhymes, and forms. It drops forms tagged `table-tags`, `inflection-template`, or `class`. It drops anything else in the upstream JSON (categories, translations, and similar). If `lang` was requested, entries whose `lang_code` differs are dropped. A 404 from Wiktapi becomes `{ entries: [] }` and HTTP 404 from this app, with `Cache-Control: no-store`. A request that does not finish within `LOOKUP_FETCH_TIMEOUT_MS` becomes HTTP 504, also `no-store`, and is not retried. A malformed or oversized body becomes HTTP 502. Upstream 429 is passed through. Other upstream 5xx become 502; other 4xx are forwarded. Successful definitions use `Cache-Control: public, s-maxage=86400, stale-while-revalidate=604800`.
 
 `/api/languages` keeps a process-local copy for `LANGUAGE_LIST_TTL_MS` (24 hours). A hit takes no token. One refresh in flight takes one token from the same bucket as define, and other callers wait for that refresh. A failed refresh keeps the previous list. With no previous list, the Wiktapi error is returned. The list keeps codes that match a conservative Latin-tag pattern, have at least one entry, and are not `unknown` / `mul` / `mult` / `inter` / `conv`, and labels them with a small override table, then `Intl.DisplayNames`, then the Wiktapi name if it looks like Latin text, otherwise the code.
 
@@ -280,7 +303,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  form["handleSubmit"] --> cap{"content ≤ 20_000?"}
+  form["handleSubmit"] --> cap{"content ≤ 20_000 code points?"}
   cap -->|no| err["form error"]
   cap -->|yes| save["saveText"]
   save --> quota{"local total ≤ 20 MiB?"}
@@ -373,15 +396,35 @@ flowchart TD
   delUser --> userWipe2["clearActiveDatabase"]
 ```
 
+## Rate limiting
+
+Limits sit in three places: the [Vercel Firewall](#vercel-firewall) (one Hobby rule, shared across the deployment), process-local token buckets in this app (per serverless isolate), and Better Auth’s built-in limiter on `/api/auth/*` (also per isolate). Numbers are in the [Configuration](#configuration) table (`SYNC_INBOUND_*`, `DEFINE_INBOUND_*`, `WIKTAPI_RATE_*`).
+
+### Inbound (this app)
+
+`/api/sync` is capped per signed-in user at burst 100 and 120 per minute (`SYNC_INBOUND_*`). `/api/define` and `/api/languages` are capped per client address at burst 30 and 60 per minute (`DEFINE_INBOUND_*`). The client key is the first `x-forwarded-for` hop, else `x-real-ip`, else `local` (`src/lib/server/inboundLimit.ts`). Both are process-local keyed token buckets: each serverless isolate has its own map, so a client that reaches several warm isolates can exceed the nominal rate. A refused request is HTTP 429 and does not reach the handler body.
+
+### Outbound (Wiktapi)
+
+Before a Wiktapi fetch, `acquireWiktapiSlot` takes a process-local token (`src/lib/wiktapi/rateLimit.ts`). The bucket starts with 8 tokens and refills at 30 per minute, up to 8. The wait queue is also 8 deep; a ninth caller is refused at once. An admitted caller waits at most 5 seconds from the moment it asked, including time already spent in the queue, then gets 429. That wait is not a retry. Callers on one Node process share the bucket; each isolate has its own. A language-list cache hit takes no token. One refresh in flight takes one token, and other callers wait for that refresh. This limit is shared across all clients on that isolate, not per address. It is a courtesy to the upstream host and is independent of the inbound layers: under load it can 429 even when inbound still allows the request.
+
+### Auth
+
+Better Auth’s own limiter on `/api/auth/*` is in-memory per isolate. It is not shared across isolates and is not configured in this repo beyond Better Auth’s defaults.
+
+### Vercel Firewall
+
+The Hobby plan allows one firewall rate-limit rule, set in the project’s Firewall page rather than in the repo. Add New → Rule. The rows under the description box are what is saved: name `lookups`, Request Path equals `/api/define` or Request Path equals `/api/languages`, then Rate Limit, 60 requests per 60 seconds per IP address, follow-up Too Many Requests (429). Save Rule, then Review Changes and Publish. A second rule for `/api/sync` would not leave Log, so sync stays on the in-app per-user limit only.
+
+That firewall rule is the only define/languages limit that is global across isolates. Its 60 requests per minute per IP matches `DEFINE_INBOUND_PER_MINUTE`. The in-app inbound bucket still applies per isolate (burst 30) and can refuse a tighter loop on one isolate before the firewall window fills. Together they bound a public caller: the firewall caps sustained traffic per IP across the deployment; the in-app inbound bucket caps a burst on one isolate; the outbound Wiktapi bucket caps how hard this process hits the upstream host, regardless of how many clients are calling in.
+
 ## Reviewer notes
 
 These are behaviors of the current code that are easy to miss from the product description alone.
 
 **Personal text is stored in full where sync is on.** A signed-in user’s passages, clicked words, and surrounding sentences are in IndexedDB and in Postgres. Export writes that same material to a JSON file the user downloads. Import of a signed-in session uploads it.
 
-**The definition proxy is public.** Anyone who can reach the deployment can look up words through it. Caching of a successful definition is `public`. The outbound rate limit is per server process, not per user, and is weak across serverless isolates. An inbound per-address bucket on the same isolate sits in front of it. A word or language that cannot be stored is refused before a token is taken. Each process keeps at most eight Wiktapi calls waiting.
-
-**History and context rows are capped, and a download is paged.** Each user can store 10,000 lookup rows and 10,000 context rows. A new row past that is refused in the browser and again by a Postgres trigger. Older rows are not deleted to make room. The note tells the user to remove a history row. Each context sentence is still truncated to 300 characters, and each history sentence to 600. Tombstones are kept up to 30,000 per user. Past that, the oldest is dropped and that id can be created again. `GET /api/sync` returns pages of 500. The client keeps asking until every kind, including tombstones, is finished. A page does not delete local rows it omitted, so a download that stops midway does not wipe the library, and the rows still waiting to upload are still uploaded. An upload asks about tombstones for the ids in that request, not the whole table.
+**History and context rows are capped, and a download is paged.** Each user can store 10,000 lookup rows and 10,000 context rows. A new row past that is refused in the browser and again by a Postgres trigger. Older rows are not deleted to make room. The note tells the user to remove a history row. Import and bringing guest rows in refuse the whole copy when either cap would be passed. Each context sentence is still truncated to 300 characters, and each history sentence to 600. Tombstones are kept up to 30,000 per user. Past that, the oldest is dropped and that id can be created again. `GET /api/sync` returns pages of 500. The client keeps asking until every kind, including tombstones, is finished. A page does not delete local rows it omitted, so a download that stops midway does not wipe the library, and the rows still waiting to upload are still uploaded. An upload asks about tombstones for the ids in that request, not the whole table.
 
 **Ids are client-chosen.** The server accepts an id of 1–64 ASCII letters, digits, `_`, or `-` for the session’s own user. It does not accept another user’s rows, because `user_id` is taken from the session, not the body. Pull pages are ordered with `COLLATE "C"`, which matches JavaScript’s ordering for that alphabet.
 

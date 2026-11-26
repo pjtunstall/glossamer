@@ -400,6 +400,21 @@ body {
   display: none;
 }
 
+/* Only shown in the compact stacked layout below. */
+.panel-splitter {
+  display: none;
+}
+
+html.is-panel-splitting {
+  cursor: row-resize;
+  user-select: none;
+}
+
+html.is-panel-splitting * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
 /*
  * Compact layout: portrait OR narrow — stacked panels, defs toggle, auth in menu.
  * var() is invalid in @media; keep max-width in sync with --compact-max-width.
@@ -415,10 +430,14 @@ body {
 
   .panels {
     grid-template-columns: 1fr;
-    /* Reader on top; definitions below when open */
-    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+    /* Reader on top; definitions below when open. Shares come from --panels-*-fr. */
+    grid-template-rows:
+      minmax(0, var(--panels-reader-fr, 60)fr)
+      auto
+      minmax(0, var(--panels-defs-fr, 40)fr);
     grid-template-areas:
       "reader"
+      "splitter"
       "definition";
   }
 
@@ -427,13 +446,54 @@ body {
     grid-template-areas: "reader";
   }
 
-  .panels--defs-closed .panel--definition {
+  .panels--defs-closed .panel--definition,
+  .panels--defs-closed .panel-splitter {
     display: none;
   }
 
   .panel--definition {
     border-inline-end: none;
+    border-block-start: none;
+  }
+
+  .panel-splitter {
+    display: flex;
+    grid-area: splitter;
+    align-items: center;
+    justify-content: center;
+    block-size: 0.75rem;
+    margin-block: 0;
+    padding: 0;
+    border: 0;
     border-block-start: 1px solid var(--color-border);
+    background: color-mix(in oklch, var(--color-bg-panel) 70%, transparent);
+    color: var(--color-text-muted);
+    cursor: row-resize;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .panel-splitter:hover,
+  .panel-splitter:focus-visible {
+    color: var(--color-plum);
+  }
+
+  .panel-splitter:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .panel-splitter__grip {
+    display: block;
+    inline-size: 2.25rem;
+    block-size: 0.2rem;
+    border-radius: 999px;
+    background: currentColor;
+    opacity: 0.55;
+  }
+
+  .panel-splitter:hover .panel-splitter__grip,
+  .panel-splitter:focus-visible .panel-splitter__grip {
+    opacity: 0.9;
   }
 
   .panel-defs__toolbar {
@@ -448,6 +508,12 @@ body {
 
   .header-defs-toggle {
     display: grid;
+  }
+
+  /* Leave room for New text + Remove text on one toolbar row at 100% zoom. */
+  .reader-switcher {
+    flex: 0 1 10.5rem;
+    width: min(100%, 10.5rem);
   }
 }
 

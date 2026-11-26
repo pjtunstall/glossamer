@@ -36,6 +36,22 @@ export function useChrome() {
     setShowLegal(false);
   }
 
+  /** Search lives inside the definitions panel, so closing defs clears search too. */
+  function closeDefs() {
+    setDefsOpen(false);
+    setShowWordSearch(false);
+  }
+
+  function toggleDefs() {
+    setDefsOpen((open) => {
+      if (open) {
+        setShowWordSearch(false);
+        return false;
+      }
+      return true;
+    });
+  }
+
   return {
     showInfo,
     showLegal,
@@ -49,6 +65,8 @@ export function useChrome() {
     openLegal,
     closeLegal,
     closeReaderNotices,
+    closeDefs,
+    toggleDefs,
   };
 }
 

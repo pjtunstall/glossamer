@@ -3,6 +3,7 @@
 import { AccountDialogs } from "@/components/app/AccountDialogs";
 import { DefinitionsColumn } from "@/components/app/DefinitionsColumn";
 import { LoadingScreen } from "@/components/app/LoadingScreen";
+import { PanelSplitter } from "@/components/app/PanelSplitter";
 import { ReaderColumn } from "@/components/app/ReaderColumn";
 import { SiteHeader } from "@/components/app/SiteHeader";
 import { StorageBanner } from "@/components/app/StorageBanner";
@@ -10,8 +11,9 @@ import { useAccount } from "@/components/app/useAccount";
 import { useChrome } from "@/components/app/useChrome";
 import { useLibrary, type RemoteLibrarySink } from "@/components/app/useLibrary";
 import { useLookup } from "@/components/app/useLookup";
+import { usePanelSplit } from "@/components/app/usePanelSplit";
 import { useStorageNote } from "@/components/app/useStorageNote";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type CSSProperties } from "react";
 
 type AppShellProps = {
   oauth: { github: boolean; google: boolean };
@@ -20,6 +22,8 @@ type AppShellProps = {
 export function AppShell({ oauth }: AppShellProps) {
   const note = useStorageNote();
   const chrome = useChrome();
+  const panelSplit = usePanelSplit();
+  const panelsRef = useRef<HTMLDivElement>(null);
   const remoteLibrary = useRef<RemoteLibrarySink | null>(null);
   const library = useLibrary({ note, chrome, remoteLibrary });
   const lookup = useLookup({
@@ -83,7 +87,16 @@ export function AppShell({ oauth }: AppShellProps) {
           onDismiss={() => library.setStorageNote(null)}
         />
       ) : null}
-      <div className={defsVisible ? "panels" : "panels panels--defs-closed"}>
+      <div
+        ref={panelsRef}
+        className={defsVisible ? "panels" : "panels panels--defs-closed"}
+        style={
+          {
+            "--panels-reader-fr": panelSplit.readerFr,
+            "--panels-defs-fr": panelSplit.defsFr,
+          } as CSSProperties
+        }
+      >
         <DefinitionsColumn
           choosingLanguage={choosingLanguage}
           reading={reading}
@@ -91,6 +104,7 @@ export function AppShell({ oauth }: AppShellProps) {
           chrome={chrome}
           lookup={lookup}
         />
+        <PanelSplitter panelsRef={panelsRef} split={panelSplit} />
         <ReaderColumn
           reading={reading}
           library={library}

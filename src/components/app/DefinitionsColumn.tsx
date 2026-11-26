@@ -39,7 +39,7 @@ export function DefinitionsColumn({
             type="button"
             className="btn btn--quiet info-panel__close panel-defs__close"
             aria-label="Hide definitions"
-            onClick={() => chrome.setDefsOpen(false)}
+            onClick={() => chrome.closeDefs()}
           >
             <span aria-hidden="true">×</span>
           </button>

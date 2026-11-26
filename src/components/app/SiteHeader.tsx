@@ -58,7 +58,7 @@ export function SiteHeader({
           aria-pressed={defsVisible}
           aria-controls="definitions-panel"
           aria-label={defsVisible ? "Hide definitions" : "Show definitions"}
-          onClick={() => chrome.setDefsOpen((open) => !open)}
+          onClick={() => chrome.toggleDefs()}
         >
           <span className="header-info__glyph" aria-hidden="true">
             <BookIcon />

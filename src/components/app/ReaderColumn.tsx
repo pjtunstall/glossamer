@@ -31,6 +31,7 @@ export function ReaderColumn({
 
   return (
     <section
+      id="reader-panel"
       className="panel panel--reader"
       aria-label={
         chrome.showInfo
