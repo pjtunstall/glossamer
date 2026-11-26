@@ -1,9 +1,6 @@
 "use client";
 
-import {
-  AuthControls,
-  type AuthControlsHandle,
-} from "@/components/AuthControls";
+import { AuthControls } from "@/components/AuthControls";
 import { BrandMark } from "@/components/BrandMark";
 import { useId, useRef, useState, type ToggleEvent } from "react";
 import { BookIcon, SearchIcon } from "./icons";
@@ -36,10 +33,8 @@ export function SiteHeader({
   const menuId = useId();
   const importInputId = useId();
   const importInputRef = useRef<HTMLInputElement>(null);
-  const authControlsRef = useRef<AuthControlsHandle>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const anyProvider = oauth.github || oauth.google;
 
   function closeMenu() {
     menuRef.current?.hidePopover();
@@ -90,7 +85,7 @@ export function SiteHeader({
         ) : null}
         <button
           type="button"
-          className="btn btn--quiet header-info"
+          className="btn btn--quiet header-info header-info--doc"
           aria-pressed={chrome.showInfo}
           aria-label={chrome.showInfo ? "Close info" : "About Glossamer"}
           onClick={() => {
@@ -104,7 +99,7 @@ export function SiteHeader({
         </button>
         <button
           type="button"
-          className="btn btn--quiet header-info"
+          className="btn btn--quiet header-info header-info--doc"
           aria-pressed={chrome.showLegal}
           aria-label={chrome.showLegal ? "Close legal notice" : "Legal notice"}
           onClick={() => {
@@ -120,7 +115,6 @@ export function SiteHeader({
           </span>
         </button>
         <AuthControls
-          ref={authControlsRef}
           githubConfigured={oauth.github}
           googleConfigured={oauth.google}
           onSignOutRequest={account.requestSignOut}
@@ -199,51 +193,43 @@ export function SiteHeader({
               >
                 Close account
               </button>
-              {!library.sessionPending ? (
-                <button
-                  type="button"
-                  className="header-menu__item header-menu__item--auth"
-                  onClick={() => {
-                    closeMenu();
-                    void account.requestSignOut();
-                  }}
-                >
-                  Log out
-                </button>
-              ) : null}
             </>
           ) : (
-            <>
-              <button
-                type="button"
-                className="header-menu__item"
-                onClick={() => {
-                  closeMenu();
-                  account.setShowClearBrowserPrompt(true);
-                }}
-              >
-                Clear data
-              </button>
-              {!library.sessionPending ? (
-                <button
-                  type="button"
-                  className="header-menu__item header-menu__item--auth"
-                  disabled={!anyProvider}
-                  title={
-                    anyProvider
-                      ? undefined
-                      : "Add GitHub or Google OAuth credentials to .env.local"
-                  }
-                  onClick={() => {
-                    closeMenu();
-                    authControlsRef.current?.openLogin();
-                  }}
-                >
-                  Log in
-                </button>
-              ) : null}
-            </>
+            <button
+              type="button"
+              className="header-menu__item"
+              onClick={() => {
+                closeMenu();
+                account.setShowClearBrowserPrompt(true);
+              }}
+            >
+              Clear data
+            </button>
           )}
+          <button
+            type="button"
+            className="header-menu__item header-menu__item--doc"
+            aria-pressed={chrome.showInfo}
+            onClick={() => {
+              closeMenu();
+              if (chrome.showInfo) chrome.closeInfo();
+              else chrome.openInfo();
+            }}
+          >
+            About
+          </button>
+          <button
+            type="button"
+            className="header-menu__item header-menu__item--doc"
+            aria-pressed={chrome.showLegal}
+            onClick={() => {
+              closeMenu();
+              if (chrome.showLegal) chrome.closeLegal();
+              else chrome.openLegal();
+            }}
+          >
+            Legal
+          </button>
         </div>
         <input
           ref={importInputRef}

@@ -93,8 +93,10 @@ export function AppShell({ oauth }: AppShellProps) {
         style={
           {
             // Unit must live in the custom property; `var(--n)fr` is invalid CSS.
-            "--panels-reader-fr": `${panelSplit.readerFr}fr`,
-            "--panels-defs-fr": `${panelSplit.defsFr}fr`,
+            "--panels-reader-row-fr": `${panelSplit.compactReaderFr}fr`,
+            "--panels-defs-row-fr": `${panelSplit.compactDefsFr}fr`,
+            "--panels-defs-col-fr": `${panelSplit.wideDefsFr}fr`,
+            "--panels-reader-col-fr": `${panelSplit.wideReaderFr}fr`,
           } as CSSProperties
         }
       >

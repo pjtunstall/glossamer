@@ -354,8 +354,8 @@ body {
   color: var(--color-plum);
 }
 
-/* Compact layout defaults (wide / landscape). */
-.header-menu__item.header-menu__item--auth {
+/* Compact-only: Info / Legal live in the menu when the bar is tight. */
+.header-menu__item.header-menu__item--doc {
   display: none;
 }
 
@@ -363,10 +363,13 @@ body {
   display: grid;
   min-height: 0;
   height: 100%;
-  /* Landscape / wide: definition left, reader right */
-  grid-template-columns: minmax(16rem, 2fr) minmax(18rem, 3fr);
+  /* Landscape / wide: definition | splitter | reader. Column shares include the fr unit. */
+  grid-template-columns:
+    minmax(16rem, var(--panels-defs-col-fr, 40fr))
+    auto
+    minmax(18rem, var(--panels-reader-col-fr, 60fr));
   grid-template-rows: minmax(0, 1fr);
-  grid-template-areas: "definition reader";
+  grid-template-areas: "definition splitter reader";
   animation: panels-in 520ms var(--ease-out) both;
 }
 
@@ -381,7 +384,7 @@ body {
 
 .panel--definition {
   grid-area: definition;
-  border-inline-end: 1px solid var(--color-border);
+  border-inline-end: none;
   background: color-mix(in oklch, var(--color-bg-panel) 70%, transparent);
 }
 
@@ -400,41 +403,94 @@ body {
   display: none;
 }
 
-/* Only shown in the compact stacked layout below. */
 .panel-splitter {
-  display: none;
-}
-
-html.is-panel-splitting {
-  cursor: row-resize;
+  display: flex;
+  grid-area: splitter;
+  align-items: center;
+  justify-content: center;
+  inline-size: 0.75rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--color-border);
+  background: color-mix(in oklch, var(--color-bg-panel) 70%, transparent);
+  color: var(--color-text-muted);
+  cursor: col-resize;
+  touch-action: none;
   user-select: none;
 }
 
-html.is-panel-splitting * {
+.panel-splitter:hover,
+.panel-splitter:focus-visible {
+  color: var(--color-plum);
+}
+
+.panel-splitter:focus-visible {
+  outline-offset: -2px;
+}
+
+.panel-splitter__grip {
+  display: block;
+  inline-size: 0.2rem;
+  block-size: 2.25rem;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.55;
+}
+
+.panel-splitter:hover .panel-splitter__grip,
+.panel-splitter:focus-visible .panel-splitter__grip {
+  opacity: 0.9;
+}
+
+html.is-panel-splitting-row,
+html.is-panel-splitting-col {
+  user-select: none;
+}
+
+html.is-panel-splitting-row {
+  cursor: row-resize;
+}
+
+html.is-panel-splitting-col {
+  cursor: col-resize;
+}
+
+html.is-panel-splitting-row * {
   cursor: row-resize !important;
   user-select: none !important;
 }
 
+html.is-panel-splitting-col * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
 /*
- * Compact layout: portrait OR narrow — stacked panels, defs toggle, auth in menu.
+ * Compact layout: portrait OR narrow — stacked panels, defs toggle,
+ * auth on the bar, Info / Legal in the menu.
  * var() is invalid in @media; keep max-width in sync with --compact-max-width.
  */
 @media (orientation: portrait), (max-width: 36rem) {
-  .auth-controls {
+  .header-info--doc {
     display: none;
   }
 
-  .header-menu__item.header-menu__item--auth {
+  .auth-controls__name {
+    display: none;
+  }
+
+  .header-menu__item.header-menu__item--doc {
     display: block;
   }
 
   .panels {
     grid-template-columns: 1fr;
-    /* Reader on top; definitions below when open. Shares come from --panels-*-fr (include the fr unit). */
+    /* Reader on top; definitions below when open. Row shares include the fr unit. */
     grid-template-rows:
-      minmax(0, var(--panels-reader-fr, 60fr))
+      minmax(0, var(--panels-reader-row-fr, 60fr))
       auto
-      minmax(0, var(--panels-defs-fr, 40fr));
+      minmax(0, var(--panels-defs-row-fr, 40fr));
     grid-template-areas:
       "reader"
       "splitter"
@@ -457,43 +513,16 @@ html.is-panel-splitting * {
   }
 
   .panel-splitter {
-    display: flex;
-    grid-area: splitter;
-    align-items: center;
-    justify-content: center;
+    inline-size: auto;
     block-size: 0.75rem;
-    margin-block: 0;
-    padding: 0;
-    border: 0;
+    border-inline-start: none;
     border-block-start: 1px solid var(--color-border);
-    background: color-mix(in oklch, var(--color-bg-panel) 70%, transparent);
-    color: var(--color-text-muted);
     cursor: row-resize;
-    touch-action: none;
-    user-select: none;
-  }
-
-  .panel-splitter:hover,
-  .panel-splitter:focus-visible {
-    color: var(--color-plum);
-  }
-
-  .panel-splitter:focus-visible {
-    outline-offset: -2px;
   }
 
   .panel-splitter__grip {
-    display: block;
     inline-size: 2.25rem;
     block-size: 0.2rem;
-    border-radius: 999px;
-    background: currentColor;
-    opacity: 0.55;
-  }
-
-  .panel-splitter:hover .panel-splitter__grip,
-  .panel-splitter:focus-visible .panel-splitter__grip {
-    opacity: 0.9;
   }
 
   .panel-defs__toolbar {

@@ -1,15 +1,35 @@
 "use client";
 
-import { useState } from "react";
+import { COMPACT_LAYOUT_MQ } from "@/lib/panelSplit";
+import { useLayoutEffect, useState } from "react";
 
 /** Panels that cover the reader or the definitions column. */
 export function useChrome() {
   const [showInfo, setShowInfo] = useState(false);
   const [showLegal, setShowLegal] = useState(false);
-  /** Compact layout only: definitions drawer open. Wide landscape always shows both panels. */
+  /**
+   * Compact layout only: definitions drawer open. Wide landscape always shows
+   * both panels (CSS ignores this flag). Entering compact from wide opens the
+   * drawer so the panel switches to the bottom stack instead of disappearing.
+   * Initial load already in compact stays closed for reading space.
+   */
   const [defsOpen, setDefsOpen] = useState(false);
   /** Header search: show the word lookup form in the definitions panel. */
   const [showWordSearch, setShowWordSearch] = useState(false);
+
+  useLayoutEffect(() => {
+    const mq = window.matchMedia(COMPACT_LAYOUT_MQ);
+    let wasCompact = mq.matches;
+    function onChange() {
+      const nowCompact = mq.matches;
+      if (nowCompact && !wasCompact) {
+        setDefsOpen(true);
+      }
+      wasCompact = nowCompact;
+    }
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   const showOverlay = showInfo || showLegal;
 

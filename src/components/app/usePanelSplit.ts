@@ -1,19 +1,27 @@
 "use client";
 
 import {
-  DEFAULT_READER_SHARE,
+  DEFAULT_COMPACT_READER_SHARE,
+  DEFAULT_WIDE_DEFS_SHARE,
+  clampDefsShare,
   clampReaderShare,
+  readStoredDefsShare,
   readStoredReaderShare,
+  writeStoredDefsShare,
   writeStoredReaderShare,
 } from "@/lib/panelSplit";
 import { useLayoutEffect, useState } from "react";
 
-/** Remembered compact-layout height share between reader and definitions. */
+/** Remembered panel shares for compact (height) and wide (width) layouts. */
 export function usePanelSplit() {
-  const [readerShare, setReaderShareState] = useState(DEFAULT_READER_SHARE);
+  const [readerShare, setReaderShareState] = useState(
+    DEFAULT_COMPACT_READER_SHARE,
+  );
+  const [defsShare, setDefsShareState] = useState(DEFAULT_WIDE_DEFS_SHARE);
 
   useLayoutEffect(() => {
     setReaderShareState(readStoredReaderShare());
+    setDefsShareState(readStoredDefsShare());
   }, []);
 
   function setReaderShare(share: number) {
@@ -26,15 +34,32 @@ export function usePanelSplit() {
     writeStoredReaderShare(next);
   }
 
-  const readerFr = Math.round(readerShare * 100);
-  const defsFr = 100 - readerFr;
+  function setDefsShare(share: number) {
+    setDefsShareState(clampDefsShare(share));
+  }
+
+  function commitDefsShare(share: number) {
+    const next = clampDefsShare(share);
+    setDefsShareState(next);
+    writeStoredDefsShare(next);
+  }
+
+  const compactReaderFr = Math.round(readerShare * 100);
+  const compactDefsFr = 100 - compactReaderFr;
+  const wideDefsFr = Math.round(defsShare * 100);
+  const wideReaderFr = 100 - wideDefsFr;
 
   return {
     readerShare,
-    readerFr,
-    defsFr,
+    defsShare,
+    compactReaderFr,
+    compactDefsFr,
+    wideDefsFr,
+    wideReaderFr,
     setReaderShare,
     commitReaderShare,
+    setDefsShare,
+    commitDefsShare,
   };
 }
 
