@@ -1,6 +1,12 @@
 "use client";
 
 import { ReaderPage } from "@/components/ReaderPage";
+import {
+  PageFirstIcon,
+  PageLastIcon,
+  PageNextIcon,
+  PagePrevIcon,
+} from "./icons";
 import { InfoNotice, LegalNotice } from "./ReaderNotices";
 import { TextForm } from "./TextForm";
 import { TextSwitcher } from "./TextSwitcher";
@@ -73,53 +79,75 @@ export function ReaderColumn({
                   library.setShowForm(false);
                 }}
               />
-              <button
-                type="button"
-                className="btn btn--quiet"
-                onClick={library.startNewText}
-              >
-                New text
-              </button>
-              {reading ? (
+              <div className="reader-toolbar__text-actions">
                 <button
                   type="button"
                   className="btn btn--quiet"
-                  onClick={() => library.setShowRemoveTextPrompt(true)}
+                  onClick={library.startNewText}
                 >
-                  Remove text
+                  New text
                 </button>
-              ) : null}
+                {reading ? (
+                  <button
+                    type="button"
+                    className="btn btn--quiet"
+                    onClick={() => library.setShowRemoveTextPrompt(true)}
+                  >
+                    Remove text
+                  </button>
+                ) : null}
+              </div>
             </>
           ) : null}
           {reading && library.pages.length > 1 ? (
             <div className="reader-pager">
-              {library.pageIndex > 0 ? (
-                <button
-                  type="button"
-                  className="btn btn--ghost"
-                  onClick={() =>
-                    library.setPageIndex((index) => Math.max(0, index - 1))
-                  }
-                >
-                  Previous
-                </button>
-              ) : null}
+              <button
+                type="button"
+                className="btn btn--ghost reader-pager__btn"
+                aria-label="First page"
+                disabled={library.pageIndex === 0}
+                onClick={() => library.setPageIndex(0)}
+              >
+                <PageFirstIcon />
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost reader-pager__btn"
+                aria-label="Previous page"
+                disabled={library.pageIndex === 0}
+                onClick={() =>
+                  library.setPageIndex((index) => Math.max(0, index - 1))
+                }
+              >
+                <PagePrevIcon />
+              </button>
               <span className="reader-meta">
                 Page {library.pageIndex + 1} of {library.pages.length}
               </span>
-              {library.pageIndex < library.pages.length - 1 ? (
-                <button
-                  type="button"
-                  className="btn btn--ghost"
-                  onClick={() =>
-                    library.setPageIndex((index) =>
-                      Math.min(library.pages.length - 1, index + 1),
-                    )
-                  }
-                >
-                  Next
-                </button>
-              ) : null}
+              <button
+                type="button"
+                className="btn btn--ghost reader-pager__btn"
+                aria-label="Next page"
+                disabled={library.pageIndex >= library.pages.length - 1}
+                onClick={() =>
+                  library.setPageIndex((index) =>
+                    Math.min(library.pages.length - 1, index + 1),
+                  )
+                }
+              >
+                <PageNextIcon />
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost reader-pager__btn"
+                aria-label="Last page"
+                disabled={library.pageIndex >= library.pages.length - 1}
+                onClick={() =>
+                  library.setPageIndex(library.pages.length - 1)
+                }
+              >
+                <PageLastIcon />
+              </button>
             </div>
           ) : null}
         </div>

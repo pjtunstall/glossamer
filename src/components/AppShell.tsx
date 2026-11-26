@@ -92,8 +92,9 @@ export function AppShell({ oauth }: AppShellProps) {
         className={defsVisible ? "panels" : "panels panels--defs-closed"}
         style={
           {
-            "--panels-reader-fr": panelSplit.readerFr,
-            "--panels-defs-fr": panelSplit.defsFr,
+            // Unit must live in the custom property; `var(--n)fr` is invalid CSS.
+            "--panels-reader-fr": `${panelSplit.readerFr}fr`,
+            "--panels-defs-fr": `${panelSplit.defsFr}fr`,
           } as CSSProperties
         }
       >

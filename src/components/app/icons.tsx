@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 export function BookIcon() {
   return (
     <svg
@@ -7,7 +9,7 @@ export function BookIcon() {
       height="12"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.35"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -28,7 +30,7 @@ export function SearchIcon() {
       height="12"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.35"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -51,5 +53,58 @@ export function ChevronIcon() {
         d="M3.5 5.5 8 10l4.5-4.5"
       />
     </svg>
+  );
+}
+
+function PagerGlyph({ children }: { children: ReactNode }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="14"
+      height="14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  );
+}
+
+export function PageFirstIcon() {
+  return (
+    <PagerGlyph>
+      <path d="M4.5 3.5v9" />
+      <path d="M12 3.5 7.5 8 12 12.5" />
+    </PagerGlyph>
+  );
+}
+
+export function PagePrevIcon() {
+  return (
+    <PagerGlyph>
+      <path d="M10 3.5 5.5 8 10 12.5" />
+    </PagerGlyph>
+  );
+}
+
+export function PageNextIcon() {
+  return (
+    <PagerGlyph>
+      <path d="M6 3.5 10.5 8 6 12.5" />
+    </PagerGlyph>
+  );
+}
+
+export function PageLastIcon() {
+  return (
+    <PagerGlyph>
+      <path d="M11.5 3.5v9" />
+      <path d="M4 3.5 8.5 8 4 12.5" />
+    </PagerGlyph>
   );
 }

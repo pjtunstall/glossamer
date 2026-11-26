@@ -5,6 +5,9 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  // Hide the floating cache/static badge; CSP also strips its styles in dev.
+  // Compile and runtime errors still surface.
+  devIndicators: false,
   async headers() {
     return [
       {
