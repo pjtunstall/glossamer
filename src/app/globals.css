@@ -472,12 +472,30 @@ html.is-panel-splitting-col * {
  * var() is invalid in @media; keep max-width in sync with --compact-max-width.
  */
 @media (orientation: portrait), (max-width: 36rem) {
+  .site-header {
+    gap: 0.5rem;
+  }
+
+  .header-actions {
+    gap: 0.25rem;
+  }
+
   .header-info--doc {
     display: none;
   }
 
+  .auth-controls {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+
   .auth-controls__name {
     display: none;
+  }
+
+  .auth-controls .btn {
+    white-space: nowrap;
+    padding-inline: 0.65rem;
   }
 
   .header-menu__item.header-menu__item--doc {
