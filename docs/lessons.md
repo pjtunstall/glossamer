@@ -1,6 +1,6 @@
 # Lessons
 
-Drawn from the reviews under `docs/reviews`: correctness, security, React, style, and the later independent pass. The same kind of mistake often showed up in more than one place. Each point below is that kind, with the instances folded together. A linked term is defined in the [glossary](#glossary).
+Drawn from the reviews under `docs/reviews`: correctness, security, React, style, and the later independent pass by Fable.
 
 ## Contents
 
