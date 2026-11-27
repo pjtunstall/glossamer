@@ -115,7 +115,7 @@ export function useLookup({
       surface: string;
       sentence: string;
       lemma: string | null;
-      status: "found" | "not_found";
+      status: "found";
       chain?: string[];
     },
   ): Promise<string[]> {
@@ -125,7 +125,7 @@ export function useLookup({
         setStorageNote(saved.error.message);
         return [];
       }
-      if (input.status === "found" && input.lemma) {
+      if (input.lemma) {
         const context = await addContextIfNew(scope.db, {
           language: input.language,
           lemma: input.lemma,
@@ -164,7 +164,7 @@ export function useLookup({
       displaySurface?: string;
     },
   ): Promise<void> {
-    if (input.result.status === "error") {
+    if (input.result.status !== "found") {
       if (!lookupIsCurrent(request)) return;
       setLookupLoading(false);
       setLookup(
@@ -182,11 +182,8 @@ export function useLookup({
         surface: input.surface,
         sentence: input.sentence,
         lemma: input.result.lemma,
-        status: input.result.status === "found" ? "found" : "not_found",
-        chain:
-          input.result.status === "found"
-            ? input.result.opened.map((entry) => entry.word)
-            : undefined,
+        status: "found",
+        chain: input.result.opened.map((entry) => entry.word),
       });
     }
     if (!lookupIsCurrent(request)) return;

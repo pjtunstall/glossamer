@@ -136,13 +136,8 @@ Wiktionary content is CC BY-SA. Whenever a definition is shown in the definition
 ## After the MVP
 
 - Highlight all forms of the latest lemma: build a set of single-word forms from the lemma's entry, tokenise each page on demand, and mark matches on the current page. Nothing is stored.
-- Highlight the last few lemmas with decreasing emphasis (use styled spans if font weight is used as part of this emphasis, since the CSS Custom Highlight API can't set font weight).
+- Highlight the last few lemmas with decreasing emphasis (use styled spans if font weight is used as part of this emphasis, since the CSS Custom Highlight API can't set font weight). [In retrospect, I think this would look too fiddly. I think it's better UI to show clearly whether an item is highlighted or not.]
 - At click time, check an IndexedDB index of inflected forms to avoid a network request for forms of lemmas already saved.
 - Deleting history, and keeping several devices continuously in sync.
 - If pages of word spans prove too slow, find the clicked word from the click position instead.
 - If Wiktapi proves slow or unreliable: a shared definitions table in Neon, or self-hosting Wiktapi.
-
-## Open questions
-
-- Wiktapi’s hosted instance has no published rate limit; Glossamer caps outbound calls at `WIKTAPI_RATE_PER_MINUTE` (with `WIKTAPI_RATE_BURST`). Revisit if Alex publishes official limits, or if self-hosting is needed.
-- What do real Wiktapi responses look like in the other languages we want to support, especially the forms list of lemmas, whose tags look inconsistent for Old English? (`form_of` and `alt_of` name the lemmas; checked for Spanish _dichas_ and Old English _biworpen_.) Inspect them (and measure a typical entry's size, to confirm `DEFINITIONS_MAX_MB`) before finalising the lookup steps and the forms list.
