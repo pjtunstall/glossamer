@@ -212,9 +212,19 @@ body {
   border-radius: 999px;
 }
 
+.header-info:hover,
+.header-info:focus-visible {
+  background: color-mix(in oklch, var(--color-gold) 55%, transparent);
+}
+
 .header-info[aria-pressed="true"] {
   color: var(--color-plum);
   background: color-mix(in oklch, var(--color-fawn) 55%, transparent);
+}
+
+.header-info[aria-pressed="true"]:hover,
+.header-info[aria-pressed="true"]:focus-visible {
+  background: color-mix(in oklch, var(--color-gold) 55%, transparent);
 }
 
 .header-info__glyph {
@@ -256,22 +266,66 @@ body {
   border-radius: 0.35rem;
 }
 
+.header-menu__trigger:hover,
+.header-menu__trigger:focus-visible {
+  background: color-mix(in oklch, var(--color-gold) 55%, transparent);
+}
+
 .header-menu__trigger[aria-expanded="true"] {
   background: color-mix(in oklch, var(--color-fawn) 55%, transparent);
   color: var(--color-plum);
 }
 
+.header-menu__trigger[aria-expanded="true"]:hover,
+.header-menu__trigger[aria-expanded="true"]:focus-visible {
+  background: color-mix(in oklch, var(--color-gold) 55%, transparent);
+}
+
+/* Three bars share one center so they can rotate into a cross. */
 .header-menu__icon {
-  display: grid;
-  gap: 0.28rem;
+  position: relative;
+  display: block;
   width: 1.15rem;
+  height: 0.9rem;
 }
 
 .header-menu__icon span {
-  display: block;
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 100%;
   height: 2.5px;
   border-radius: 1px;
   background: currentColor;
+  transform: translateY(-50%);
+}
+
+.header-menu__icon span:nth-child(1) {
+  transform: translateY(calc(-50% - 0.32rem));
+}
+
+.header-menu__icon span:nth-child(3) {
+  transform: translateY(calc(-50% + 0.32rem));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .header-menu__icon span {
+    transition:
+      transform 180ms var(--ease-out),
+      opacity 150ms var(--ease-out);
+  }
+}
+
+.header-menu__trigger[aria-expanded="true"] .header-menu__icon span:nth-child(1) {
+  transform: translateY(-50%) rotate(45deg);
+}
+
+.header-menu__trigger[aria-expanded="true"] .header-menu__icon span:nth-child(2) {
+  opacity: 0;
+}
+
+.header-menu__trigger[aria-expanded="true"] .header-menu__icon span:nth-child(3) {
+  transform: translateY(-50%) rotate(-45deg);
 }
 
 .header-menu {

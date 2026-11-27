@@ -125,7 +125,7 @@ export function SiteHeader({
           popoverTarget={menuId}
           aria-expanded={menuOpen}
           aria-controls={menuId}
-          aria-label="Open menu"
+          aria-label={menuOpen ? "Close menu" : "Open menu"}
         >
           <span className="header-menu__icon" aria-hidden="true">
             <span />
