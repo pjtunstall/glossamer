@@ -13,9 +13,14 @@ export type TextRow = {
   synced_at: string;
   /**
    * Local title differs from the server. Absent on old rows, which means false.
-   * Content is not edited in place.
+   * A synced body is not edited in place.
    */
   title_dirty?: boolean;
+  /**
+   * This unsynced row replaces a synced text. The old id's tombstone is pushed
+   * with this row in one server transaction, not as a separate delete.
+   */
+  replaces_id?: string;
   /** Server refused this row. It stays out of later sync batches. */
   sync_error?: LimitCode;
 };

@@ -135,8 +135,9 @@ describe("tombstones in one push", () => {
         contexts: [{ id: "" }],
         lookupUpdates: [{ id: "look" }],
         titleUpdates: [{ id: "title" }],
+        textReplacements: [{ oldId: "old-text", text: { id: "new-text" } }],
       }),
-    ).toEqual(["del", "text", "look", "title"]);
+    ).toEqual(["del", "text", "look", "title", "old-text", "new-text"]);
   });
 });
 

@@ -15,7 +15,14 @@ import {
   libraryTabId,
   type LibrarySignal,
 } from "@/lib/db/tabSignal";
-import { deleteText, listTexts, saveText, truncateTitle } from "@/lib/db/texts";
+import { textEditKind } from "@/lib/db/textEdit";
+import {
+  deleteText,
+  listTexts,
+  replaceText,
+  saveText,
+  truncateTitle,
+} from "@/lib/db/texts";
 import type { TextRow } from "@/lib/db/types";
 import { textTooLongMessage } from "@/lib/limitMessages";
 import { clearDefineCache } from "@/lib/lookup/fetchDefine";
@@ -77,6 +84,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const [loginGuestCounts, setLoginGuestCounts] =
     useState<GuestDataCounts | null>(null);
   const [showRemoveTextPrompt, setShowRemoveTextPrompt] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   useLayoutEffect(() => {
     activeIdRef.current = activeId;
@@ -191,16 +199,54 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   }
 
   function startNewText() {
+    setEditingId(null);
     draft.resetDraft();
     chrome.closeReaderNotices();
     chrome.setShowWordSearch(false);
     setShowForm(true);
   }
 
+  function startEditText() {
+    if (!activeText) return;
+    draft.beginEdit(activeText);
+    setEditingId(activeText.id);
+    chrome.closeReaderNotices();
+    chrome.setShowWordSearch(false);
+    setShowForm(true);
+  }
+
   function cancelDraft() {
+    setEditingId(null);
     setShowForm(false);
     draft.setLanguageQuery("");
     draft.setFormError(null);
+  }
+
+  function finishSavedText(stored: TextRow, scopeUserId: string | null) {
+    editPreferences({
+      language: stored.language,
+      languageLabel: stored.languageLabel,
+    });
+    setTexts((current) => {
+      const without = current.filter(
+        (row) => row.id !== stored.id && row.id !== stored.replaces_id,
+      );
+      return [...without, stored];
+    });
+    setActiveId(stored.id);
+    setPageIndex(0);
+    setEditingId(null);
+    chrome.closeReaderNotices();
+    setShowForm(false);
+    draft.resetDraft();
+    if (
+      scopeUserId &&
+      getActiveUserId() === scopeUserId &&
+      syncAcceptsNewWork()
+    ) {
+      return performSync(true);
+    }
+    return Promise.resolve();
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -214,9 +260,78 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
       return;
     }
 
+    const title = truncateTitle(draft.draftTitle.trim());
+    const original = editingId
+      ? texts.find((row) => row.id === editingId)
+      : undefined;
+    if (editingId && !original) {
+      draft.setFormError("That text is no longer on this device.");
+      return;
+    }
+
+    const scope = captureScope();
+
+    if (original) {
+      const kind = textEditKind(original, {
+        title,
+        language: draft.draftLanguage,
+        languageLabel: draft.draftLanguageLabel,
+        content,
+      });
+      if (kind === "noop") {
+        setEditingId(null);
+        setShowForm(false);
+        draft.resetDraft();
+        return;
+      }
+
+      if (kind === "replace") {
+        try {
+          const result = await replaceText(scope.db, original.id, {
+            title,
+            language: draft.draftLanguage,
+            languageLabel: draft.draftLanguageLabel,
+            content,
+          });
+          if (!result.ok) {
+            draft.setFormError(result.error.message);
+            return;
+          }
+          announceLibraryChange(scope.userId);
+          await finishSavedText(result.text, scope.userId);
+        } catch {
+          draft.setFormError("Could not save the text in this browser.");
+        }
+        return;
+      }
+
+      const next: TextRow = {
+        ...original,
+        title,
+        language: draft.draftLanguage,
+        languageLabel: draft.draftLanguageLabel,
+        content,
+        synced_at: kind === "title" ? original.synced_at : "",
+        title_dirty: kind === "title" && Boolean(original.synced_at),
+      };
+      if (kind === "inplace" || !original.synced_at) delete next.sync_error;
+      try {
+        const result = await saveText(scope.db, next);
+        if (!result.ok) {
+          draft.setFormError(result.error.message);
+          return;
+        }
+        announceLibraryChange(scope.userId);
+        await finishSavedText(result.text, scope.userId);
+      } catch {
+        draft.setFormError("Could not save the text in this browser.");
+      }
+      return;
+    }
+
     const saved: TextRow = {
       id: crypto.randomUUID(),
-      title: truncateTitle(draft.draftTitle.trim()),
+      title,
       language: draft.draftLanguage,
       languageLabel: draft.draftLanguageLabel,
       content,
@@ -224,37 +339,16 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
       synced_at: "",
     };
 
-    const scope = captureScope();
-    let stored = saved;
     try {
       const result = await saveText(scope.db, saved);
       if (!result.ok) {
         draft.setFormError(result.error.message);
         return;
       }
-      stored = result.text;
       announceLibraryChange(scope.userId);
+      await finishSavedText(result.text, scope.userId);
     } catch {
       draft.setFormError("Could not save the text in this browser.");
-      return;
-    }
-
-    editPreferences({
-      language: draft.draftLanguage,
-      languageLabel: draft.draftLanguageLabel,
-    });
-    setTexts((current) => [...current, stored]);
-    setActiveId(stored.id);
-    chrome.closeReaderNotices();
-    setShowForm(false);
-    draft.resetDraft();
-
-    if (
-      scope.userId &&
-      getActiveUserId() === scope.userId &&
-      syncAcceptsNewWork()
-    ) {
-      await performSync(true);
     }
   }
 
@@ -448,6 +542,8 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     showRemoveTextPrompt,
     setShowRemoveTextPrompt,
     startNewText,
+    startEditText,
+    editingId,
     cancelDraft,
     confirmRemoveActiveText,
     handleSubmit,

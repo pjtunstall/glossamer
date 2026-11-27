@@ -10,6 +10,7 @@ import {
   listUnsyncedContexts,
   listUnsyncedDeletions,
   listUnsyncedLookups,
+  listTextReplacements,
   listUnsyncedTexts,
   markContextsSynced,
   markDeletionsSynced,
@@ -130,10 +131,11 @@ async function pushBatch(
   db: GlossamerDB,
   prefs: LocalPreferences | null,
 ): Promise<PushBatchResult | null> {
-  const [texts, lookups, contexts] = await Promise.all([
+  const [texts, lookups, contexts, replacements] = await Promise.all([
     listUnsyncedTexts(db),
     listUnsyncedLookups(db),
     listUnsyncedContexts(db),
+    listTextReplacements(db),
   ]);
 
   const [deletionRows, titleRows, lookupUpdateRows] = await Promise.all([
@@ -191,6 +193,22 @@ async function pushBatch(
       sentence: row.sentence,
       createdAt: toIso(row.created_at),
     })),
+    textReplacements: replacements.flatMap((row) => {
+      if (!row.replaces_id) return [];
+      return [
+        {
+          oldId: row.replaces_id,
+          text: {
+            id: row.id,
+            title: row.title,
+            language: row.language,
+            languageLabel: row.languageLabel,
+            content: row.content,
+            createdAt: toIso(row.created_at),
+          },
+        },
+      ];
+    }),
   };
 
   let response: Response;
@@ -503,7 +521,8 @@ export async function runAccountSync(
         (await listUnsyncedContexts(db, 1)).length +
         (await listUnsyncedDeletions(db, 1)).length +
         (await listTitleUpdates(db, 1)).length +
-        (await listLookupUpdates(db, 1)).length;
+        (await listLookupUpdates(db, 1)).length +
+        (await listTextReplacements(db, 1)).length;
       if (!syncRoundContinues(progressed, stillPending)) break;
       more = round === 19;
     }

@@ -24,6 +24,7 @@ import {
   syncDeleteRequest,
   tombstoneIdsForPush,
 } from "@/lib/sync/protocol";
+import { replacementQuota } from "@/lib/sync/textReplace";
 import type {
   PreferencePushStatus,
   SyncContextPayload,
@@ -35,6 +36,7 @@ import type {
   SyncPushResponse,
   SyncRejection,
   SyncTextPayload,
+  SyncTextReplacement,
 } from "@/lib/sync/types";
 import {
   clampLanguage,
@@ -68,6 +70,188 @@ function asPrefs(
     highlighting: row.highlighting,
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+class TextReplaceRefusal extends Error {
+  readonly rejection: SyncRejection;
+
+  constructor(rejection: SyncRejection) {
+    super(rejection.message);
+    this.name = "TextReplaceRefusal";
+    this.rejection = rejection;
+  }
+}
+
+function asReplaceRefusal(error: unknown): SyncRejection | null {
+  if (error instanceof TextReplaceRefusal) return error.rejection;
+  if (error && typeof error === "object" && "cause" in error) {
+    return asReplaceRefusal((error as { cause: unknown }).cause);
+  }
+  return null;
+}
+
+/** Tombstone `oldId` and insert the new text, or roll both back. */
+async function applyTextReplacement(
+  db: ReturnType<typeof getSql>,
+  userId: string,
+  syncedAt: Date,
+  item: SyncTextReplacement | undefined,
+): Promise<
+  | { ok: true; oldId: string; newId: string }
+  | { ok: false; rejection: SyncRejection }
+> {
+  const oldId = typeof item?.oldId === "string" ? item.oldId : "";
+  const raw = item?.text;
+  const normalised = normalizeTextFields({
+    id: raw?.id,
+    title: raw?.title,
+    language: raw?.language,
+    languageLabel: raw?.languageLabel,
+    content: raw?.content,
+  });
+  const rejectId = normalised.ok
+    ? normalised.value.id
+    : typeof raw?.id === "string"
+      ? raw.id
+      : "";
+  if (!normalised.ok) {
+    return {
+      ok: false,
+      rejection: {
+        kind: "text",
+        id: rejectId,
+        code: normalised.error.code,
+        message: normalised.error.message,
+      },
+    };
+  }
+  if (!isValidId(oldId) || oldId === normalised.value.id) {
+    return {
+      ok: false,
+      rejection: {
+        kind: "text",
+        id: normalised.value.id,
+        code: "invalid_text",
+        message: "That text could not be saved.",
+      },
+    };
+  }
+  const createdAt = new Date(raw?.createdAt ?? "");
+  if (Number.isNaN(createdAt.getTime())) {
+    return {
+      ok: false,
+      rejection: {
+        kind: "text",
+        id: normalised.value.id,
+        code: "invalid_text",
+        message: "That text could not be saved.",
+      },
+    };
+  }
+
+  try {
+    await db.transaction(async (tx) => {
+      const rows = await tx
+        .select({
+          id: texts.id,
+          title: texts.title,
+          language: texts.language,
+          languageLabel: texts.languageLabel,
+          content: texts.content,
+        })
+        .from(texts)
+        .where(eq(texts.userId, userId));
+      let usedBytes = 0;
+      let oldRow: (typeof rows)[number] | undefined;
+      let newRow: (typeof rows)[number] | undefined;
+      for (const row of rows) {
+        usedBytes += estimateTextBytes(row);
+        if (row.id === oldId) oldRow = row;
+        if (row.id === normalised.value.id) newRow = row;
+      }
+      if (newRow && !sameTextInsert(newRow, normalised.value)) {
+        throw new TextReplaceRefusal({
+          kind: "text",
+          id: normalised.value.id,
+          code: "conflict",
+          message: conflictMessage(),
+        });
+      }
+      if (!newRow) {
+        const quota = replacementQuota({
+          usedBytes,
+          oldBytes: oldRow ? estimateTextBytes(oldRow) : 0,
+          oldPresent: Boolean(oldRow),
+          newBytes: estimateTextBytes(normalised.value),
+          newPresent: false,
+        });
+        if (quota) {
+          throw new TextReplaceRefusal({
+            kind: "text",
+            id: normalised.value.id,
+            code: quota.code,
+            message: quota.message,
+          });
+        }
+      }
+      await tx
+        .delete(texts)
+        .where(and(eq(texts.userId, userId), eq(texts.id, oldId)));
+      await tx
+        .insert(deletions)
+        .values({ userId, kind: "text", id: oldId, deletedAt: syncedAt })
+        .onConflictDoNothing();
+      if (!newRow) {
+        await tx.insert(texts).values({
+          id: normalised.value.id,
+          userId,
+          title: normalised.value.title,
+          language: normalised.value.language,
+          languageLabel: normalised.value.languageLabel,
+          content: normalised.value.content,
+          createdAt,
+          syncedAt,
+        });
+      }
+      const [stored] = await tx
+        .select({
+          language: texts.language,
+          languageLabel: texts.languageLabel,
+          content: texts.content,
+        })
+        .from(texts)
+        .where(
+          and(eq(texts.userId, userId), eq(texts.id, normalised.value.id)),
+        )
+        .limit(1);
+      if (!stored || !sameTextInsert(stored, normalised.value)) {
+        throw new TextReplaceRefusal({
+          kind: "text",
+          id: normalised.value.id,
+          code: "conflict",
+          message: conflictMessage(),
+        });
+      }
+    });
+  } catch (error) {
+    const refusal = asReplaceRefusal(error);
+    if (refusal) return { ok: false, rejection: refusal };
+    const failure = limitFailureFromDbError(error) ?? {
+      code: "db_constraint" as const,
+      message: dbConstraintMessage(),
+    };
+    return {
+      ok: false,
+      rejection: {
+        kind: "text",
+        id: normalised.value.id,
+        code: failure.code,
+        message: failure.message,
+      },
+    };
+  }
+
+  return { ok: true, oldId, newId: normalised.value.id };
 }
 
 async function existingTextBytes(userId: string): Promise<number> {
@@ -410,6 +594,14 @@ export async function POST(request: Request): Promise<Response> {
     contexts: [] as { droppedId: string; canonicalId: string }[],
   };
 
+  const replacementItems = (body.textReplacements ?? []).slice(0, SYNC_BATCH);
+  const replacementOldIds = new Set<string>();
+  const replacementNewIds = new Set<string>();
+  for (const item of replacementItems) {
+    if (isValidId(item?.oldId)) replacementOldIds.add(item.oldId);
+    if (isValidId(item?.text?.id)) replacementNewIds.add(item.text.id);
+  }
+
   for (const item of (body.deletions ?? []).slice(0, SYNC_BATCH)) {
     const kind = item?.kind;
     const id = typeof item?.id === "string" ? item.id : "";
@@ -419,6 +611,7 @@ export async function POST(request: Request): Promise<Response> {
     ) {
       continue;
     }
+    if (kind === "text" && replacementOldIds.has(id)) continue;
     const deletedAt = new Date(item?.deletedAt ?? "");
     const when = Number.isNaN(deletedAt.getTime()) ? syncedAt : deletedAt;
     if (kind === "text") {
@@ -441,6 +634,16 @@ export async function POST(request: Request): Promise<Response> {
     accepted.deletions.push({ kind, id });
   }
 
+  for (const item of replacementItems) {
+    const result = await applyTextReplacement(db, userId, syncedAt, item);
+    if (!result.ok) {
+      rejected.push(result.rejection);
+      continue;
+    }
+    accepted.texts.push(result.newId);
+    accepted.deletions.push({ kind: "text", id: result.oldId });
+  }
+
   const tombstoneIds = tombstoneIdsForPush({
     deletions: (body.deletions ?? []).slice(0, SYNC_BATCH),
     texts: (body.texts ?? []).slice(0, SYNC_BATCH),
@@ -448,6 +651,7 @@ export async function POST(request: Request): Promise<Response> {
     contexts: (body.contexts ?? []).slice(0, SYNC_BATCH),
     lookupUpdates: (body.lookupUpdates ?? []).slice(0, SYNC_BATCH),
     titleUpdates: (body.titleUpdates ?? []).slice(0, SYNC_BATCH),
+    textReplacements: replacementItems,
   });
   const tombstoneRows =
     tombstoneIds.length === 0
@@ -504,6 +708,8 @@ export async function POST(request: Request): Promise<Response> {
       });
       continue;
     }
+
+    if (replacementNewIds.has(normalised.value.id)) continue;
 
     if (insertAgainstTombstone(normalised.value.id, deadTexts) === "suppress") {
       suppressed.texts.push(normalised.value.id);

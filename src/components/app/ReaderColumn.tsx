@@ -2,10 +2,13 @@
 
 import { ReaderPage } from "@/components/ReaderPage";
 import {
+  BinIcon,
   PageFirstIcon,
   PageLastIcon,
   PageNextIcon,
   PagePrevIcon,
+  PenIcon,
+  PlusIcon,
 } from "./icons";
 import { InfoNotice, LegalNotice } from "./ReaderNotices";
 import { TextForm } from "./TextForm";
@@ -82,19 +85,31 @@ export function ReaderColumn({
               <div className="reader-toolbar__text-actions">
                 <button
                   type="button"
-                  className="btn btn--quiet"
+                  className="btn btn--quiet reader-toolbar__icon"
+                  aria-label="New text"
                   onClick={library.startNewText}
                 >
-                  New text
+                  <PlusIcon />
                 </button>
                 {reading ? (
-                  <button
-                    type="button"
-                    className="btn btn--quiet"
-                    onClick={() => library.setShowRemoveTextPrompt(true)}
-                  >
-                    Remove text
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn--quiet reader-toolbar__icon"
+                      aria-label="Edit text"
+                      onClick={library.startEditText}
+                    >
+                      <PenIcon />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--quiet reader-toolbar__icon"
+                      aria-label="Remove text"
+                      onClick={() => library.setShowRemoveTextPrompt(true)}
+                    >
+                      <BinIcon />
+                    </button>
+                  </>
                 ) : null}
               </div>
             </>
@@ -163,6 +178,7 @@ export function ReaderColumn({
             draft={library.draft}
             isLoggedIn={library.isLoggedIn}
             canCancel={Boolean(activeText)}
+            editing={library.editingId !== null}
             onSubmit={(event) => {
               void library.handleSubmit(event);
             }}

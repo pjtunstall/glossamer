@@ -93,6 +93,20 @@ export function useDraft({ initialPrefs, onLanguageCommitted }: UseDraftOptions)
     setFormError(null);
   }
 
+  function beginEdit(text: {
+    title: string;
+    language: string;
+    languageLabel: string;
+    content: string;
+  }) {
+    setDraftTitle(text.title);
+    setDraftLanguage(text.language);
+    setDraftLanguageLabel(text.languageLabel);
+    setDraftContent(text.content);
+    setLanguageQuery(text.languageLabel);
+    setFormError(null);
+  }
+
   return {
     draftTitle,
     setDraftTitle,
@@ -114,6 +128,7 @@ export function useDraft({ initialPrefs, onLanguageCommitted }: UseDraftOptions)
     chooseLanguage,
     handleLanguageKeyDown,
     resetDraft,
+    beginEdit,
     applyLanguage,
   };
 }

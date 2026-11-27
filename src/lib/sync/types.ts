@@ -67,6 +67,12 @@ export type SyncTitleUpdate = {
   title: string;
 };
 
+/** Delete `oldId` and insert `text` in one server transaction. */
+export type SyncTextReplacement = {
+  oldId: string;
+  text: SyncTextPayload;
+};
+
 export type SyncIdPage = {
   done: boolean;
   /** Last id on this page. The next request asks for ids after it. */
@@ -103,6 +109,11 @@ export type SyncPushRequest = {
   titleUpdates?: SyncTitleUpdate[];
   /** `not_found` → `found` for an id the server already has. */
   lookupUpdates?: SyncLookupUpdate[];
+  /**
+   * Synced body/language edit. The old id is tombstoned and the new text is
+   * inserted in one transaction.
+   */
+  textReplacements?: SyncTextReplacement[];
 };
 
 export type SyncRejection = {

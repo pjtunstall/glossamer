@@ -4,6 +4,7 @@ import type { GlossamerDB } from "./schema";
 import type { ContextRow, DeletionRow, LookupRow, TextRow } from "./types";
 import { contextKey } from "@/lib/sync/contextRules";
 import { rowsMissingLocally, tombstoneIdSet } from "@/lib/sync/protocol";
+import { heldReplacementIds } from "@/lib/sync/textReplace";
 import type { LimitCode } from "@/lib/limitMessages";
 
 function emptySyncedAt(value: string | undefined): boolean {
@@ -23,7 +24,20 @@ export async function listUnsyncedTexts(
   limit = SYNC_BATCH,
 ): Promise<TextRow[]> {
   const rows = await db.texts.toArray();
-  return rows.filter((row) => needsPush(row)).slice(0, limit);
+  return rows
+    .filter((row) => needsPush(row) && !row.replaces_id)
+    .slice(0, limit);
+}
+
+/** New texts that must be stored in the same server transaction as their old id. */
+export async function listTextReplacements(
+  db: GlossamerDB,
+  limit = SYNC_BATCH,
+): Promise<TextRow[]> {
+  const rows = await db.texts.toArray();
+  return rows
+    .filter((row) => needsPush(row) && Boolean(row.replaces_id))
+    .slice(0, limit);
 }
 
 export async function listUnsyncedLookups(
@@ -46,8 +60,18 @@ export async function listUnsyncedDeletions(
   db: GlossamerDB,
   limit = SYNC_BATCH,
 ): Promise<DeletionRow[]> {
-  const rows = await db.deletions.toArray();
-  return rows.filter((row) => emptySyncedAt(row.synced_at)).slice(0, limit);
+  const [rows, texts] = await Promise.all([
+    db.deletions.toArray(),
+    db.texts.toArray(),
+  ]);
+  const held = heldReplacementIds(texts);
+  return rows
+    .filter(
+      (row) =>
+        emptySyncedAt(row.synced_at) &&
+        !(row.kind === "text" && held.has(row.id)),
+    )
+    .slice(0, limit);
 }
 
 /** Synced misses that became hits. Not sent as inserts. */
@@ -71,7 +95,7 @@ export async function listTitleUpdates(
 
 /** True if this database has any rows not yet acknowledged by the server. */
 export async function hasUnsyncedRows(db: GlossamerDB): Promise<boolean> {
-  const [texts, lookups, contexts, deletions, titles, lookupUpdates] =
+  const [texts, lookups, contexts, deletions, titles, lookupUpdates, replacements] =
     await Promise.all([
       listUnsyncedTexts(db, 1),
       listUnsyncedLookups(db, 1),
@@ -79,6 +103,7 @@ export async function hasUnsyncedRows(db: GlossamerDB): Promise<boolean> {
       listUnsyncedDeletions(db, 1),
       listTitleUpdates(db, 1),
       listLookupUpdates(db, 1),
+      listTextReplacements(db, 1),
     ]);
   return (
     texts.length +
@@ -86,7 +111,8 @@ export async function hasUnsyncedRows(db: GlossamerDB): Promise<boolean> {
       contexts.length +
       deletions.length +
       titles.length +
-      lookupUpdates.length >
+      lookupUpdates.length +
+      replacements.length >
     0
   );
 }
@@ -101,7 +127,13 @@ export async function markTextsSynced(
     for (const id of ids) {
       const row = await db.texts.get(id);
       if (row) {
-        await db.texts.put({ ...row, synced_at: syncedAt, title_dirty: false });
+        const next: TextRow = {
+          ...row,
+          synced_at: syncedAt,
+          title_dirty: false,
+        };
+        delete next.replaces_id;
+        await db.texts.put(next);
       }
     }
   });

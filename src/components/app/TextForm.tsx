@@ -10,6 +10,7 @@ type TextFormProps = {
   draft: DraftModel;
   isLoggedIn: boolean;
   canCancel: boolean;
+  editing: boolean;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 };
@@ -18,6 +19,7 @@ export function TextForm({
   draft,
   isLoggedIn,
   canCancel,
+  editing,
   onSubmit,
   onCancel,
 }: TextFormProps) {
@@ -28,7 +30,7 @@ export function TextForm({
   return (
     <form className="text-form" aria-labelledby={formTitleId} onSubmit={onSubmit}>
       <h3 id={formTitleId} className="visually-hidden">
-        Add a text
+        {editing ? "Edit text" : "Add a text"}
       </h3>
 
       <div className="field">
@@ -112,7 +114,7 @@ export function TextForm({
 
       <div className="form-actions">
         <button type="submit" className="btn btn--primary">
-          Open text
+          {editing ? "Save" : "Open text"}
         </button>
         {canCancel ? (
           <button type="button" className="btn btn--ghost" onClick={onCancel}>

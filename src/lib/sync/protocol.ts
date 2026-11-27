@@ -261,6 +261,9 @@ export function tombstoneIdsForPush(body: {
   contexts?: readonly { id?: unknown }[] | null;
   lookupUpdates?: readonly { id?: unknown }[] | null;
   titleUpdates?: readonly { id?: unknown }[] | null;
+  textReplacements?:
+    | readonly { oldId?: unknown; text?: { id?: unknown } | null }[]
+    | null;
 }): string[] {
   const ids = new Set<string>();
   for (const list of [
@@ -272,6 +275,10 @@ export function tombstoneIdsForPush(body: {
     body.titleUpdates,
   ]) {
     for (const row of list ?? []) addValidId(ids, row?.id);
+  }
+  for (const row of body.textReplacements ?? []) {
+    addValidId(ids, row?.oldId);
+    addValidId(ids, row?.text?.id);
   }
   return [...ids];
 }
