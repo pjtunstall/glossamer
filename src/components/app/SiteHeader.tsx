@@ -35,6 +35,12 @@ export function SiteHeader({
   const importInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const waiting =
+    lookup.lookupLoading ||
+    library.sessionPending ||
+    (library.showForm &&
+      !library.draft.languages &&
+      !library.draft.loadError);
 
   function closeMenu() {
     menuRef.current?.hidePopover();
@@ -43,7 +49,11 @@ export function SiteHeader({
   return (
     <header className="site-header">
       <h1 className="brand">
-        <BrandMark className="brand__mark" />
+        <BrandMark
+          className={
+            waiting ? "brand__mark brand__mark--busy" : "brand__mark"
+          }
+        />
         <span>Glossamer</span>
       </h1>
       <div className="header-actions">

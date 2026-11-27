@@ -7,7 +7,7 @@ export function LoadingScreen() {
     <div className="app">
       <header className="site-header">
         <h1 className="brand">
-          <BrandMark className="brand__mark" />
+          <BrandMark className="brand__mark brand__mark--busy" />
           <span>Glossamer</span>
         </h1>
       </header>

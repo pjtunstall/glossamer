@@ -163,6 +163,22 @@ body {
   flex: 0 0 auto;
   width: 1.15em;
   height: 1.15em;
+  transform-box: view-box;
+  transform-origin: center;
+}
+
+.brand__mark--busy {
+  animation: brand-spin 3.2s linear infinite;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation-duration: 8s;
+  }
+}
+
+@keyframes brand-spin {
+  to {
+    rotate: 1turn;
+  }
 }
 
 .header-actions {
