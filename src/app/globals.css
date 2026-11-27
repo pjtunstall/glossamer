@@ -1372,6 +1372,11 @@ html.is-panel-splitting-col * {
   padding: 1.5rem;
 }
 
+.wait-note {
+  font-size: 1.2rem;
+  line-height: 1.45;
+}
+
 .field input,
 .field select,
 .field textarea {

@@ -11,7 +11,7 @@ export function LoadingScreen() {
           <span>Glossamer</span>
         </h1>
       </header>
-      <p className="field__hint loading-note">
+      <p className="field__hint loading-note wait-note">
         Loading saved texts…
       </p>
     </div>

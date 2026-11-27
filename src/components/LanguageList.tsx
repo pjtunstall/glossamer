@@ -24,7 +24,9 @@ export function LanguageList({
   onChoose,
 }: LanguageListProps) {
   if (loading && matches.length === 0) {
-    return <p className="language-list__status">Loading languages…</p>;
+    return (
+      <p className="language-list__status wait-note">Loading languages…</p>
+    );
   }
 
   if (matches.length === 0) {
@@ -74,7 +76,7 @@ export function LanguageList({
         })}
       </ul>
       {loading ? (
-        <p className="language-list__status">Loading languages…</p>
+        <p className="language-list__status wait-note">Loading languages…</p>
       ) : null}
     </>
   );

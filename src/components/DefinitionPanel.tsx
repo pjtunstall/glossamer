@@ -569,7 +569,7 @@ export function DefinitionPanel({
   if (loading) {
     return (
       <div className="definition-empty">
-        <p>Looking up…</p>
+        <p className="wait-note">Looking up…</p>
       </div>
     );
   }
