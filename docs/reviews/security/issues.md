@@ -34,6 +34,8 @@ Every call also checks out a pooled connection (`pg` `Pool` default max is 10). 
 
 The route is a smoke test. It should not be reachable without a deploy-time secret or network restriction, and the failure body should be a fixed string.
 
+NOTE: The health route is gone. Keeping the database off the public internet stays a deploy setting. See [The database stays off the public internet](../../reviews.md#the-database-stays-off-the-public-internet).
+
 ### 2. Anyone can spend the Wiktapi budget, and the limiter queues without a bound
 
 `GET /api/define` and `GET /api/languages` require no session. Both call `acquireWiktapiSlot()` before they fetch. The slot is one process-wide token bucket: 30 tokens a minute, burst 8, and each caller waits up to 5 seconds (`src/lib/config.ts`). The file already says each serverless instance has its own bucket.
@@ -56,6 +58,8 @@ A few hundred concurrent requests to `/api/define` keep that many HTTP handlers 
 On one Node process this is a straightforward way to stall dictionary lookups. On several instances the per-process bucket does not add up to a global cap, so the hosted Wiktapi quota can be burned from many instances at once.
 
 `word` and `lang` are bounded in practice by the HTTP request line, and `word` is passed through `encodeURIComponent` into a single path segment under `WIKTAPI_BASE_URL`. That is not an open redirect or an SSRF to a host the caller chooses. The missing piece is a per-caller limit (and a short queue that rejects instead of waiting) in front of the shared bucket.
+
+NOTE: These limits stay per isolate. See [Rate limits are per isolate](../../reviews.md#rate-limits-are-per-isolate).
 
 ### 3. The page can be framed, and a fresh session can close the account
 
@@ -101,6 +105,8 @@ A signed-in client can repeat this. Each request adds up to 500 new ids and then
 `DELETE /api/sync` writes a tombstone too, and it does not run `isValidId` first. An id longer than 64 characters fails the `deletions_id_len` check and the handler has no `try/catch`, so the request becomes an unhandled 500. The delete of `texts` or `lookups` runs before that insert and is still scoped by `user_id`.
 
 Give `deletions` the same kind of per-user cap as lookups, and select tombstones for the ids in the current batch rather than the user’s entire history.
+
+NOTE: Tombstones are capped. Past the cap, the oldest is dropped and that id can be created again. See [The tombstone cap drops the oldest](../../reviews.md#the-tombstone-cap-drops-the-oldest).
 
 ### 5. OAuth access tokens are kept in plaintext
 
@@ -153,4 +159,6 @@ These are not bugs in the handlers. They decide whether the controls above stay 
 - `BETTER_AUTH_URL` must be the real `https://` origin. An explicit `http://` base URL forces `Secure` off even when `NODE_ENV` is production, and the session cookie would then be sent on plain HTTP.
 - `BETTER_AUTH_SECRET` should be a random value of at least 32 characters. The library warns below that length and does not refuse to boot.
 - The Neon role in `DATABASE_URL` can read the `account` token columns. Restricting that role, and keeping the database off the public internet, matters more while those tokens are stored.
+
+NOTE: Keeping the database off the public internet stays a deploy setting. See [The database stays off the public internet](../../reviews.md#the-database-stays-off-the-public-internet).
 - `GET /api/define` responses are `Cache-Control: public` for a day. The body is a dictionary entry, which is fine to share. The word is in the URL, so origin logs and a shared cache show which words were looked up. Passage text is not in that request; it is stored in the account database only after sign-in.

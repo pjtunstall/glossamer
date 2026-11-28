@@ -106,6 +106,8 @@ Copying a prop into state in an effect shows the previous draft until the effect
 
 Typing in the paste form re-renders the shell, including the header and the language list, because the draft state lives in `useLibrary`. Passing the whole `library`, `lookup`, and `account` objects means `memo` on a child would not skip that render. The React Compiler would memoize from the values a child actually reads, and it is off, as above. Typing already feels instant. This review does not move the draft, and it does not enable the compiler.
 
+NOTE: The React compiler stays off. See [The React compiler stays off](../../reviews.md#the-react-compiler-stays-off).
+
 `useAccount` drives the open text through `setTexts`, `setActiveId`, and `setShowForm`. The “which text is open” rule is split across two hooks. That is a boundary, not a broken render. It stays.
 
 History reloads when the `lookup` object changes. That is what puts the new row on the list. Sense and example lists use the array index because those entries have no id and the list is replaced as a whole. `useMemo(() => textLimitLabel(), [])` wraps a constant string. `showModal` / `close` in an effect is the right tool for `<dialog>`. The `exhaustive-deps` disables on the session, online, and channel effects stay: those closures call `setState` and the sync queue, and the online listener refreshes when the user id changes.

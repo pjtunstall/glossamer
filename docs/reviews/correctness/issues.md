@@ -153,7 +153,11 @@ Two durable outcomes:
 
 **Same id, different body, forever.** Import, guest merge, and a hand-edited export can carry a new body for an id the server already has. Both pull and push refuse to overwrite. Merge then deletes the guest copy (`mergeGuestIntoActiveDb` skips existing ids and still clears the guest stores on success). The guest version is gone; the account version is the old one.
 
+NOTE: A text body is written once. A title can change, a stored miss can become a hit on that row, and a different body is parked. See [A text body is written once](../../reviews.md#a-text-body-is-written-once).
+
 **Two devices converge by union of ids.** A text removed on a phone comes back from a laptop that still has it, the next time the laptop syncs, only if the laptop’s copy was unsynced. If the laptop’s copy is synced, it simply never deletes it, and it also never reinserts it onto the server after a successful phone delete. Each device drifts. Lookups behave the same way. There is no sync round that makes “deleted” travel.
+
+NOTE: Two open devices meet on the next sync. Tabs in this browser reload after a local change. See [Two open devices meet on the next sync](../../reviews.md#two-open-devices-meet-on-the-next-sync).
 
 ### The sync queue does not cover the operations that race it
 
@@ -214,6 +218,8 @@ The opened-lemma set is per language, not per chain. Settling *dicho* from any t
 
 That is a different gap from automatic retry. The app does not retry a failed lookup, a 429, or a failed sync `POST`. The user retries a lookup. An unsynced row is sent again on a later sync. A remote delete is not sent again (above). Backoff on top of the token bucket would multiply Wiktapi calls for a click the user can already repeat. The missing behaviour is a deadline, after which the existing error path runs, not another attempt.
 
+NOTE: A request that hits its deadline is not retried by itself. See [A timed-out request is not retried](../../reviews.md#a-timed-out-request-is-not-retried).
+
 On the sync queue the hang is shared. Logout awaits `performSync`. A `/api/sync` fetch that never returns never fails the flush, never wipes, never calls `signOut`, and never shows “Could not upload”, because `runAccountSync` has not returned. Preference pushes and the syncs after later lookups wait behind it.
 
 ### Contexts split from history, and duplicate quietly
@@ -225,6 +231,8 @@ On the server, `ON CONFLICT DO NOTHING` with no target absorbs both the primary 
 `listUnsyncedContexts` takes the first 500 unsynced rows in primary-key order, with no cursor and no skip list. If a batch accepts nothing, `runAccountSync` stops the round loop. Five hundred contexts that the server will ignore (or texts the server will keep rejecting) therefore sit at the front of the queue forever, and contexts that sort after them are not uploaded. A single rejected row does not block the other kinds — texts, lookups, and contexts are sliced separately, and any accept continues the loop — but it is included again on every later sync. Every rejection is treated as `limitError`, including a check failure that `limitFailureFromDbError` does not recognise: the fallback message is “Could not save because a size limit was exceeded.” `performSync` shows `limitError` even when `quiet` is true, so one poison row turns every subsequent word click into the same error note.
 
 Deleting a history row never deletes contexts. The sentence remains in IndexedDB and, once synced, on the account, with no API to remove it. The next time that lemma is settled, `contextsForLemma` shows the sentence the user deleted from history. Sentences from a removed text remain as well: texts, lookups, and contexts share a language code and nothing else. Two texts in German share one history and one context list; removing one text does not thin either.
+
+NOTE: Removing a text leaves that language’s history and context sentences. See [Removing a text leaves that language’s history](../../reviews.md#removing-a-text-leaves-that-languages-history).
 
 ### Quota, bounds, and a sync that cannot start
 
@@ -268,6 +276,8 @@ These are the same machines, in the order a session actually runs them.
 
 **Hung request.** A word click or a sync `fetch` never completes. The panel stays on “Looking up…”, or logout stays inside `await performSync` with no note. A later click does not cancel the first request. Nothing retries it, and nothing needs to: the stuck state is that the attempt never ends.
 
+NOTE: A request that hits its deadline is not retried by itself. See [A timed-out request is not retried](../../reviews.md#a-timed-out-request-is-not-retried).
+
 ---
 
 ## What stays consistent
@@ -279,6 +289,8 @@ These were checked because they are the obvious places for the same class of bug
 - Guest merge checks the text cap and the running total before the copy transaction. A failed check does not clear the guest database.
 - Text **content** over 20,000 code points is rejected, not truncated, on paste, import, merge, and `POST /api/sync`. Titles and lookup fields are truncated.
 - Definition bodies are not written to Postgres, and merge does not pretend to copy them.
+
+NOTE: Definitions stay in this browser. See [Definitions stay in this browser](../../reviews.md#definitions-stay-in-this-browser).
 - Dictionary and passage strings go out as React text, not HTML.
 - `saveText` captures its Dexie handle before the first `await`, so that one write does not follow a later `setDbUser`. Most other helpers do not.
 
@@ -297,3 +309,5 @@ These were checked because they are the obvious places for the same class of bug
 - A context triple that already exists on the server is neither accepted nor rejected, so it retries forever and can duplicate on screen.
 - In-flight lookup results are applied with no generation, so the open panel can belong to a text the user has already left.
 - Define, language-list, and sync fetches have no deadline. A hung request leaves “Looking up…” up, or holds the sync queue including an awaited logout flush. Automatic retry is absent on purpose; the gap is that the attempt never fails.
+
+NOTE: A request that hits its deadline is not retried by itself. See [A timed-out request is not retried](../../reviews.md#a-timed-out-request-is-not-retried).
