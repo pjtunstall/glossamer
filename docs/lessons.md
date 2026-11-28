@@ -6,14 +6,14 @@ Drawn from the reviews under `docs/reviews`: correctness, security, React, style
 
 - [The sync protocol](#the-sync-protocol)
   - [Name every outcome](#name-every-outcome)
-  - [A delete is a stored record](#a-delete-is-a-stored-record)
+  - [A deletion is a stored record](#a-deletion-is-a-stored-record)
   - [A refusal has a way forward](#a-refusal-has-a-way-forward)
   - [Capture the owner before the wait](#capture-the-owner-before-the-wait)
   - [One queue for account changes](#one-queue-for-account-changes)
   - [Make the write safe before the merge gets smarter](#make-the-write-safe-before-the-merge-gets-smarter)
 - [Requests and limits](#requests-and-limits)
   - [Every request ends](#every-request-ends)
-  - [Bound the shared work first](#bound-the-shared-work-first)
+  - [Limit the shared work first](#limit-the-shared-work-first)
   - [The database enforces the limit](#the-database-enforces-the-limit)
   - [Count and order the same way on both sides](#count-and-order-the-same-way-on-both-sides)
 - [What the screen shows](#what-the-screen-shows)
@@ -39,45 +39,45 @@ A protocol can only handle a result it has a name for.
 
 #### Context
 
-[Sync](glossary.md#sync) copies texts, history, preferences, and deletes between this browser and the account. It started with two states for a row: never sent, or already on the server and never changed again.
+[Sync](glossary.md#sync) copies texts, history, preferences, and deletions between this browser and the account. It started with two states for a row: never sent, or already on the server and never changed again.
 
 #### Issue
 
-Delete, rename, clear, import, and “this insert lost to a row that already exists” were side effects around that pair. None of them had a result the protocol could name. Clearing the synced mark and inserting again left both sides marked agreed while the titles differed.
+Deletion, rename, clear, import, and the case “this insert lost to a row that already exists” were side effects around that pair. None of them had a result the protocol could name. Clearing the synced mark and inserting again left both sides marked as agreed while the titles differed.
 
 #### Solution
 
-A [tombstone](glossary.md#tombstone) is how a delete travels. A [dirty](glossary.md#dirty) title is an edit of the title alone. A [push](glossary.md#push) of an id the server already holds is acceptance only when the body matches. A different body is a conflict, and the local row is [parked](glossary.md#parked-row). Preferences carry the server time they were based on. A [pull](glossary.md#pull) applies the server preference only when the local record is clean.
+A [tombstone](glossary.md#tombstone) is how a deletion travels. A [dirty](glossary.md#dirty) title is an edit of the title alone. A [push](glossary.md#push) of an id the server already holds counts as acceptance only when the body matches. A different body is a conflict, and the local row is [parked](glossary.md#parked-row). Preferences carry the server time they were based on. A [pull](glossary.md#pull) applies the server preference only when the local record is clean.
 
-Signed-in import replaces the account: server ids the file does not keep are tombstoned. A guest row whose id already exists with a different body is saved under a new id, so that copy is kept.
+Signed-in import replaces the account: server ids that the file does not keep are tombstoned. A guest row whose id already exists with a different body is saved under a new id, so that copy is kept.
 
 #### Lesson
 
-Every operation the user can perform needs a named result. An unnamed side effect leaves both sides marked agreed while the rows differ, and a later sync has nothing to repair.
+Every operation the user can perform needs a named result. An unnamed side effect leaves both sides marked as agreed while the rows differ, and a later sync has nothing to repair.
 
-### A delete is a stored record
+### A deletion is a stored record
 
-A delete counts only when the server has stored a record of it.
+A deletion counts only when the server has stored a record of it.
 
 #### Context
 
-[Sync](glossary.md#sync) downloads the account in pages. A page can omit an id because the page ended, the download failed, or the other device never had the row. A create can also already be in flight when the user hits delete.
+[Sync](glossary.md#sync) downloads the account in pages. A page can omit an id because the page ended, the download failed, or the other device never had the row. A create can already be in flight when the user deletes.
 
 #### Issue
 
-Reading that omission as a delete would wipe a library the first time a response came back short. A delete that is never stored lets the in-flight create put the row back.
+Reading that omission as a deletion would wipe a library the first time a response came back short. A deletion that is never stored lets the in-flight create put the row back.
 
 #### Solution
 
-The server stores the [tombstone](glossary.md#tombstone) and refuses a later insert of that id, including a create that was already in flight. A [pull](glossary.md#pull) applies tombstones and leaves every other local row in place. If the download fails, creates and tombstones are still uploaded, so a large history cannot wedge a new text behind a failed pull.
+The server stores the [tombstone](glossary.md#tombstone) and refuses a later insert of that id, including a create that was already in flight. A [pull](glossary.md#pull) applies tombstones and leaves every other local row in place. If the download fails, creates and tombstones are still uploaded, so a failed pull of a large history cannot block a new text.
 
 A [context sentence](glossary.md#context-sentence) is one row per language, [lemma](glossary.md#lemma), and sentence. It goes away when the last history row that used it is deleted. Deleting a text leaves history and contexts for that language; they are shared by every text in the language, and the confirmation says so.
 
-Tombstones have a per-user cap. Past it, the oldest tombstone is dropped and that id can be inserted again. The cap is deliberate. Dropping the delete the user just made would be the worse failure, and refusing a tombstone for an id the server has never stored would let a late create put the row back.
+Tombstones have a per-user cap. Past it, the oldest tombstone is dropped and that id can be inserted again. The cap is deliberate. Dropping the deletion the user just made would be the worse failure, and refusing a tombstone for an id the server has never stored would let a late create put the row back.
 
 #### Lesson
 
-Treat a missing id as “not on this page,” and record a delete as its own row. The cap drops the oldest tombstone. It still accepts a tombstone for an id the server has never stored, because a late create would otherwise restore the row.
+Treat a missing id as “not on this page,” and record a deletion as its own row. The cap drops the oldest tombstone. The server still accepts a tombstone for an id it has never stored, because a late create would otherwise restore the row.
 
 ### A refusal has a way forward
 
@@ -89,7 +89,7 @@ A [push](glossary.md#push) can come back rejected. The server may already hold t
 
 #### Issue
 
-A conflict the handler did not classify became a stuck row. A context sentence the server already had under another id was neither accepted nor rejected, so the loser stayed unsynced, was sent on every sync, and the sentence showed twice. A [dirty](glossary.md#dirty) preference that kept its old time was rejected again on every later edit, until browser data was cleared. A test that freezes “keep the old time” freezes a state with no exit.
+A conflict the handler did not classify became a stuck row. A context sentence the server already had under another id was neither accepted nor rejected, so the duplicate stayed unsynced, was sent on every sync, and the sentence showed twice. A [dirty](glossary.md#dirty) preference that kept its old time was rejected again on every later edit, until browser data was cleared. A test that locks in “keep the old time” freezes a state with no exit.
 
 #### Solution
 
@@ -109,11 +109,11 @@ Capture who owns a write before the wait, and apply the result only while that o
 
 #### Context
 
-The guest database and the account database are different stores. The signed-in user can change while a request is in flight. Lookups, [pulls](glossary.md#pull), clicks, and deletes all cross that wait.
+The guest database and the account database are different stores. The signed-in user can change while a request is in flight. Lookups, [pulls](glossary.md#pull), clicks, and deletions all cross that wait.
 
 #### Issue
 
-Reading “which database” after an `await` followed whoever was signed in at the end. A lookup that started signed in could finish in the guest database, and a pull could fill whichever database was current when it returned. The same gap showed up as a click handler that still believed the old session, a delete that wrote back the list from the moment of the click, and a ref that still named the previous text because an [effect](glossary.md#effect) had not copied it yet.
+Reading “which database” after an `await` followed whoever was signed in at the end. A lookup that started signed in could finish in the guest database, and a pull could fill whichever database was current when it returned. The same gap showed up as a click handler that still believed the old session, a deletion that wrote back the list captured at the click, and a ref that still named the previous text because an [effect](glossary.md#effect) had not copied it yet.
 
 #### Solution
 
@@ -129,11 +129,11 @@ Account changes that run side by side overwrite each other.
 
 #### Context
 
-[Sync](glossary.md#sync), preference posts, deletes, the login choice, import, logout, clear, and close account all change the account or the local copy of it. Several of them can be started while another is already running, including a sync that starts because the browser came online.
+[Sync](glossary.md#sync), preference posts, deletions, the login choice, import, logout, clear, and close account all change the account or the local copy of it. Several of them can be started while another is already running, including a sync that starts because the browser came online.
 
 #### Issue
 
-Work left beside the queue raced it. A preference post or a remote delete that finished out of order, or a clear that did not wait for a [push](glossary.md#push) already built, put the rows or the old language back.
+Work that ran beside the queue raced the queue. A preference post or a remote deletion that finished out of order, or a clear that did not wait for a [push](glossary.md#push) already built, put the rows or the old language back.
 
 #### Solution
 
@@ -149,15 +149,15 @@ Pin a write to the right store before the merge rules get smarter.
 
 #### Context
 
-The [sync](glossary.md#sync) repairs depend on each other. One decides which database a result lands in. One decides what a short page means. One decides how large a dictionary response may be. Doing a later repair while an earlier hole is open copies the hole.
+The repairs to [sync](glossary.md#sync) depend on each other. One decides which database a result lands in. One decides what a short page means. One decides how large a dictionary response may be. Doing a later repair while an earlier hole is open copies the hole.
 
 #### Issue
 
-A [tombstone](glossary.md#tombstone) applied by a sync that could still land in the wrong database would copy the mistake into the guest store. Paging a download before tombstones existed would make a short page look like a mass delete. Capping how many dictionary fetches could wait, before each fetch refused a redirect and a huge body, would still let one response exhaust memory.
+A [tombstone](glossary.md#tombstone) applied by a sync that could still land in the wrong database would copy the mistake into the guest store. Paging a download before tombstones existed would make a short page look like a mass deletion. Capping how many dictionary fetches may wait, while each fetch can still follow a redirect and accept a huge body, would still let one response exhaust memory.
 
 #### Solution
 
-Pin the write to the session that started it, then teach the protocol its new outcomes, then bound the work those outcomes perform.
+Pin the write to the session that started it, then teach the protocol its new outcomes, then limit the work those outcomes perform.
 
 #### Lesson
 
@@ -171,7 +171,7 @@ A request that never returns never becomes an error the screen can show.
 
 #### Context
 
-Define, each [sync](glossary.md#sync) page, each sync upload, and the account-data delete are fetches. Logout waits on sync before it can show a result. The dictionary [token bucket](glossary.md#token-bucket) may delay a caller before it answers.
+The define request, each [sync](glossary.md#sync) page, each sync upload, and the account-data deletion are fetches. Logout waits on sync before it can show a result. The dictionary [token bucket](glossary.md#token-bucket) may delay a caller before it answers.
 
 #### Issue
 
@@ -189,7 +189,7 @@ The token bucket may wait a few seconds and then refuse. That wait is a single d
 
 Put one deadline on every request. Keep the pages that arrived, upload local changes, and move the queue, so a logout flush can fail and the session can stay. Send a timed-out request again only when the user retries or a later action syncs, and report a timeout only for a deadline abort. The bucket’s wait is one delay from the call, and the answer at the end of it is a refusal.
 
-### Bound the shared work first
+### Limit the shared work first
 
 Cap anonymous use of a shared resource before the expensive part runs.
 
@@ -199,21 +199,21 @@ Some routes are anonymous and take something the whole server shares: a database
 
 #### Issue
 
-The public database health check returned the driver error, including the host and the role name, and it checked out a connection from the pool with no limit of its own. Enough of those calls could stall sync for everyone. A limit that begins after the token is taken, or after a body is parsed, does not bound that work.
+The public database health check returned the driver error, including the host and the role name, and it checked out a connection from the pool with no limit of its own. Enough of those calls could stall sync for everyone. A limit that begins after the token is taken, or after a body is parsed, does not limit that work.
 
 #### Solution
 
 The route is gone. Database reachability stays a property of migrations and of signed-in sync.
 
-Dictionary and language routes reject an empty or over-long word before they take a token. The bucket admits only as many waiters as its burst. The next caller is refused immediately. A language list this process already holds does not spend a token.
+Dictionary and language routes reject an empty or over-long word before they take a token. The bucket admits only as many waiters as its burst. A further caller is refused immediately. A language list this process already holds does not spend a token.
 
 Upstream dictionary fetches use a fixed host, put the word in one encoded path segment, refuse redirects, and stop reading at a fixed size before they parse. A sync upload reads [tombstones](glossary.md#tombstone) only for the ids in that request, and a body over the upload cap is refused before it is parsed.
 
-An in-memory limiter is per [isolate](glossary.md#isolate). The dictionary proxy, sync, and the [Better Auth](glossary.md#better-auth) limiter each keep their counters in the process. That bounds one copy of the server. A deployment running many copies multiplies the allowance.
+An in-memory limiter is per [isolate](glossary.md#isolate). The dictionary proxy, sync, and the [Better Auth](glossary.md#better-auth) limiter each keep their counters in the process. That limits one isolate. A deployment that runs many isolates multiplies the allowance.
 
 #### Lesson
 
-Reject the cheap cases, then take the token or the connection, then read a fixed amount and parse that. An in-memory cap covers one isolate, so a deployment with many copies multiplies the allowance.
+Reject the cheap cases, then take the token or the connection, then read a fixed amount and parse that. An in-memory cap covers one isolate, so a deployment that runs many isolates multiplies the allowance.
 
 ### The database enforces the limit
 
@@ -247,7 +247,7 @@ The browser and Postgres both enforce lengths, page breaks, the [sync](glossary.
 
 #### Issue
 
-JavaScript’s string length counts [UTF-16](glossary.md#utf-16) units, and a cut between the two units of one character corrupts it. Trimming each sentence and then joining the trimmed spans dropped the gap between sentences at the page boundary. A client that advanced its cursor with a different [collation](glossary.md#collation) than the database decided the cursor was stuck, and every later [pull](glossary.md#pull) failed. The browser locale was the wrong fold. In a Turkish locale, `I` lowercases to `ı`, so the same click requested a different headword and could fail to highlight.
+JavaScript’s string length counts [UTF-16](glossary.md#utf-16) units, and a cut between the two units of one character corrupts it. Trimming each sentence and then joining the trimmed spans dropped the gap between sentences at the page boundary. A client that advanced its cursor with a different [collation](glossary.md#collation) than the database’s then treated the cursor as stuck, and every later [pull](glossary.md#pull) failed. The browser locale was the wrong case fold. In a Turkish locale, `I` lowercases to `ı`, so the same click requested a different headword and could fail to highlight.
 
 #### Solution
 
@@ -267,7 +267,7 @@ Share one code-point count, cut on a code-point boundary, and start the next pag
 
 ### Store the chain that was shown
 
-Store every page the reader was shown along the walk.
+Store every dictionary page the user was shown along the walk.
 
 #### Context
 
@@ -275,7 +275,7 @@ A lookup can walk several dictionary pages: the clicked word, a [form-of](glossa
 
 #### Issue
 
-Storing only the final [lemma](glossary.md#lemma) meant reopen could not rebuild those steps, and a comparison between a form-of string and a page title failed on case or punctuation. A miss stored in a cache that is allowed to keep it came back later as if it were the answer.
+Storing only the final [lemma](glossary.md#lemma) meant reopening could not rebuild those steps, and a comparison between a form-of string and a page title failed on case or punctuation. A miss stored in a cache that is allowed to keep it came back later as if it were the answer.
 
 #### Solution
 
@@ -297,7 +297,7 @@ What the next frame must already show has to be set while that frame is still be
 
 #### Context
 
-An [effect](glossary.md#effect) runs after the browser has [painted](glossary.md#paint). The open definition, the reader’s page, refs the next event will read, a draft copied from a prop, and a menu’s position all have to be right on the frame the user sees.
+An [effect](glossary.md#effect) runs after the browser has [painted](glossary.md#paint). The open definition, the reader’s page, refs that the next event will read, a draft copied from a prop, and a menu’s position all have to be right on the frame the user sees.
 
 #### Issue
 
@@ -315,7 +315,7 @@ The text switcher is a [popover](glossary.md#popover) anchored to its trigger. W
 
 #### Lesson
 
-Put a visible change in the render that needs it, so the frame the user sees is already the next state. Update refs in `useLayoutEffect`, before paint, and keep the lint rule that rejects writing them during render. Remount a field when its seed changes, so typing does not share that key. Anchor the menu to its trigger, measure before paint where CSS cannot anchor it, and expose the control as the list of buttons it is.
+Put a visible change in the render that needs it, so the frame the user sees is already the next state. Update refs in `useLayoutEffect`, before paint, and keep the lint rule that rejects writing them during render. Remount a field when its seed changes, and leave that key alone while the user types, so keystrokes do not remount the field. Anchor the menu to its trigger, measure before paint where CSS cannot anchor it, and expose the control as the list of buttons it is.
 
 ### After a wait, read the database
 
@@ -323,7 +323,7 @@ After a wait, read the database again before writing the list back.
 
 #### Context
 
-The lists on screen are a cache of [IndexedDB](glossary.md#indexeddb). Another tab can replace the database while this tab still shows the old rows. A delete takes long enough for rows to arrive or for the reader to move on.
+The on-screen lists are a cache of [IndexedDB](glossary.md#indexeddb). Another tab can replace the database while this tab still shows the old rows. A deletion takes long enough for rows to arrive or for the reader to move on.
 
 #### Issue
 
@@ -331,9 +331,9 @@ A write made from that stale list was a real write. Deleting a text and then sto
 
 #### Solution
 
-After a [sync](glossary.md#sync), import, save, delete, or clear, the other tab reloads. A signal from this tab, or for a different database, is ignored. When the open text is gone, the reader stops offering it.
+After a [sync](glossary.md#sync), an import, a save, a deletion, or a clear, the other tab reloads. A signal from this tab, or for a different database, is ignored. When the open text is gone, the reader stops offering it.
 
-The follow-up reads the database that delete used. If the reader has moved to another text, that choice stays. If the deleted row is still present, it stays on screen. If nothing remains, the paste form opens.
+The follow-up reads the database that the deletion used. If the reader has moved to another text, that choice stays. If the deleted row is still present, it stays on screen. If nothing remains, the paste form opens.
 
 #### Lesson
 
@@ -349,7 +349,7 @@ The paste form has its own language, held as form state. The saved preference is
 
 #### Issue
 
-Using the form language as the saved preference turned a keystroke into an account write. One character that happened to match a single language name did the same. A clear, or a close account that succeeded, left the old slot in place, and the next sync recreated the previous row. Edits made while the sign-in dialog was open became the preference, because cancel put nothing back.
+Using the form language as the saved preference turned a keystroke into an account write. One character that happened to match a single language name did the same. Clear data, or a close account that succeeded, left the old slot in place, and the next sync recreated the previous row. Edits made while the sign-in dialog was open became the preference, because cancel put nothing back.
 
 #### Solution
 
@@ -371,11 +371,11 @@ Import, clear data, and logout each end by telling the user what happened to thi
 
 #### Issue
 
-A [sync](glossary.md#sync) that swallowed its failure, followed by a success sentence, claimed a replacement that had not finished and could hide a quota warning. A clear note that said other devices drop their copies would have been false: clearing the account also clears [tombstones](glossary.md#tombstone), so other devices are not told to drop the copies they already hold. Wiping the database on the way out of logout would have made the note on a [parked](glossary.md#parked-row) row false. A flush that failed and then signed out would have done the same.
+When a [sync](glossary.md#sync) swallowed its failure, the success sentence that followed claimed a replacement that had not finished, and that claim could hide a quota warning. A Clear data note that said other devices drop their copies would have been false: clearing the account also clears [tombstones](glossary.md#tombstone), so other devices are not told to drop the copies they already hold. Wiping the database on the way out of logout would have made the note on a [parked](glossary.md#parked-row) row false. A flush that failed and then signed out would have done the same.
 
 #### Solution
 
-The import note says the account was replaced when the upload finished with no parked row and no failed download.
+The import note says the account was replaced only when the upload finished with no parked row and no failed download.
 
 Clear data says copies already on other devices stay there. A [pull](glossary.md#pull) adds rows. It removes a local row when a tombstone names it.
 
@@ -383,11 +383,11 @@ Logout stays signed in while parked rows remain. The note on a parked row says i
 
 #### Lesson
 
-Word the note from the outcome you can prove. Replacement requires an upload that finished with no parked row and no failed download. Copies on other devices stay because clear removes tombstones, and a pull removes a local row only when a tombstone names it. The session stays while parked rows remain or the flush fails, so the note that those rows stay on this device stays true.
+Word the note from the outcome you can prove. Replacement requires an upload that finished with no parked row and no failed download. Copies on other devices stay because Clear data removes tombstones, and a pull removes a local row only when a tombstone names it. The session stays while parked rows remain or the flush fails, so the note that those rows stay on this device stays true.
 
 ### Split the shell by what it owns
 
-Split a shell by the jobs it owns, and test a decision that needs no I/O on its own.
+Split a shell by the jobs it owns, and test on its own any decision that needs no I/O.
 
 #### Context
 
@@ -403,7 +403,7 @@ Those are three hooks, and the shell composes them. A decision with no network o
 
 #### Lesson
 
-Give library, lookup, and account each a hook, and let the shell compose them. Lift the note’s wording, and anything else with no I/O, into a pure function, so a test can check the sentence against the outcome it claims.
+Give library, lookup, and account a hook each, and let the shell compose them. Lift the note’s wording, and anything else with no I/O, into a pure function, so a test can check the sentence against the outcome it claims.
 
 ## Boundaries
 
@@ -417,7 +417,7 @@ Account queries return one user’s rows. The client also sends ids, which name 
 
 #### Issue
 
-A user id taken from the request body would select another user’s rows. A request value passed through the one raw SQL fragment would be injected SQL. Dictionary text rendered as HTML would run as HTML.
+A user id taken from the request body would select another user’s rows. A request value passed through the one raw SQL fragment would inject SQL. Dictionary text rendered as HTML would run as HTML.
 
 #### Solution
 
@@ -489,13 +489,13 @@ Nothing in the app read the tokens, and a GitHub token in particular lasts until
 
 #### Solution
 
-The tokens are stored as null, including on rows that already existed. A later feature that needs a provider token can encrypt one then.
+The tokens are stored as null, including on rows that already existed. A later feature that needs a provider token can encrypt one at that point.
 
 A failure on a public route returns a fixed message.
 
 #### Lesson
 
-Null provider tokens the app does not use, on new rows and on rows already stored. A backup or a leaked connection string then has nothing to replay. Return a fixed message when a public route fails, so the driver text stays off the response. Encrypt a provider token later, if a feature starts reading one.
+Store null for provider tokens the app does not use, on new rows and on rows already stored. A backup or a leaked connection string then has nothing to replay. Return a fixed message when a public route fails, so the driver text stays off the response. Encrypt a provider token later, if a feature starts reading one.
 
 ## Left on purpose
 
@@ -503,11 +503,11 @@ A decision not to act is still a decision. Write it where the next reviewer will
 
 #### Context
 
-Each review kept its issues list as it was written. A decision to keep a behavior, or to call it later work, was recorded in that review’s plan and progress note.
+Each review kept its issues list as it was written. A decision to keep a behavior for now was recorded in that review’s plan and progress note.
 
 #### Issue
 
-The issues list still reads as open work. A later pass that starts there, and does not find the decision, reopens a kept behavior as unfinished.
+The issues list still reads as open work. A later pass that starts there, and does not find the decision, reopens that behavior and treats it as unfinished.
 
 #### Lesson
 
