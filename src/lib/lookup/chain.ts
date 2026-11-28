@@ -171,7 +171,7 @@ export function resolveHistoryMiss(
   return row.synced ? "promote-synced" : "promote-unsynced";
 }
 
-/** Empty definitions are not kept in the in-memory map. */
+/** Empty definitions are not kept in the session cache. */
 export function storeDefineInSession(entryCount: number): boolean {
   return entryCount > 0;
 }

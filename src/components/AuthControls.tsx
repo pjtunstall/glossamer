@@ -69,14 +69,21 @@ export function AuthControls({
     if (!loginOpen && dialog.open) dialog.close();
   }, [loginOpen, mounted]);
 
+  function failSignIn() {
+    setError("Could not start sign-in. Try again.");
+    setBusy(false);
+  }
+
   async function handleSignIn(provider: "github" | "google") {
     setError(null);
     setBusy(true);
     try {
-      await signIn.social({ provider, callbackURL: "/" });
+      const result = await signIn.social({ provider, callbackURL: "/" });
+      // A redirect leaves this page, so the mark keeps spinning until then.
+      // An error result does not throw, and neither does a body with no redirect.
+      if (!result.data?.redirect || !result.data.url || result.error) failSignIn();
     } catch {
-      setError("Could not start sign-in. Try again.");
-      setBusy(false);
+      failSignIn();
     }
   }
 

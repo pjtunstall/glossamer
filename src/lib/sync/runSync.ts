@@ -66,7 +66,7 @@ export type SyncResult = {
   limitError?: boolean;
   /** A refused row was parked. Shown until the user deletes it or tries again. */
   parkedNote?: string;
-  /** The generation moved (logout, clear, cancel). Callers should stay quiet. */
+  /** The epoch moved (logout, clear, cancel). Callers should stay quiet. */
   aborted?: boolean;
   /** Download failed. Uploads still ran. */
   pullFailed?: boolean;

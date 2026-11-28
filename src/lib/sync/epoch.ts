@@ -18,7 +18,7 @@ export function bumpEpoch(): number {
 
 /**
  * Whether a sync that captured `captured` may apply a pull or send a push.
- * Both gates use the same rule: the generation is unchanged, and the browser
+ * Both gates use the same rule: the epoch is unchanged, and the browser
  * is either idle or inside the logout flush that is allowed to upload.
  */
 export function syncGates(captured: number): { apply: boolean; push: boolean } {

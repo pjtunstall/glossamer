@@ -16,7 +16,7 @@ export class DefineError extends Error {
 }
 
 export type FetchDefineOptions = {
-  /** Skip the in-memory map and ask again. IndexedDB hits are still used. */
+  /** Skip the session cache and ask again. IndexedDB hits are still used. */
   bypassSession?: boolean;
 };
 

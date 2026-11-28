@@ -61,7 +61,7 @@ export function foldForLanguage(value: string, language: string): string {
   return value.toLocaleLowerCase(segmenterLocale(language));
 }
 
-/** Remove combining marks (e.g. length macrons: wǣron → wæron). */
+/** Remove diacritics (e.g. length macrons: wǣron → wæron). */
 export function stripDiacritics(value: string): string {
   return value.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC");
 }

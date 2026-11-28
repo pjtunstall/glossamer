@@ -1,7 +1,7 @@
 import { getActiveUserId, getDb, type GlossamerDB } from "@/lib/db/schema";
 import { currentEpoch, currentSyncHold } from "@/lib/sync/epoch";
 
-/** Database and generation captured at the start of a user action. */
+/** Database and epoch captured at the start of a user action. */
 export type DbScope = {
   db: GlossamerDB;
   userId: string | null;

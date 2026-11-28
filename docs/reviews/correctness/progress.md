@@ -8,11 +8,11 @@ Landed.
 
 Storage helpers take the Dexie handle captured at the start of the action. `getDb()` after an `await` is no longer how a write chooses its database. `src/lib/db/scope.ts` captures `{ db, userId, epoch }`. A signed-in scope is not writable during a flush or a teardown, and it does not follow a later sign-out into `glossamer-guest`. A guest scope stays writable during the login-choice hold.
 
-`src/lib/sync/epoch.ts` is the generation. `syncGates` allows both apply and push only when the captured epoch is still current and the hold is `open` or `flushing`. Logout, cancel, clear, close account, and a real user-id change bump it. `src/lib/sync/queue.ts` is the single account queue for sync, preference posts, remote deletes, the login choice, logout, clear, and close account. `"online"` does not start a sync while the login dialog is open or while a teardown is in progress.
+`src/lib/sync/epoch.ts` is the epoch. `syncGates` allows both apply and push only when the captured epoch is still current and the hold is `open` or `flushing`. Logout, cancel, clear, close account, and a real user-id change bump it. `src/lib/sync/queue.ts` is the single account queue for sync, preference posts, remote deletes, the login choice, logout, clear, and close account. `"online"` does not start a sync while the login dialog is open or while a teardown is in progress.
 
 Lookups capture `{ db, userId, textId, requestId }`. History is written only when that scope is still writable. The panel updates only when that request is still the latest and that text is still open. Switching texts bumps the request id and clears the panel.
 
-Logout flushes on the queue and tries once more if rows appeared during the flush. A failed or aborted flush keeps the session and the local rows. Success wipes the account database, then signs out. Cancel bumps the generation, wipes the captured account database, and signs out without uploading. Close account calls `deleteUser()` first and wipes the local account database only after that succeeds. `DELETE /api/account/data` deletes texts, lookups, contexts, and preferences in one transaction; a failed response does not wipe the local database. Reloading while the same user is signed in does not jump to the newest text.
+Logout flushes on the queue and tries once more if rows appeared during the flush. A failed or aborted flush keeps the session and the local rows. Success wipes the account database, then signs out. Cancel bumps the epoch, wipes the captured account database, and signs out without uploading. Close account calls `deleteUser()` first and wipes the local account database only after that succeeds. `DELETE /api/account/data` deletes texts, lookups, contexts, and preferences in one transaction; a failed response does not wipe the local database. Reloading while the same user is signed in does not jump to the newest text.
 
 `docs/description.md` auth lifecycle, the sync-queue paragraph, the close-account chart, and the cancel/logout reviewer note match this.
 
@@ -82,7 +82,7 @@ Landed.
 
 A history row stores the page titles that were opened, in order. Reopen fetches that chain. An older row with no chain still opens the surface and then the stored lemma, matching a direct form-of target by the text language’s case fold. When auto-follow stops at the depth cap and one further target remains, that target stays a link and the stored lemma is the last page opened.
 
-A miss is not kept in the in-memory map, and `/api/define` sends `Cache-Control: no-store` for an empty result and for a timeout. Try again, a history click, and submitting a word skip that map. A hit is stored in IndexedDB under the page title and under the headword that was requested. The definition cache is cleared when the signed-in user changes.
+A miss is not kept in the session cache, and `/api/define` sends `Cache-Control: no-store` for an empty result and for a timeout. Try again, a history click, and submitting a word skip that cache. A hit is stored in IndexedDB under the page title and under the headword that was requested. The definition cache is cleared when the signed-in user changes.
 
 Headwords, highlighting, and form-of deduplication fold case with the text language. Any uses the root locale. “Try another form” records, shows, and highlights the submitted word. A failed link leaves the open entries and shows the error on the link.
 

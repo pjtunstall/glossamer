@@ -74,7 +74,7 @@ export function useLookup({
   const [seenActiveId, setSeenActiveId] = useState(activeId);
   if (activeId !== seenActiveId) {
     setSeenActiveId(activeId);
-    // Cleared before paint. The generation bump is the layout effect below:
+    // Cleared before paint. The request id moves in the layout effect below:
     // react-hooks/refs rejects writing the ref during this render.
     setLookupLoading(false);
     setLookup(null);
