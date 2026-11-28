@@ -61,10 +61,20 @@ export function useAccount(deps: AccountDeps) {
   const [showClearBrowserPrompt, setShowClearBrowserPrompt] = useState(false);
   const [showClearAccountPrompt, setShowClearAccountPrompt] = useState(false);
   const [showCloseAccountPrompt, setShowCloseAccountPrompt] = useState(false);
+  const [accountBusy, setAccountBusy] = useState(false);
   const importPendingRef = useRef<unknown>(null);
 
   function reopenHoldIf(expected: "login-choice" | "flushing" | "teardown") {
     if (currentSyncHold() === expected) releaseSyncHold();
+  }
+
+  async function whileAccountBusy(work: () => Promise<void>) {
+    setAccountBusy(true);
+    try {
+      await work();
+    } finally {
+      setAccountBusy(false);
+    }
   }
 
   async function handleLoginBringGuest() {
@@ -72,46 +82,50 @@ export function useAccount(deps: AccountDeps) {
     deps.setShowLoginSyncPrompt(false);
     deps.setLoginGuestCounts(null);
 
-    await enqueueAccountWork(async () => {
-      if (await guestHasData()) {
-        try {
-          const merged = await mergeGuestIntoActiveDb(scope.db);
-          if (!merged.ok) {
-            deps.setStorageNote(merged.error);
-          } else {
-            await deps.reloadTextsFromDb(scope.db, scope.userId);
-            const reassigned = merged.reassigned
-              ? ` ${merged.reassigned} kept under a new id because that id was already in the account with different text.`
-              : "";
-            deps.setStorageNote(
-              `Moved ${merged.counts.texts} texts, ${merged.counts.lookups} lookups, and ${merged.counts.contexts} context sentences into this account.${reassigned}`,
-            );
+    await whileAccountBusy(() =>
+      enqueueAccountWork(async () => {
+        if (await guestHasData()) {
+          try {
+            const merged = await mergeGuestIntoActiveDb(scope.db);
+            if (!merged.ok) {
+              deps.setStorageNote(merged.error);
+            } else {
+              await deps.reloadTextsFromDb(scope.db, scope.userId);
+              const reassigned = merged.reassigned
+                ? ` ${merged.reassigned} kept under a new id because that id was already in the account with different text.`
+                : "";
+              deps.setStorageNote(
+                `Moved ${merged.counts.texts} texts, ${merged.counts.lookups} lookups, and ${merged.counts.contexts} context sentences into this account.${reassigned}`,
+              );
+            }
+          } catch {
+            deps.setStorageNote("Could not move data from before sign-in.");
           }
-        } catch {
-          deps.setStorageNote("Could not move data from before sign-in.");
         }
-      }
 
-      reopenHoldIf("login-choice");
-      await deps.syncNow(false, captureScope());
-    });
+        reopenHoldIf("login-choice");
+        await deps.syncNow(false, captureScope());
+      }),
+    );
   }
 
   async function handleLoginDiscardGuest() {
     deps.setShowLoginSyncPrompt(false);
     deps.setLoginGuestCounts(null);
 
-    await enqueueAccountWork(async () => {
-      try {
-        await clearGuestDatabase();
-        deps.setStorageNote("Discarded browser data from before sign-in.");
-      } catch {
-        deps.setStorageNote("Could not discard browser data.");
-      }
+    await whileAccountBusy(() =>
+      enqueueAccountWork(async () => {
+        try {
+          await clearGuestDatabase();
+          deps.setStorageNote("Discarded browser data from before sign-in.");
+        } catch {
+          deps.setStorageNote("Could not discard browser data.");
+        }
 
-      reopenHoldIf("login-choice");
-      await deps.syncNow(true, captureScope());
-    });
+        reopenHoldIf("login-choice");
+        await deps.syncNow(true, captureScope());
+      }),
+    );
   }
 
   async function handleLoginCancelGuest() {
@@ -125,77 +139,81 @@ export function useAccount(deps: AccountDeps) {
       writePreferenceRecord(snapshot);
       deps.applyPreferencesToUi(snapshot);
     }
-    await enqueueAccountWork(async () => {
-      if (scope.userId) {
-        try {
-          await clearActiveDatabase(scope.db);
-          announceLibraryChange(scope.userId);
-        } catch {
-          // Still sign out.
+    await whileAccountBusy(() =>
+      enqueueAccountWork(async () => {
+        if (scope.userId) {
+          try {
+            await clearActiveDatabase(scope.db);
+            announceLibraryChange(scope.userId);
+          } catch {
+            // Still sign out.
+          }
         }
-      }
-      try {
-        await signOut();
-      } catch {
-        reopenHoldIf("teardown");
-        deps.setStorageNote("Could not cancel sign-in.");
-      }
-    });
+        try {
+          await signOut();
+        } catch {
+          reopenHoldIf("teardown");
+          deps.setStorageNote("Could not cancel sign-in.");
+        }
+      }),
+    );
   }
 
   async function requestSignOut() {
     const scope = captureScope();
-    if (!scope.userId) {
-      try {
-        await signOut();
-      } catch {
-        deps.setStorageNote("Could not sign out.");
-      }
-      return;
-    }
-
-    holdSync("flushing");
-    const epoch = currentEpoch();
-    await enqueueAccountWork(async () => {
-      let flushed = await runAccountSyncUntilQuiet(scope.db, epoch);
-      let stillUnsynced = flushed.ok ? await hasUnsyncedRows(scope.db) : true;
-      if (flushed.ok && stillUnsynced && !flushed.aborted) {
-        flushed = await runAccountSyncUntilQuiet(scope.db, epoch);
-        stillUnsynced = flushed.ok ? await hasUnsyncedRows(scope.db) : true;
-      }
-      if (flushed.aborted || !flushed.ok || stillUnsynced) {
-        if (!flushed.aborted) {
-          deps.setStorageNote(
-            flushed.error ??
-              "Could not sign out because local changes are still unsynced.",
-          );
+    await whileAccountBusy(async () => {
+      if (!scope.userId) {
+        try {
+          await signOut();
+        } catch {
+          deps.setStorageNote("Could not sign out.");
         }
-        reopenHoldIf("flushing");
-        return;
-      }
-      if (await hasParkedRows(scope.db)) {
-        deps.setStorageNote(
-          "Could not sign out because some items never reached your account. Delete them or try again, then sign out.",
-        );
-        reopenHoldIf("flushing");
         return;
       }
 
-      holdSync("teardown");
-      try {
-        await clearActiveDatabase(scope.db);
-        announceLibraryChange(scope.userId);
-      } catch {
-        reopenHoldIf("teardown");
-        deps.setStorageNote("Could not sign out.");
-        return;
-      }
-      try {
-        await signOut();
-      } catch {
-        reopenHoldIf("teardown");
-        deps.setStorageNote("Could not sign out.");
-      }
+      holdSync("flushing");
+      const epoch = currentEpoch();
+      await enqueueAccountWork(async () => {
+        let flushed = await runAccountSyncUntilQuiet(scope.db, epoch);
+        let stillUnsynced = flushed.ok ? await hasUnsyncedRows(scope.db) : true;
+        if (flushed.ok && stillUnsynced && !flushed.aborted) {
+          flushed = await runAccountSyncUntilQuiet(scope.db, epoch);
+          stillUnsynced = flushed.ok ? await hasUnsyncedRows(scope.db) : true;
+        }
+        if (flushed.aborted || !flushed.ok || stillUnsynced) {
+          if (!flushed.aborted) {
+            deps.setStorageNote(
+              flushed.error ??
+                "Could not sign out because local changes are still unsynced.",
+            );
+          }
+          reopenHoldIf("flushing");
+          return;
+        }
+        if (await hasParkedRows(scope.db)) {
+          deps.setStorageNote(
+            "Could not sign out because some items never reached your account. Delete them or try again, then sign out.",
+          );
+          reopenHoldIf("flushing");
+          return;
+        }
+
+        holdSync("teardown");
+        try {
+          await clearActiveDatabase(scope.db);
+          announceLibraryChange(scope.userId);
+        } catch {
+          reopenHoldIf("teardown");
+          deps.setStorageNote("Could not sign out.");
+          return;
+        }
+        try {
+          await signOut();
+        } catch {
+          reopenHoldIf("teardown");
+          deps.setStorageNote("Could not sign out.");
+        }
+      });
     });
   }
 
@@ -417,6 +435,7 @@ export function useAccount(deps: AccountDeps) {
     handleLoginBringGuest,
     handleLoginDiscardGuest,
     handleLoginCancelGuest,
+    accountBusy,
     requestSignOut,
     confirmClearBrowser,
     confirmClearAccountData,

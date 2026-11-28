@@ -51,6 +51,7 @@ import {
 } from "react";
 import { followTextRemoval } from "./followTextRemoval";
 import type { ChromeApi } from "./useChrome";
+import type { LoadNote } from "./LoadingScreen";
 import { useDraft } from "./useDraft";
 import type { StorageNoteApi } from "./useStorageNote";
 
@@ -75,6 +76,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const initialPrefs = useMemo(() => readPreferences(), []);
 
   const [ready, setReady] = useState(false);
+  const [loadNote, setLoadNote] = useState<LoadNote | null>(null);
   const [texts, setTexts] = useState<TextRow[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(true);
@@ -130,7 +132,9 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   /** Apply one sync. Caller must already be on the account queue, or be the queue. */
   async function syncNow(quiet: boolean, scope: DbScope): Promise<SyncResult | null> {
     if (!scope.userId || getActiveUserId() !== scope.userId) return null;
-    const result = await runAccountSyncUntilQuiet(scope.db, scope.epoch);
+    const result = await runAccountSyncUntilQuiet(scope.db, scope.epoch, () => {
+      setLoadNote("loading");
+    });
     if (result.aborted || getActiveUserId() !== scope.userId) return result;
     announceLibraryChange(scope.userId);
     applyPreferencesToUi(readPreferences());
@@ -392,6 +396,10 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   }
 
   useEffect(() => {
+    setLoadNote((current) => current ?? "checking");
+  }, []);
+
+  useEffect(() => {
     if (sessionPending) return;
 
     let cancelled = false;
@@ -411,6 +419,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
 
         const rows = await listTexts(db);
         if (cancelled || getActiveUserId() !== userId) return;
+        if (rows.length > 0) setLoadNote("loading");
         previousUserIdRef.current = userId;
         setTexts(rows);
         if (userChanged) {
@@ -514,6 +523,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
 
   return {
     ready,
+    loadNote,
     sessionPending,
     isLoggedIn,
     texts,

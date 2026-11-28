@@ -20,6 +20,10 @@ type AuthControlsProps = {
   googleConfigured: boolean;
   /** If set, Log out asks the parent first (e.g. clear-data prompt). */
   onSignOutRequest?: () => void;
+  /** Log out is already flushing or tearing down. */
+  signOutPending?: boolean;
+  /** The provider request, or a direct sign-out, is in flight. */
+  onBusyChange?: (busy: boolean) => void;
   ref?: Ref<AuthControlsHandle>;
 };
 
@@ -27,6 +31,8 @@ export function AuthControls({
   githubConfigured,
   googleConfigured,
   onSignOutRequest,
+  signOutPending = false,
+  onBusyChange,
   ref,
 }: AuthControlsProps) {
   const { data: session, isPending } = useSession();
@@ -51,6 +57,10 @@ export function AuthControls({
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -170,7 +180,7 @@ export function AuthControls({
         <button
           type="button"
           className="btn btn--ghost"
-          disabled={busy}
+          disabled={busy || signOutPending}
           onClick={() => {
             if (onSignOutRequest) onSignOutRequest();
             else void handleSignOut();

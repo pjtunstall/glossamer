@@ -59,7 +59,7 @@ export function AppShell({ oauth }: AppShellProps) {
     isLoggedIn: library.isLoggedIn,
   });
 
-  if (!library.ready) return <LoadingScreen />;
+  if (!library.ready) return <LoadingScreen note={library.loadNote} />;
 
   const choosingLanguage = library.showForm;
   const defsVisible = chrome.defsOpen || choosingLanguage;

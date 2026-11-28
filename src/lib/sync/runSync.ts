@@ -365,10 +365,12 @@ async function applyPullPage(
 /**
  * Exchange rows with the server while signed in.
  * Pull missing remotes first, disambiguate local titles, then push unsynced.
+ * `onAccountTexts` runs when a download page contains at least one text, before that page is applied.
  */
 export async function runAccountSync(
   db: GlossamerDB,
   epoch: number,
+  onAccountTexts?: () => void,
 ): Promise<SyncResult> {
   const stillCurrent = () => syncGates(epoch).apply;
   try {
@@ -384,6 +386,7 @@ export async function runAccountSync(
           pullFailed = true;
           break;
         }
+        if (remote.texts.length > 0) onAccountTexts?.();
         const pagePulled = await applyPullPage(db, remote, stillCurrent);
         pulled = {
           texts: pulled.texts + pagePulled.texts,
@@ -568,12 +571,13 @@ const MAX_SYNC_PASSES = 5;
 export async function runAccountSyncUntilQuiet(
   db: GlossamerDB,
   epoch: number,
+  onAccountTexts?: () => void,
 ): Promise<SyncResult> {
-  let result = await runAccountSync(db, epoch);
+  let result = await runAccountSync(db, epoch, onAccountTexts);
   for (let pass = 1; pass < MAX_SYNC_PASSES; pass += 1) {
     if (!result.more || !result.ok || result.aborted) break;
     if (!syncGates(epoch).push) return { ...result, aborted: true, more: false };
-    result = await runAccountSync(db, epoch);
+    result = await runAccountSync(db, epoch, onAccountTexts);
   }
   return result;
 }

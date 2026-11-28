@@ -35,9 +35,12 @@ export function SiteHeader({
   const importInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
   const waiting =
     lookup.lookupLoading ||
     library.sessionPending ||
+    account.accountBusy ||
+    authBusy ||
     (library.showForm &&
       !library.draft.languages &&
       !library.draft.loadError);
@@ -128,6 +131,8 @@ export function SiteHeader({
           githubConfigured={oauth.github}
           googleConfigured={oauth.google}
           onSignOutRequest={account.requestSignOut}
+          signOutPending={account.accountBusy}
+          onBusyChange={setAuthBusy}
         />
         <button
           type="button"

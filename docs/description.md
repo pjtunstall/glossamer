@@ -58,13 +58,15 @@ Every response sends `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame
 
 Landscape layout puts definitions on the left and the reader on the right. Portrait puts the reader on top and hides definitions until the header toggle or a word click opens them.
 
+The first HTML is the header alone, with the mark spinning. It does not say that texts are loading, because the server cannot see IndexedDB and a signed-in browser may be ahead of the account. The sentence waits 200ms. If the shell is still up, it says “Checking for saved texts…”, and it changes to “Loading saved texts…” only once this browser’s IndexedDB has listed a text, or a sync download page has arrived that contains one. A load that finishes within those 200ms shows neither sentence. A library with no texts stays on the checking line until the shell is replaced by the app. The shell stays up through the session check, the local list, and, when this load is treated as a new sign-in and there is nothing to ask about guest rows, the sync that follows. Once the app is showing, the same mark spins during a lookup, while the session or the language list is still loading, while a provider sign-in request is in flight, and while log-out or the guest-data choice is copying, discarding, or cancelling.
+
 **Add a text.** The user searches the Wiktapi language list (plus a synthetic “Any | ?”), pastes a passage, and optionally types a title. Submit refuses a passage longer than 20,000 Unicode code points (not UTF-16 units), writes the text locally when it fits, then, if signed in, syncs. The reader shows one page at a time.
 
 **Edit a text.** The pen opens that same form filled in. Saving an unchanged draft does nothing. A title-only change keeps the id and, once the row has been synced, is pushed as a title update. A body or language change on a row that has not been synced yet is written over that same id. A body or language change on a synced row is one local transaction: the old row is deleted, an unsynced tombstone is written, and a new id is stored with `replaces_id` pointing at the old one. The next sync sends that pair as `textReplacements`. The server tombstones the old id and inserts the new text in one Postgres transaction, so the account does not drop the old passage unless the new one is stored. If that transaction rolls back, the account still has the old text and this device keeps the edit for a retry. Lookup history stays with the language, not the text id.
 
 **Read and look up.** Each word-like token is a button. A click resolves the word against Wiktionary and shows the entry. A hit appends a history row for that language. A miss is shown and is not stored. The history list is the default definitions view. Clicking a history row redisplays it and does not add a row. A trash control deletes that history row. Highlighting (menu) marks every case-insensitive match of the last clicked surface on the current page. A header search looks up a typed word in the open text’s language, with an empty context sentence. A search that misses is not stored either.
 
-**Account.** Log in is GitHub and/or Google, whichever credentials exist. The login dialog says that logging in starts saving texts, lookup history, and context sentences to the account. If this browser still has guest rows, a second dialog offers: bring them into the account, discard them, or cancel (sign out and leave the guest rows alone). Log out uploads pending rows, deletes the local account database, and signs out. If that upload fails, or if rows were refused and parked, the session stays and the local rows stay. Remote rows stay. Menu → Clear data wipes the guest database when logged out, or account app data (server and this browser) when logged in, and leaves the login in place. Clear data while signed in is accepted only while the session is younger than 10 minutes, and copies already stored on other devices stay there. Either way, language and highlighting return to Any and highlighting on, and that default is not uploaded until the user changes it. Menu → Close account deletes the Better Auth user first; this browser’s account database is wiped only after that succeeds, and the language slot returns to the defaults so a new account on this browser is not seeded from the closed one. Log out keeps the last language so the guest session stays usable. Foreign keys cascade, so preferences, texts, lookups, and contexts go with the user.
+**Account.** Log in is GitHub and/or Google, whichever credentials exist. The header mark spins from the click until the provider request leaves this page, and again while log-out uploads pending rows and ends the session. The login dialog says that logging in starts saving texts, lookup history, and context sentences to the account. If this browser still has guest rows, a second dialog offers: bring them into the account, discard them, or cancel (sign out and leave the guest rows alone). Log out uploads pending rows, deletes the local account database, and signs out. If that upload fails, or if rows were refused and parked, the session stays and the local rows stay. Remote rows stay. Menu → Clear data wipes the guest database when logged out, or account app data (server and this browser) when logged in, and leaves the login in place. Clear data while signed in is accepted only while the session is younger than 10 minutes, and copies already stored on other devices stay there. Either way, language and highlighting return to Any and highlighting on, and that default is not uploaded until the user changes it. Menu → Close account deletes the Better Auth user first; this browser’s account database is wiped only after that succeeds, and the language slot returns to the defaults so a new account on this browser is not seeded from the closed one. Log out keeps the last language so the guest session stays usable. Foreign keys cascade, so preferences, texts, lookups, and contexts go with the user.
 
 **Export / import.** Export downloads the active database (guest or account) plus preferences as JSON. Import replaces texts, lookups, and contexts in the active database. Signed in, a confirmation explains that this replaces the account, and rows the file does not contain are deleted. Guest import does not ask.
 
@@ -280,10 +282,14 @@ The reader attaches one click handler. It reads `data-word` and `data-start` fro
 
 ### Page load
 
+The document renders the header, mark spinning, and no sentence. The sentence waits 200ms, then shows “Checking for saved texts…” if the shell is still up. A local text, or a download page that lists one, switches that line to “Loading saved texts…”. A load that finishes within 200ms shows neither line. Neither line is in the server HTML.
+
 ```mermaid
 flowchart TD
   page["page.tsx Home"] --> shell["AppShell"]
-  shell --> session["useSession"]
+  shell --> blank["header only, no sentence"]
+  blank --> check["still up after 200ms: Checking for saved texts…"]
+  check --> session["useSession"]
   session --> authGet["GET /api/auth/get-session"]
   shell --> langs["useLanguages"]
   langs --> langRoute["GET /api/languages"]
@@ -295,10 +301,16 @@ flowchart TD
   shell --> setUser["setDbUser(session user id or null)"]
   setUser --> listTexts["listTexts"]
   listTexts --> idb[("IndexedDB getDb")]
+  listTexts -->|one or more rows| loading["Loading saved texts…"]
+  listTexts -->|no rows| holdCheck["stay on Checking"]
   shell --> prefs["readPreferences"]
   prefs --> ls[("localStorage")]
   shell -->|"signed in, no guest prompt"| sync["performSync → runAccountSync"]
+  sync -->|a page lists texts| loading
   shell -->|"just signed in, guest rows exist"| prompt["LoginSyncDialog"]
+  loading --> ready["setReady, show the app"]
+  holdCheck --> ready
+  prompt --> ready
 ```
 
 ### Paste a text
