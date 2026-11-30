@@ -4,7 +4,7 @@ What [description.md](description.md), [reviews/fable/progress.md](reviews/fable
 
 Priority is how soon the item is worth changing.
 
-- **High.** A session can lose the only copy of saved work, or a click that looks safe deletes rows that never reached the server.
+- **High.** A session can lose the only copy of saved work.
 - **Medium.** A reader can be left with a stale library, a parked edit, a missed lookup, or a deployment that can be driven past its stated limits.
 - **Low.** A documented bound, a cache, or a choice that leaves saved texts in place.
 
@@ -15,7 +15,6 @@ Priority is how soon the item is worth changing.
 - [Removing a text leaves that language’s history](#removing-a-text-leaves-that-languages-history) — low
 - [The tombstone cap drops the oldest](#the-tombstone-cap-drops-the-oldest) — low
 - [Clear data leaves copies on other devices](#clear-data-leaves-copies-on-other-devices) — low
-- [Cancel sign-in drops the local account copy](#cancel-sign-in-drops-the-local-account-copy) — high
 - [The browser can evict guest storage](#the-browser-can-evict-guest-storage) — high
 - [The text cap is a shared estimate](#the-text-cap-is-a-shared-estimate) — low
 - [Rate limits are per isolate](#rate-limits-are-per-isolate) — medium
@@ -65,14 +64,6 @@ A pull that has already passed its epoch check can still insert a row once. The 
 Clear data while signed in deletes this user’s app rows on the server and wipes this browser. Other devices that already downloaded those rows are not told to delete them, because the tombstones go with the wipe. The dialog says those copies stay. The progress note records that dialog as done (S8).
 
 [description.md](description.md) (account, auth lifecycle).
-
-## Cancel sign-in drops the local account copy
-
-**Priority: high.** Cancel looks like the safe abort, and it deletes the local account database without uploading. Unsynced rows left from an earlier session on this browser are gone. Guest rows stay.
-
-Cancel on the guest prompt does not upload. It deletes the local account database and signs out, and leaves the guest database in place. The next login downloads the server copy. Anything that existed only in that local account database is gone.
-
-[description.md](description.md) (auth lifecycle, reviewer notes).
 
 ## The browser can evict guest storage
 

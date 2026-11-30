@@ -129,8 +129,7 @@ export function useAccount(deps: AccountDeps) {
   }
 
   async function handleLoginCancelGuest() {
-    // Abort sign-in: leave guest data alone, do not sync, sign out.
-    const scope = captureScope();
+    // Abort sign-in: leave guest data and the local account copy, do not sync, sign out.
     deps.setShowLoginSyncPrompt(false);
     deps.setLoginGuestCounts(null);
     holdSync("teardown");
@@ -141,14 +140,6 @@ export function useAccount(deps: AccountDeps) {
     }
     await whileAccountBusy(() =>
       enqueueAccountWork(async () => {
-        if (scope.userId) {
-          try {
-            await clearActiveDatabase(scope.db);
-            announceLibraryChange(scope.userId);
-          } catch {
-            // Still sign out.
-          }
-        }
         try {
           await signOut();
         } catch {
