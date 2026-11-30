@@ -27,6 +27,7 @@ import type { TextRow } from "@/lib/db/types";
 import { textTooLongMessage } from "@/lib/limitMessages";
 import { clearDefineCache } from "@/lib/lookup/fetchDefine";
 import {
+  activatePreferenceOwner,
   editPreferences,
   readPreferences,
   type LocalPreferences,
@@ -408,7 +409,15 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     const justLoggedIn = Boolean(userId && userId !== previousUserId);
 
     const userChanged = userId !== previousUserId;
-    if (userChanged) clearDefineCache();
+    if (userChanged) {
+      clearDefineCache();
+      const before = readPreferences();
+      // Snapshot the guest record before the account record replaces it.
+      if (userId && (before.ownerId ?? null) !== userId) {
+        loginPrefSnapshotRef.current = before;
+      }
+      applyPreferencesToUi(activatePreferenceOwner(userId), true);
+    }
 
     async function load() {
       try {
@@ -447,7 +456,10 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
           if (cancelled || getActiveUserId() !== userId) return;
           if (guestData) {
             // One-time choice: bring guest rows into the account, or discard.
-            loginPrefSnapshotRef.current = readPreferences();
+            // Keep the guest snapshot taken before the account record was loaded.
+            if (!loginPrefSnapshotRef.current) {
+              loginPrefSnapshotRef.current = readPreferences();
+            }
             setLoginGuestCounts(await countGuestData());
             setShowLoginSyncPrompt(true);
           } else {

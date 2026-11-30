@@ -108,7 +108,7 @@ The dictionary page a lookup settled on. The word the user clicked may be an inf
 
 ### localStorage
 
-One small store for the whole origin, shared by every account that uses this browser. Preferences live in a single key here.
+One small store for the whole origin. The active preference record is `glossamer.preferences`. The guest and each account have their own saved record, and a dirty edit belongs to the owner who made it.
 
 ### LRU
 

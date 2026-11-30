@@ -15,7 +15,16 @@ export type LocalPreferences = PreferenceValues & {
   /** Server `updated_at` last accepted. Null until a server row has been accepted. */
   updatedAt: string | null;
   dirty: boolean;
+  /**
+   * Guest is null. Absent on a record written before owners were split.
+   * Sync pushes a dirty record only while this owner is the signed-in user.
+   */
+  ownerId?: string | null;
 };
+
+function sameOwner(local: LocalPreferences): { ownerId?: string | null } {
+  return local.ownerId === undefined ? {} : { ownerId: local.ownerId };
+}
 
 export type ServerPreferences = PreferenceValues & {
   updatedAt: string;
@@ -36,6 +45,7 @@ export function reconcilePull(
     highlighting: server.highlighting,
     updatedAt: server.updatedAt,
     dirty: false,
+    ...sameOwner(local),
   };
 }
 
@@ -73,6 +83,7 @@ export function reconcileRejectedPush(
       highlighting: server.highlighting,
       updatedAt: server.updatedAt,
       dirty: false,
+      ...sameOwner(local),
     };
   }
   return {
@@ -81,6 +92,7 @@ export function reconcileRejectedPush(
     highlighting: local.highlighting,
     updatedAt: server.updatedAt,
     dirty: true,
+    ...sameOwner(local),
   };
 }
 
@@ -107,6 +119,7 @@ export function notePreferencePushAccepted(
       highlighting: sent.highlighting,
       updatedAt: serverUpdatedAt,
       dirty: false,
+      ...sameOwner(local),
     };
   }
   return { ...local, updatedAt: serverUpdatedAt, dirty: true };

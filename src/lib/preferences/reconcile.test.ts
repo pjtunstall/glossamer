@@ -39,6 +39,14 @@ describe("preference pull", () => {
     expect(reconcilePull(dirty, server())).toEqual(dirty);
   });
 
+  it("keeps the owner when the server row replaces a clean record", () => {
+    expect(reconcilePull(local({ ownerId: "user-a" }), server())).toMatchObject({
+      language: "en",
+      dirty: false,
+      ownerId: "user-a",
+    });
+  });
+
   it("accepts the server row when the local record is clean", () => {
     expect(reconcilePull(local(), server())).toEqual({
       language: "en",
