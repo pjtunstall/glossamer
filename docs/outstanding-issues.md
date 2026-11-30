@@ -19,9 +19,6 @@ Priority is how soon the item is worth changing.
 - [Definitions stay in this browser](#definitions-stay-in-this-browser) — low
 - [Highlighting marks the clicked surface](#highlighting-marks-the-clicked-surface) — low
 - [A timed-out request is not retried](#a-timed-out-request-is-not-retried) — medium
-- [Cancel sign-in keeps the local account copy](#cancel-sign-in-keeps-the-local-account-copy) — low
-- [Session IP and user agent stay stored](#session-ip-and-user-agent-stay-stored) — low
-- [Dictionary text is stored up to the body cap](#dictionary-text-is-stored-up-to-the-body-cap) — low
 - [The parchment background is undecided](#the-parchment-background-is-undecided) — low
 
 ## Two open devices meet on the next sync
@@ -109,34 +106,6 @@ A define request that hits its 20 second deadline fails once, shows the error an
 The notes ask for a check that each resource has a fitting console message, a fitting message on screen, and a fitting retry policy when it is not immediately available.
 
 [description.md](description.md) (lookup behavior, sync rules). [personal-notes.md](personal-notes.md) (Errors).
-
-## Cancel sign-in keeps the local account copy
-
-**Priority: low.** Unsynced texts stay in this browser’s account database. The guest library does not show them. They upload on the next login of that account.
-
-Cancel signs out without uploading and without deleting that database. Unsynced rows from an earlier session on this browser stay for that next login. Log out still uploads first. If the flush fails, the session stays, and the local rows stay with it. An in-flight sync is dropped after cancel, logout, clear, or close account. A lookup that finishes after sign-out stays out of the guest database.
-
-[description.md](description.md) (auth lifecycle, reviewer notes).
-
-## Session IP and user agent stay stored
-
-**Priority: low.** These columns are session metadata. Close account removes them with the user. Clear data leaves the login, and the rows with it.
-
-Better Auth’s `account` table still has `access_token`, `refresh_token`, and `id_token`. Create and update hooks write null, and a migration clears rows that already had a token. Session `ip_address` and `user_agent` are still stored. Nothing in the app reads them. Closing the account cascades from `user` and removes the account row. Clear data leaves that row.
-
-The token work left the session columns in place. They are not provider credentials.
-
-[description.md](description.md) (data model, reviewer notes). [reviews/security/plan.md](reviews/security/plan.md) (Phase 6).
-
-## Dictionary text is stored up to the body cap
-
-**Priority: low.** Glosses are shown as text. A Wiktapi body under 8 MiB is still cached in this browser, and the trimmed fields inside it keep their length.
-
-Trimmed glosses, and the user’s own passage, are React text children. A hostile Wiktapi response can still put arbitrary strings on screen and into IndexedDB. The server stops reading that response at 8 MiB. The local definition cache is still capped at 100 MB.
-
-The 8 MiB figure is the buffer limit. Fields inside a body under that cap are not cut further.
-
-[description.md](description.md) (reviewer notes). [reviews/security/progress.md](reviews/security/progress.md) (Phase 3).
 
 ## The parchment background is undecided
 
