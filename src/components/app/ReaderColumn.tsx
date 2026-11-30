@@ -176,7 +176,7 @@ export function ReaderColumn({
         ) : showForm ? (
           <TextForm
             draft={library.draft}
-            isLoggedIn={library.isLoggedIn}
+            isSignedIn={library.isSignedIn}
             canCancel={Boolean(activeText)}
             editing={library.editingId !== null}
             onSubmit={(event) => {

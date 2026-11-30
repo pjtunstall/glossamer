@@ -156,7 +156,7 @@ export const LOOKUP_FETCH_TIMEOUT_MS = 20_000;
 /**
  * One attempt for a sync download page, a sync upload, or clearing account
  * data. The request aborts when this elapses and is not sent again until
- * the next sync, logout, or clear.
+ * the next sync, sign-out, or clear.
  */
 export const SYNC_FETCH_TIMEOUT_MS = 30_000;
 

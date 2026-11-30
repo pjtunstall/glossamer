@@ -6,15 +6,15 @@ Living note of what has landed from `docs/reviews/correctness-plan.md`. The issu
 
 Landed.
 
-Storage helpers take the Dexie handle captured at the start of the action. `getDb()` after an `await` is no longer how a write chooses its database. `src/lib/db/scope.ts` captures `{ db, userId, epoch }`. A signed-in scope is not writable during a flush or a teardown, and it does not follow a later sign-out into `glossamer-guest`. A guest scope stays writable during the login-choice hold.
+Storage helpers take the Dexie handle captured at the start of the action. `getDb()` after an `await` is no longer how a write chooses its database. `src/lib/db/scope.ts` captures `{ db, userId, epoch }`. A signed-in scope is not writable during a flush or a teardown, and it does not follow a later sign-out into `glossamer-guest`. A guest scope stays writable during the sign-in-choice hold.
 
-`src/lib/sync/epoch.ts` is the epoch. `syncGates` allows both apply and push only when the captured epoch is still current and the hold is `open` or `flushing`. Logout, cancel, clear, close account, and a real user-id change bump it. `src/lib/sync/queue.ts` is the single account queue for sync, preference posts, remote deletes, the login choice, logout, clear, and close account. `"online"` does not start a sync while the login dialog is open or while a teardown is in progress.
+`src/lib/sync/epoch.ts` is the epoch. `syncGates` allows both apply and push only when the captured epoch is still current and the hold is `open` or `flushing`. Sign-out, cancel, clear, close account, and a real user-id change bump it. `src/lib/sync/queue.ts` is the single account queue for sync, preference posts, remote deletes, the sign-in choice, sign-out, clear, and close account. `"online"` does not start a sync while the sign-in dialog is open or while a teardown is in progress.
 
 Lookups capture `{ db, userId, textId, requestId }`. History is written only when that scope is still writable. The panel updates only when that request is still the latest and that text is still open. Switching texts bumps the request id and clears the panel.
 
-Logout flushes on the queue and tries once more if rows appeared during the flush. A failed or aborted flush keeps the session and the local rows. Success wipes the account database, then signs out. Cancel bumps the epoch, wipes the captured account database, and signs out without uploading. Close account calls `deleteUser()` first and wipes the local account database only after that succeeds. `DELETE /api/account/data` deletes texts, lookups, contexts, and preferences in one transaction; a failed response does not wipe the local database. Reloading while the same user is signed in does not jump to the newest text.
+Sign-out flushes on the queue and tries once more if rows appeared during the flush. A failed or aborted flush keeps the session and the local rows. Success wipes the account database, then signs out. Cancel bumps the epoch, wipes the captured account database, and signs out without uploading. Close account calls `deleteUser()` first and wipes the local account database only after that succeeds. `DELETE /api/account/data` deletes texts, lookups, contexts, and preferences in one transaction; a failed response does not wipe the local database. Reloading while the same user is signed in does not jump to the newest text.
 
-`docs/description.md` auth lifecycle, the sync-queue paragraph, the close-account chart, and the cancel/logout reviewer note match this.
+`docs/description.md` auth lifecycle, the sync-queue paragraph, the close-account chart, and the cancel/sign-out reviewer note match this.
 
 Left on purpose:
 
@@ -22,9 +22,9 @@ Left on purpose:
 - Deletes can still come back. There are no tombstones.
 - Preference clobber, and clear data recreating the server preference row, were left here and are done in Phase 2.
 
-Tests: `src/lib/sync/epoch.test.ts` (a bumped epoch closes apply and push; a logout flush may upload only on the epoch captured after the hold) and `src/lib/db/scope.test.ts`. The earlier characterisation tests still pass.
+Tests: `src/lib/sync/epoch.test.ts` (a bumped epoch closes apply and push; a sign-out flush may upload only on the epoch captured after the hold) and `src/lib/db/scope.test.ts`. The earlier characterisation tests still pass.
 
-Checked in the browser while signed in: switching texts leaves the reader on the text on screen, and a definition opened on one text is gone after the switch. Logout, cancel, and clear were not exercised on that account.
+Checked in the browser while signed in: switching texts leaves the reader on the text on screen, and a definition opened on one text is gone after the switch. Sign-out, cancel, and clear were not exercised on that account.
 
 ## Phase 2 — One preference record, one form draft
 
@@ -34,7 +34,7 @@ Landed.
 
 Pull applies server preferences only when the local record is clean. A download that returns after a local edit cannot write `localStorage` or be pushed back. The server compares the client’s `updatedAt` with `preferences.updated_at` and rejects the push when the server row is newer. A rejected push is applied locally only if the client is still clean; a dirty edit stays for a later attempt. If the user edits again while a push is in flight, that newer edit stays dirty and the base moves forward to the time just written.
 
-The paste form keeps its own draft. Sync updates highlighting, and updates the draft language only while the form is closed. A single search hit highlights that row and does not call `chooseLanguage`. Clear data (guest or account) and a successful close account reset the slot to Any and highlighting on, clean, with no server time. Log out leaves the slot. Cancel sign-in writes back the snapshot taken when the guest prompt opened.
+The paste form keeps its own draft. Sync updates highlighting, and updates the draft language only while the form is closed. A single search hit highlights that row and does not call `chooseLanguage`. Clear data (guest or account) and a successful close account reset the slot to Any and highlighting on, clean, with no server time. Sign out leaves the slot. Cancel sign-in writes back the snapshot taken when the guest prompt opened.
 
 `docs/description.md` preference slot, sync rules, auth lifecycle, import, the paste and sync charts, and the preference reviewer note match this.
 
@@ -130,11 +130,11 @@ Tests: `src/lib/text/paginate.test.ts` and `src/lib/text/contextSentence.test.ts
 
 Landed.
 
-Each sync download page, each sync upload, and the account-data delete aborts after 30 seconds, once. The attempt is not sent again until the next sync, logout, or clear. A page that does not finish is not applied. Pages that already arrived stay, the download is unfinished, and local changes are still uploaded. The queue moves on, so a logout flush fails and stays signed in instead of waiting. A clear that does not finish leaves the local database and the preference slot in place.
+Each sync download page, each sync upload, and the account-data delete aborts after 30 seconds, once. The attempt is not sent again until the next sync, sign-out, or clear. A page that does not finish is not applied. Pages that already arrived stay, the download is unfinished, and local changes are still uploaded. The queue moves on, so a sign-out flush fails and stays signed in instead of waiting. A clear that does not finish leaves the local database and the preference slot in place.
 
-`docs/description.md` configuration table, the sync-queue paragraph, and the logout and clear paragraphs match this.
+`docs/description.md` configuration table, the sync-queue paragraph, and the sign-out and clear paragraphs match this.
 
-Left on purpose: logout and clear were not run on the signed-in account.
+Left on purpose: sign-out and clear were not run on the signed-in account.
 
 Tests: `src/lib/net/fetchWithDeadline.test.ts`. A fetch that never responds rejects once, and the caller does not try again.
 

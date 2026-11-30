@@ -1,4 +1,4 @@
-export type SyncHold = "open" | "login-choice" | "flushing" | "teardown";
+export type SyncHold = "open" | "sign-in-choice" | "flushing" | "teardown";
 
 let epoch = 0;
 let hold: SyncHold = "open";
@@ -19,7 +19,7 @@ export function bumpEpoch(): number {
 /**
  * Whether a sync that captured `captured` may apply a pull or send a push.
  * Both gates use the same rule: the epoch is unchanged, and the browser
- * is either idle or inside the logout flush that is allowed to upload.
+ * is either idle or inside the sign-out flush that is allowed to upload.
  */
 export function syncGates(captured: number): { apply: boolean; push: boolean } {
   const allowed =
@@ -38,7 +38,7 @@ export function holdSync(next: Exclude<SyncHold, "open">): number {
   return bumpEpoch();
 }
 
-/** Login choice finished, or a failed logout/clear should accept work again. */
+/** Sign-in choice finished, or a failed sign-out/clear should accept work again. */
 export function releaseSyncHold(): number {
   hold = "open";
   return bumpEpoch();

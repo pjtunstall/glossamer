@@ -22,9 +22,9 @@ Three stores, switched by different rules:
 
 `activeUserId` in `src/lib/db/schema.ts` is a module global. `getDb()` reads it at the moment of the call. Almost every storage helper does that after an `await`, rather than capturing the database at the start of the user action. The React session, the global, and the Better Auth cookie are three clocks. A lookup that started signed-in can finish against the guest database, and a sync that started against the account can finish by inserting the pull into whichever database is current.
 
-On top of that, sign-in is not a single transition. `AppShell` treats “session user id changed” as just-logged-in (`previousUserIdRef`). If the guest database still has texts, lookups, or contexts, it opens `LoginSyncDialog` and does not sync yet. The dialog’s three edges are bring, discard, and cancel. `window` `"online"` and any already-queued `performSync` are not disabled while the dialog is up. Cancel is specified as “do not push, wipe the local account database, sign out, leave the guest database”. That is only true if nothing else is already inside `runAccountSync`.
+On top of that, sign-in is not a single transition. `AppShell` treats “session user id changed” as just-signed-in (`previousUserIdRef`). If the guest database still has texts, lookups, or contexts, it opens `SignInSyncDialog` and does not sync yet. The dialog’s three edges are bring, discard, and cancel. `window` `"online"` and any already-queued `performSync` are not disabled while the dialog is up. Cancel is specified as “do not push, wipe the local account database, sign out, leave the guest database”. That is only true if nothing else is already inside `runAccountSync`.
 
-Logout and close-account are also not one transition. Logout pushes, then deletes the local account database even if the push threw, then calls `signOut`. Close-account deletes the local database first, then `deleteUser()`. Clear-account deletes server rows, then the local database, and does not touch preferences.
+Sign-out and close-account are also not one transition. Sign-out pushes, then deletes the local account database even if the push threw, then calls `signOut`. Close-account deletes the local database first, then `deleteUser()`. Clear-account deletes server rows, then the local database, and does not touch preferences.
 
 ### 2. A saved row
 
@@ -82,7 +82,7 @@ Outside the queue:
 
 `runAccountSync` itself is pull, then `putMissingRows`, then title repair, then up to 20 pushes. Those steps are not restartable as a unit. The `catch` at the bottom reports pulled and pushed counts as zero even when the pull, or a previous round’s marks, already committed.
 
-None of those fetches, and none of `fetchDefine`, `fetchTrimmedWord`, or `fetchLanguageOptions`, pass an `AbortSignal` or any other deadline. The token bucket is the only timer on the way to Wiktapi: it waits at most `WIKTAPI_RATE_WAIT_MS` (5 seconds) and then throws 429. A response that is merely slow, or a connection that never completes, does not throw. `performSync` chains on the previous promise, and logout awaits that chain, so one hung `GET` or `POST /api/sync` holds every later sync and the logout flush with it. The lookup panel has the same shape: `lookupLoading` stays true until `runLookup` settles, which is “Looking up…” for as long as `fetch` takes.
+None of those fetches, and none of `fetchDefine`, `fetchTrimmedWord`, or `fetchLanguageOptions`, pass an `AbortSignal` or any other deadline. The token bucket is the only timer on the way to Wiktapi: it waits at most `WIKTAPI_RATE_WAIT_MS` (5 seconds) and then throws 429. A response that is merely slow, or a connection that never completes, does not throw. `performSync` chains on the previous promise, and sign-out awaits that chain, so one hung `GET` or `POST /api/sync` holds every later sync and the sign-out flush with it. The lookup panel has the same shape: `lookupLoading` stays true until `runLookup` settles, which is “Looking up…” for as long as `fetch` takes.
 
 There is no fencing token tying a sync to a session generation. The `session` value inside `performSync` is the one from the render that enqueued it. An in-flight click handler closes over the same kind of snapshot: after `await runLookup`, it still believes `session.user` is set, and it calls `getDb()` for whoever `activeUserId` is now.
 
@@ -161,7 +161,7 @@ NOTE: Two open devices meet on the next sync. Tabs in this browser reload after 
 
 ### The sync queue does not cover the operations that race it
 
-`pushPreferencesOnly` is used for language choice and highlighting (`chooseLanguage`, `toggleHighlighting`, import, logout). Sequence that loses a newer choice:
+`pushPreferencesOnly` is used for language choice and highlighting (`chooseLanguage`, `toggleHighlighting`, import, sign-out). Sequence that loses a newer choice:
 
 1. A sync `GET` is in flight (page load, `"online"`, or the sync after a lookup).
 2. The user changes highlighting or language. `localStorage` updates. `POST` with only preferences may even land on the server.
@@ -172,25 +172,25 @@ NOTE: Two open devices meet on the next sync. Tabs in this browser reload after 
 
 Clear-account is the same shape, one level up. `confirmClearAccountData` deletes server rows and then the local database. It does not drain or invalidate `syncQueueRef`. A `pushBatch` that already listed unsynced rows will `POST` them after the delete and insert them again (`ON CONFLICT DO NOTHING` does not help, because the rows are gone). Preferences are not in IndexedDB, so they survive the clear either way, and the next push recreates `preferences`. The dialog says texts, history, and context sentences are removed. After the next sync they can be back, and the language and highlighting were never cleared.
 
-Close-account has the mirror image. `confirmCloseAccount` wipes IndexedDB, then `deleteUser()`. If `deleteUser` fails, the local copy is already gone and the server account is still there; the next login pulls it. `localStorage` is not cleared, so a later new user id on this origin is seeded with the closed account’s language and highlighting as soon as something syncs. Logout has the flush-then-wipe order: if the flush throws, unsynced rows are still deleted locally and exist on the server only if an earlier push had accepted them.
+Close-account has the mirror image. `confirmCloseAccount` wipes IndexedDB, then `deleteUser()`. If `deleteUser` fails, the local copy is already gone and the server account is still there; the next sign-in pulls it. `localStorage` is not cleared, so a later new user id on this origin is seeded with the closed account’s language and highlighting as soon as something syncs. Sign-out has the flush-then-wipe order: if the flush throws, unsynced rows are still deleted locally and exist on the server only if an earlier push had accepted them.
 
 Import while signed in replaces the local stores, then `pushPreferencesOnly` and `runAccountSync`. Pull runs first, so every server id missing from the file is copied back. The import is a union with the account, not a replace. A `GET` that started before the import applies its snapshot the same way, and can also put pre-import preferences back. Invalid texts and lookups in the file are skipped with no per-row error (`importGuestData`); a single over-long text fails the whole import before the transaction; lookup ids are truncated to 64 characters rather than rejected, so two long ids can collapse to one `bulkPut`. The success note reports how many rows were kept, not how many were dropped.
 
 ### Signing in and out can write the other database
 
-`handleLoginCancelGuest` sets the global to the account user, clears that database, and signs out. It does not wait for `syncQueueRef`. Combined with the stale-closure lookup:
+`handleSignInCancelGuest` sets the global to the account user, clears that database, and signs out. It does not wait for `syncQueueRef`. Combined with the stale-closure lookup:
 
 - A click that started signed in finishes `recordLookup` after `setDbUser(null)`. `addLookup` and `addContextIfNew` write the guest database. The handler’s closed-over `session.user` is still set, so it enqueues `performSync`. If the cookie is still present, that sync pushes whatever `getDb()` returns now, which can be guest rows, into the account. That is a bring, without the dialog.
 - If `putMissingRows` runs after cancel has cleared the account database but before `setDbUser(null)`, the pull fills the account database again. Cancel was supposed to drop this browser’s account copy.
 - If it runs after `setDbUser(null)`, the account pull is inserted into the guest database.
 
-`"online"` during the login dialog is enough to start `performSync` before bring, discard, or cancel. Discard is specified as “throw away this browser’s guest rows, then sync the account”. An overlapping sync is harmless only if the account database was empty. If this browser still had unsynced account rows from a crashed session, that sync pushes them before the user chooses, including before cancel, which is specified not to push.
+`"online"` during the sign-in dialog is enough to start `performSync` before bring, discard, or cancel. Discard is specified as “throw away this browser’s guest rows, then sync the account”. An overlapping sync is harmless only if the account database was empty. If this browser still had unsynced account rows from a crashed session, that sync pushes them before the user chooses, including before cancel, which is specified not to push.
 
-Logout’s own `performSync` is awaited, and it re-asserts `setDbUser(userId)` first. Work queued after that await is not covered. `requestSignOut` then clears the account database and signs out. A `recordLookup` that lands in that gap writes the user it still sees in the closure, then a follow-up sync can pull the account back into the database logout just cleared, or push into the guest database after the session effect flips the global.
+Sign-out’s own `performSync` is awaited, and it re-asserts `setDbUser(userId)` first. Work queued after that await is not covered. `requestSignOut` then clears the account database and signs out. A `recordLookup` that lands in that gap writes the user it still sees in the closure, then a follow-up sync can pull the account back into the database sign-out just cleared, or push into the guest database after the session effect flips the global.
 
-Guest merge (`mergeGuestIntoActiveDb`) aborts before copying if a text is over the character cap or the total would pass 20 MiB, and in that case it leaves the guest database in place. The dialog is already closed. The next full load treats a non-null user id as just-logged-in again (`previousUserIdRef` starts null), so the prompt returns on reload. Until then the user is signed in and the guest rows are not in the account. Definitions are never copied; that part is rebuildable. Ids that already exist in the account database are skipped and then the guest copies are deleted, which drops a guest body that differed (above).
+Guest merge (`mergeGuestIntoActiveDb`) aborts before copying if a text is over the character cap or the total would pass 20 MiB, and in that case it leaves the guest database in place. The dialog is already closed. The next full load treats a non-null user id as just-signed-in again (`previousUserIdRef` starts null), so the prompt returns on reload. Until then the user is signed in and the guest rows are not in the account. Definitions are never copied; that part is rebuildable. Ids that already exist in the account database are skipped and then the guest copies are deleted, which drops a guest body that differed (above).
 
-One more cut that is specified and still sharp: logout clears the account database and does not copy it into the guest database. If guest rows were discarded at login, the reader is empty until the next login pulls. A failed flush in between has already thrown away unsynced local rows.
+One more cut that is specified and still sharp: sign-out clears the account database and does not copy it into the guest database. If guest rows were discarded at sign-in, the reader is empty until the next sign-in pulls. A failed flush in between has already thrown away unsynced local rows.
 
 ### Lookups record a different fact from the one on screen
 
@@ -220,7 +220,7 @@ That is a different gap from automatic retry. The app does not retry a failed lo
 
 NOTE: A request that hits its deadline is not retried by itself. See [A timed-out request is not retried](../../reviews.md#a-timed-out-request-is-not-retried).
 
-On the sync queue the hang is shared. Logout awaits `performSync`. A `/api/sync` fetch that never returns never fails the flush, never wipes, never calls `signOut`, and never shows “Could not upload”, because `runAccountSync` has not returned. Preference pushes and the syncs after later lookups wait behind it.
+On the sync queue the hang is shared. Sign-out awaits `performSync`. A `/api/sync` fetch that never returns never fails the flush, never wipes, never calls `signOut`, and never shows “Could not upload”, because `runAccountSync` has not returned. Preference pushes and the syncs after later lookups wait behind it.
 
 ### Contexts split from history, and duplicate quietly
 
@@ -274,7 +274,7 @@ These are the same machines, in the order a session actually runs them.
 
 **Import over a live account.** The file replaces IndexedDB and sets every imported `synced_at` to `""`. Pull inserts server rows the file did not have. Push inserts new ids and does not update old ones. A preference in the file sticks only if no stale pull writes the previous server preference afterwards.
 
-**Hung request.** A word click or a sync `fetch` never completes. The panel stays on “Looking up…”, or logout stays inside `await performSync` with no note. A later click does not cancel the first request. Nothing retries it, and nothing needs to: the stuck state is that the attempt never ends.
+**Hung request.** A word click or a sync `fetch` never completes. The panel stays on “Looking up…”, or sign-out stays inside `await performSync` with no note. A later click does not cancel the first request. Nothing retries it, and nothing needs to: the stuck state is that the attempt never ends.
 
 NOTE: A request that hits its deadline is not retried by itself. See [A timed-out request is not retried](../../reviews.md#a-timed-out-request-is-not-retried).
 
@@ -300,14 +300,14 @@ NOTE: Definitions stay in this browser. See [Definitions stay in this browser](.
 
 `plan.md` still says the first version has no way to delete history, and that clicking a not-found history row retries the lookup. The app does delete history rows (local always, remote best effort) and does not retry a stored miss. The plan’s “exchange rows, existing ids left alone” and “server preferences replace local ones” are what the code does; the gaps above are what that rule cannot say.
 
-`docs/description.md` matches the code on insert-only sync, best-effort delete, preference resurrection, cancel and logout wiping local account data, import followed by pull, sticky 404s, and contexts having no delete. The behaviour that document does not spell out, and that this review treats as the actual correctness risk, is:
+`docs/description.md` matches the code on insert-only sync, best-effort delete, preference resurrection, cancel and sign-out wiping local account data, import followed by pull, sticky 404s, and contexts having no delete. The behaviour that document does not spell out, and that this review treats as the actual correctness risk, is:
 
 - A remote delete that overlaps a pull can leave a permanent local zombie, not only a temporary resurrection.
-- `activeUserId` is sampled after every `await`, so logout and cancel can move writes and whole pull snapshots across the guest and account databases.
+- `activeUserId` is sampled after every `await`, so sign-out and cancel can move writes and whole pull snapshots across the guest and account databases.
 - `pushPreferencesOnly`, remote delete, and account clear are outside the sync queue, so a stale pull can revert preferences and a stale push can undo a clear.
 - Reopen does not reconstruct an auto-followed chain, and it compares form-of strings to page titles.
 - A context triple that already exists on the server is neither accepted nor rejected, so it retries forever and can duplicate on screen.
 - In-flight lookup results are applied with no generation, so the open panel can belong to a text the user has already left.
-- Define, language-list, and sync fetches have no deadline. A hung request leaves “Looking up…” up, or holds the sync queue including an awaited logout flush. Automatic retry is absent on purpose; the gap is that the attempt never fails.
+- Define, language-list, and sync fetches have no deadline. A hung request leaves “Looking up…” up, or holds the sync queue including an awaited sign-out flush. Automatic retry is absent on purpose; the gap is that the attempt never fails.
 
 NOTE: A request that hits its deadline is not retried by itself. See [A timed-out request is not retried](../../reviews.md#a-timed-out-request-is-not-retried).

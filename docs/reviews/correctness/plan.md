@@ -20,9 +20,9 @@ These are the product rules the implementation should follow. They replace the a
 4. **Import while signed in replaces the account’s texts, lookups, and contexts** with the file, after a confirmation that says so. It is not a silent union.
 5. **Guest rows whose id already exists are not dropped on the floor when the body differs.** The guest copy is saved under a new id.
 6. **A context sentence is shown while some history row in that language still has that lemma and that sentence.** Deleting the last such row deletes the context. The same sentence is stored once.
-7. **Logout does not discard unsynced rows.** If the flush fails, stay signed in and show the error.
+7. **Sign-out does not discard unsynced rows.** If the flush fails, stay signed in and show the error.
 8. **Close account deletes the server user first.** The local account database is wiped only after that succeeds.
-9. **Clear data means the account app rows and the saved preferences.** They are not recreated by the next sync. The login stays.
+9. **Clear data means the account app rows and the saved preferences.** They are not recreated by the next sync. The sign-in stays.
 10. **A stored miss can be retried.** Clicking a not-found history row, Try again, and submitting the same word again all refetch. A 404 is not cached as a successful answer.
 11. **The panel shows the lookup that belongs to the text on screen.** A late response must not paint over a newer click or a different text.
 12. **Reopen shows the chain that was opened**, including a lemma reached in more than one step. When auto-follow stops because of the depth cap, the next target stays a link.
@@ -34,25 +34,25 @@ Out of scope: continuous multi-device sync while both are open, highlighting eve
 
 ## Phase 1 — Pin writes to the session that started them
 
-**Why first.** Sync, login, and logout are racy because `getDb()` follows a global that can change during an `await`, and because click handlers close over an old `session`. Any new merge rule will copy rows into the wrong database until this stops. The sync deadline belongs here too: once every account mutation shares one queue, a `fetch` that never returns would stall logout, clear, and deletes together.
+**Why first.** Sync, sign-in, and sign-out are racy because `getDb()` follows a global that can change during an `await`, and because click handlers close over an old `session`. Any new merge rule will copy rows into the wrong database until this stops. The sync deadline belongs here too: once every account mutation shares one queue, a `fetch` that never returns would stall sign-out, clear, and deletes together.
 
 **End state.**
 
 - Every storage call captures the Dexie handle (and the user id, or null for guest) at the start of the user action and threads that handle through. `getDb()` after an `await` is not how a write chooses its database.
-- `runAccountSync` captures an epoch at start. Before it applies a pull or sends a push, it checks the epoch. Logout, cancel, clear, and a user-id change bump the epoch so a late apply does nothing.
-- Account mutations share one queue: sync, preference push, remote delete, import-sync, clear, logout flush, and the login choice. `"online"` does not start a sync while the login dialog is open or while epoch has been bumped for a teardown.
+- `runAccountSync` captures an epoch at start. Before it applies a pull or sends a push, it checks the epoch. Sign-out, cancel, clear, and a user-id change bump the epoch so a late apply does nothing.
+- Account mutations share one queue: sync, preference push, remote delete, import-sync, clear, sign-out flush, and the sign-in choice. `"online"` does not start a sync while the sign-in dialog is open or while epoch has been bumped for a teardown.
 - Sync and account-data fetches abort after a deadline. This was deferred until paging existed, and is Phase 8. A timed-out page follows the Phase 6 rule: pages already applied stay, the download is unfinished, and the upload still runs.
 - Lookup handlers capture `{db, userId, textId, requestId}`. History is written to that database. `setLookup` runs only if `textId` is still the open text and `requestId` is the latest for it. A finished lookup syncs only if that user id is still the session.
-- Logout: flush on the queue; on failure, leave the session and the local rows in place. On success, wipe the account database, then sign out.
+- Sign-out: flush on the queue; on failure, leave the session and the local rows in place. On success, wipe the account database, then sign out.
 - Close account: `deleteUser()` first; wipe the local account database only after it succeeds.
 - `DELETE /api/account/data` runs in one database transaction.
 - The session effect does not jump the reader to the newest text when the user id has not changed.
 
 **Work.** `src/lib/db/schema.ts`, the db helpers that call `getDb()` (`unsynced`, `lookups`, `contexts`, `texts`, `definitions`, `clearAll`, `exportImport`, `mergeGuest`), `src/lib/sync/runSync.ts`, `src/components/AppShell.tsx`, `src/app/api/account/data/route.ts`. `fetchWithDeadline` is added here for definition fetches. Account requests use it in Phase 8.
 
-**Done when.** A lookup started signed in cannot insert into `glossamer-guest` if logout or cancel finishes first. Cancel during an in-flight pull does not repopulate the account database and does not push guest rows. A failed flush aborts logout. Two overlapping clicks cannot show the older definition after the newer one, and cannot show it after the user switches texts. Clearing account data on a failing server leaves all four tables unchanged. The sync deadline in this list is Phase 8.
+**Done when.** A lookup started signed in cannot insert into `glossamer-guest` if sign-out or cancel finishes first. Cancel during an in-flight pull does not repopulate the account database and does not push guest rows. A failed flush aborts sign-out. Two overlapping clicks cannot show the older definition after the newer one, and cannot show it after the user switches texts. Clearing account data on a failing server leaves all four tables unchanged. The sync deadline in this list is Phase 8.
 
-**Description.** Rewrite the auth-lifecycle diagram and the paragraphs on cancel, logout, close account, and clear data. Say that logout keeps the session when the flush fails, and that close account does not clear this browser until the server user is gone. Mention the single queue and the epoch only as behaviour: in-flight sync does not apply after those actions. The request deadline is described with Phase 8.
+**Description.** Rewrite the auth-lifecycle diagram and the paragraphs on cancel, sign-out, close account, and clear data. Say that sign-out keeps the session when the flush fails, and that close account does not clear this browser until the server user is gone. Mention the single queue and the epoch only as behaviour: in-flight sync does not apply after those actions. The request deadline is described with Phase 8.
 
 ---
 
@@ -68,13 +68,13 @@ Out of scope: continuous multi-device sync while both are open, highlighting eve
 - The paste form keeps `draftLanguage` / `draftLanguageLabel` as form state. A sync must not overwrite them while the form is open. Submitting or explicitly choosing a language is what updates the preference.
 - A single search hit highlights that row. It does not call `chooseLanguage` and does not push.
 - Clear data resets preferences to the defaults (Any, highlighting on) in `localStorage` and deletes the server row, inside the Phase 1 barrier so the next sync does not recreate the previous values.
-- Close account and logout do not need to scrub preferences for correctness once clear does, and once a new user id pulls its own row. Still reset `localStorage` to defaults on close account so a brand-new account on this browser is not seeded from the closed one before the first pull. Logout may keep the last language so the guest session is usable; say so in the doc. Do not let a cancelled login replace guest preferences: if the dialog is cancelled, restore the preference snapshot taken when the dialog opened.
+- Close account and sign-out do not need to scrub preferences for correctness once clear does, and once a new user id pulls its own row. Still reset `localStorage` to defaults on close account so a brand-new account on this browser is not seeded from the closed one before the first pull. Sign-out may keep the last language so the guest session is usable; say so in the doc. Do not let a cancelled sign-in replace guest preferences: if the dialog is cancelled, restore the preference snapshot taken when the dialog opened.
 
-**Work.** `src/lib/preferences.ts`, `src/lib/sync/runSync.ts`, `src/lib/sync/types.ts`, `src/app/api/sync/route.ts`, `src/lib/server/schema/app.ts` (no new columns if `updated_at` is already there; do include it in the payload), `AppShell` language effects, clear and login-cancel paths. Migration only if the payload change needs a backfill: existing rows already have `updated_at`.
+**Work.** `src/lib/preferences.ts`, `src/lib/sync/runSync.ts`, `src/lib/sync/types.ts`, `src/app/api/sync/route.ts`, `src/lib/server/schema/app.ts` (no new columns if `updated_at` is already there; do include it in the payload), `AppShell` language effects, clear and sign-in-cancel paths. Migration only if the payload change needs a backfill: existing rows already have `updated_at`.
 
 **Done when.** Changing highlighting during a pull leaves the new value in place on the server and in the UI. Typing in the language box never writes the account. Clear data followed by a word click does not recreate the old preference row. Cancel sign-in leaves the guest language as it was before the dialog.
 
-**Description.** Replace the preference paragraphs (origin-wide slot, last push wins, clear recreates the row, `pushPreferencesOnly` racing a pull). Document dirty-local vs server `updated_at`, the form draft, and what logout, cancel, clear, and close account each do to the slot.
+**Description.** Replace the preference paragraphs (origin-wide slot, last push wins, clear recreates the row, `pushPreferencesOnly` racing a pull). Document dirty-local vs server `updated_at`, the form draft, and what sign-out, cancel, clear, and close account each do to the slot.
 
 ---
 
@@ -191,15 +191,15 @@ Out of scope: continuous multi-device sync while both are open, highlighting eve
 
 **End state.**
 
-- `SYNC_FETCH_TIMEOUT_MS` lives in `src/lib/config.ts`. Each sync download page, each sync upload, and `DELETE /api/account/data` uses `fetchWithDeadline`. One attempt. The aborted request is not sent again until the next sync, logout, or clear.
-- A download page that never responds does not get applied. Pages that already arrived stay. The download is unfinished, local changes are still uploaded, and the queue moves on. Logout’s flush can therefore fail and keep the session.
+- `SYNC_FETCH_TIMEOUT_MS` lives in `src/lib/config.ts`. Each sync download page, each sync upload, and `DELETE /api/account/data` uses `fetchWithDeadline`. One attempt. The aborted request is not sent again until the next sync, sign-out, or clear.
+- A download page that never responds does not get applied. Pages that already arrived stay. The download is unfinished, local changes are still uploaded, and the queue moves on. Sign-out’s flush can therefore fail and keep the session.
 - A clear-account delete that never responds leaves the local database and the preference slot in place, the same as a failed response.
 
 **Work.** `src/lib/config.ts`, `src/lib/sync/runSync.ts` (`fetchSyncPage` and the push), `AppShell`’s account-data delete.
 
 **Done when.** A sync request that never responds fails within `SYNC_FETCH_TIMEOUT_MS`, does not apply that page, and the next queued account operation still runs. A delete of account data that never responds does not wipe the local database.
 
-**Description.** The sync-queue paragraph and the logout and clear paragraphs. Say that a request that does not finish in time fails, the queue moves on, and logout does not sit inside the flush. Do not describe automatic retries. Add the constant to the configuration table.
+**Description.** The sync-queue paragraph and the sign-out and clear paragraphs. Say that a request that does not finish in time fails, the queue moves on, and sign-out does not sit inside the flush. Do not describe automatic retries. Add the constant to the configuration table.
 
 ---
 
@@ -207,7 +207,7 @@ Out of scope: continuous multi-device sync while both are open, highlighting eve
 
 | Section | Phases |
 | --- | --- |
-| Auth lifecycle diagram, cancel / logout / close / clear | 1, 2 |
+| Auth lifecycle diagram, cancel / sign-out / close / clear | 1, 2 |
 | Preferences, `localStorage` | 2 |
 | Sync rules, mermaid for account sync, insert-only reviewer notes | 3, 4, 6 |
 | Import and guest merge | 3 |
@@ -229,11 +229,11 @@ Mocking today’s `runAccountSync` or rendering `AppShell` is out. Those tests w
 
 | Phase | Write first | Leave to a manual pass |
 | --- | --- | --- |
-| 1. Session pin | One function: a bumped epoch skips both the pull apply and the push. `fetchWithDeadline`: a fetch that never responds rejects once, with no second attempt, and the caller skips applying that pull. | Logout, cancel, and the dialog. |
+| 1. Session pin | One function: a bumped epoch skips both the pull apply and the push. `fetchWithDeadline`: a fetch that never responds rejects once, with no second attempt, and the caller skips applying that pull. | Sign-out, cancel, and the dialog. |
 | 2. Preferences | Dirty local edit vs a stale server row: keep the local edit, accept the server row when clean, reject a push that saw an older `updatedAt`. | The language box and the highlight toggle. |
 | 3. Deletes and titles | The timelines from the review: create-then-delete, delete during a pull, title dirty vs server title, import tombstones, guest id collision with a different body. Write these before changing `POST /api/sync`. | — |
 | 4. Contexts | Deduping to the canonical id, and deleting a context only with the last history row that used it. | — |
 | 5. Lookups | Reopen of a stored chain, depth cap leaving a link, `not_found` becoming `found` on the same id, case fold for the text language. `normaliseHeadwords` is already pure. Also: a cached 404 is not reused on retry, and reopen of a two-step chain requests each stored title. A timed-out define maps to `status: "error"` with nothing opened and nothing written to `sessionCache`; the mapper does not schedule another fetch. | The definition panel layout. |
 | 6. Quota and paging | Client rule that an intermediate page never deletes local rows. The advisory lock needs a real Postgres test if one is available. | — |
 | 7. Reader | `paginateText` and `contextSentenceForOffset` are already pure. A page boundary that used to drop the gap, and a non-BMP window that stays on code-point boundaries. | The second tab. |
-| 8. Account deadline | `fetchWithDeadline`: a fetch that never responds rejects once, with no second attempt. The caller treats that as a failed page or a failed upload and does not apply the missing response. | Logout and clear on a live account. |
+| 8. Account deadline | `fetchWithDeadline`: a fetch that never responds rejects once, with no second attempt. The caller treats that as a failed page or a failed upload and does not apply the missing response. | Sign-out and clear on a live account. |

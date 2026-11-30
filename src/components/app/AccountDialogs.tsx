@@ -1,6 +1,6 @@
 "use client";
 
-import { ConfirmDialog, LoginSyncDialog } from "@/components/SyncDialogs";
+import { ConfirmDialog, SignInSyncDialog } from "@/components/SyncDialogs";
 import { SESSION_FRESH_AGE_SECONDS } from "@/lib/config";
 import type { AccountModel } from "./useAccount";
 import type { LibraryModel } from "./useLibrary";
@@ -15,18 +15,18 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
 
   return (
     <>
-      {library.loginGuestCounts ? (
-        <LoginSyncDialog
-          open={library.showLoginSyncPrompt}
-          guestCounts={library.loginGuestCounts}
+      {library.signInGuestCounts ? (
+        <SignInSyncDialog
+          open={library.showSignInSyncPrompt}
+          guestCounts={library.signInGuestCounts}
           onBring={() => {
-            void account.handleLoginBringGuest();
+            void account.handleSignInBringGuest();
           }}
           onDiscard={() => {
-            void account.handleLoginDiscardGuest();
+            void account.handleSignInDiscardGuest();
           }}
           onCancel={() => {
-            void account.handleLoginCancelGuest();
+            void account.handleSignInCancelGuest();
           }}
         />
       ) : null}
@@ -55,7 +55,7 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
       <ConfirmDialog
         open={account.showClearAccountPrompt}
         title="Clear account data?"
-        body={`This removes texts, lookup history, and context sentences from your account and from this browser. Copies already on your other devices stay there. It only works within ${SESSION_FRESH_AGE_SECONDS / 60} minutes of signing in; if it fails, sign in again and retry. Language and highlighting return to the defaults and are not uploaded again until you change them. Your login stays open.`}
+        body={`This removes texts, lookup history, and context sentences from your account and from this browser. Copies already on your other devices stay there. It only works within ${SESSION_FRESH_AGE_SECONDS / 60} minutes of signing in; if it fails, sign in again and retry. Language and highlighting return to the defaults and are not uploaded again until you change them. Your sign-in stays open.`}
         confirmLabel="Clear account data"
         danger
         onConfirm={() => {
@@ -79,7 +79,7 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
         title="Remove this text?"
         body={
           activeText
-            ? `“${activeText.title}” will be removed from this browser${library.isLoggedIn ? " and your account" : ""}. Lookup history and context sentences for this language stay, including ones from other texts.`
+            ? `“${activeText.title}” will be removed from this browser${library.isSignedIn ? " and your account" : ""}. Lookup history and context sentences for this language stay, including ones from other texts.`
             : "This text will be removed."
         }
         confirmLabel="Remove text"

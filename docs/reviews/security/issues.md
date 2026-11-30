@@ -10,7 +10,7 @@ Nothing here is a cross-user read or write. Session checks are on every mutating
 | --- | --- | --- |
 | Medium | `src/app/api/health/db/route.ts` | Unauthenticated health check returns the driver error and uses a pooled connection |
 | Medium | `src/app/api/define/route.ts`, `src/lib/wiktapi/rateLimit.ts` | Public proxy; the rate limit is one shared in-process queue |
-| Medium | `next.config.ts`, `src/lib/auth.ts` | No framing headers; closing an account needs no password for 24 hours after login |
+| Medium | `next.config.ts`, `src/lib/auth.ts` | No framing headers; closing an account needs no password for 24 hours after sign-in |
 | Medium | `src/app/api/sync/route.ts` | Tombstones have no cap, and every upload loads all of them |
 | Low | `src/lib/server/schema/auth.ts` | GitHub and Google tokens are stored in plaintext and never read |
 | Low | `src/lib/wiktapi/fetchWord.ts`, `src/lib/net/fetchWithDeadline.ts` | Upstream fetch follows redirects and has no body size cap |
@@ -65,7 +65,7 @@ NOTE: These limits stay per isolate. See [Rate limits are per isolate](../../rev
 
 `next.config.ts` sets no `headers()`. There is no `Content-Security-Policy` (`frame-ancestors`), no `X-Frame-Options`, no `Referrer-Policy`, no `X-Content-Type-Options`, and no `Strict-Transport-Security` from the app. A host such as Vercel may add HSTS; the app itself does not.
 
-`user.deleteUser` is enabled, and the close-account button calls `deleteUser()` with no password (`src/components/AppShell.tsx`). Better Auth then allows the delete when the session is still “fresh”. This app does not set `session.freshAge`, so the installed default applies: 86400 seconds (`node_modules/better-auth/dist/context/create-context.mjs`). For 24 hours after login, a click on that button deletes the user. Postgres cascades preferences, texts, lookups, contexts, and tombstones.
+`user.deleteUser` is enabled, and the close-account button calls `deleteUser()` with no password (`src/components/AppShell.tsx`). Better Auth then allows the delete when the session is still “fresh”. This app does not set `session.freshAge`, so the installed default applies: 86400 seconds (`node_modules/better-auth/dist/context/create-context.mjs`). For 24 hours after sign-in, a click on that button deletes the user. Postgres cascades preferences, texts, lookups, contexts, and tombstones.
 
 There is no HTML injection sink in the app (see below), so a frame is the practical way to get that click. The control sits in a menu, which makes a single transparent click harder and a two-step clickjack still plausible. `Clear data` is the same shape of destructive click (`DELETE /api/account/data`) and does not depend on session freshness.
 
@@ -136,7 +136,7 @@ The body is the user’s library. The handler should set `Cache-Control: private
 
 **Cookies and CSRF.** Installed Better Auth sets the session cookie `HttpOnly`, `SameSite=Lax`, and `Secure` when `BETTER_AUTH_URL` is `https://` (or when `useSecureCookies` is inferred from production and the base URL is not an explicit `http://`). Auth mutations run an origin check against the base URL. App routes do not repeat that check. With `SameSite=Lax`, a cross-site form or `fetch` does not attach the cookie, and there is no `Access-Control-Allow-Origin` on these routes, so a browser on another site cannot read `GET /api/sync`. A future switch to `SameSite=None` would remove that protection from the app routes, because they do not check `Origin` themselves.
 
-`callbackURL: "/"` is what the login buttons send. Better Auth rejects a callback URL that is not a trusted origin or a safe relative path. The OAuth callback redirect uses the URL stored in state at the start of that flow.
+`callbackURL: "/"` is what the sign-in buttons send. Better Auth rejects a callback URL that is not a trusted origin or a safe relative path. The OAuth callback redirect uses the URL stored in state at the start of that flow.
 
 **Account linking.** `trustedProviders` is unset, so the installed default is an empty list. Linking onto an existing user requires the provider email to be verified and the local user to be verified (`requireLocalEmailVerified` defaults to true). GitHub’s provider sets `emailVerified` from the verified flag on `/user/emails`, not from a non-empty string. Google’s provider verifies the ID token. The November 2026 advisory about treating the string `"false"` as verified (GHSA-9hm7-xhfp-cx58) is fixed in 1.7.16; this install is 1.7.25. This app does not register the Expo, phone, email-OTP, admin, organization, or Stripe plugins those other November advisories require.
 

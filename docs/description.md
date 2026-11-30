@@ -2,7 +2,7 @@
 
 Glossamer is a single-page web app for language learners. The user picks a language and pastes a passage into the app, then clicks a word to see its definition beside the text. Definitions come from [Wiktapi](https://api.wiktapi.dev) (`GET /v1/en/word/…`). Wiktapi serves Wiktionary data that [Kaikki](glossary.md#kaikki) has processed. (Specifically, I’ve used the Wiktapi instance hosted by its author, Alex Lichter.) The browser does not call Wiktapi itself. It calls Glossamer’s route handlers, and those handlers fetch the response, trim it, and cache it.
 
-The app works without an account. In guest mode, it stores texts, lookup history, [context sentences](glossary.md#context-sentence) for each word looked up, and a definition cache in [IndexedDB](glossary.md#indexeddb). Logging in with GitHub or Google turns on account storage. While the user is logged in, all user data except definitions is [synced](glossary.md#sync) with a Postgres database hosted by [Neon](glossary.md#neon).
+The app works without an account. In guest mode, it stores texts, lookup history, [context sentences](glossary.md#context-sentence) for each word looked up, and a definition cache in [IndexedDB](glossary.md#indexeddb). Signing in with GitHub or Google turns on account storage. While the user is signed in, all user data except definitions is [synced](glossary.md#sync) with a Postgres database hosted by [Neon](glossary.md#neon).
 
 This document describes the code as it runs. That includes the limits, the failure modes, and the places where data can still be lost, come back after a deletion, or be left inconsistent.
 
@@ -58,7 +58,7 @@ Every response sends `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame
 
 In a landscape layout, definitions are on the left and the reader is on the right. In a portrait layout, the reader is on top, and definitions stay hidden until the header toggle or a word click opens them.
 
-The first HTML is the header alone, with the mark spinning. It does not say that texts are loading, because the server cannot see IndexedDB, and a signed-in browser may hold newer rows than the account. A status sentence waits 200ms. If the shell is still up, it says “Checking for saved texts…”. It changes to “Loading saved texts…” only once a text has been read from this browser’s IndexedDB, or a sync download page has arrived that contains one. A load that finishes within those 200ms shows neither sentence. A library with no texts stays on the checking line until the shell is replaced by the app. The shell stays up through the session check and the local list. When this load is treated as a new sign-in, and there is nothing to ask about guest rows, the shell also stays up through the sync that follows. Once the app is showing, the same mark spins during a lookup, while the session or the language list is still loading, while a provider sign-in request is in flight, while log-out is in progress, and while the choice about guest data is copying, discarding, or cancelling.
+The first HTML is the header alone, with the mark spinning. It does not say that texts are loading, because the server cannot see IndexedDB, and a signed-in browser may hold newer rows than the account. A status sentence waits 200ms. If the shell is still up, it says “Checking for saved texts…”. It changes to “Loading saved texts…” only once a text has been read from this browser’s IndexedDB, or a sync download page has arrived that contains one. A load that finishes within those 200ms shows neither sentence. A library with no texts stays on the checking line until the shell is replaced by the app. The shell stays up through the session check and the local list. When this load is treated as a new sign-in, and there is nothing to ask about guest rows, the shell also stays up through the sync that follows. Once the app is showing, the same mark spins during a lookup, while the session or the language list is still loading, while a provider sign-in request is in flight, while sign-out is in progress, and while the choice about guest data is copying, discarding, or cancelling.
 
 **Add a text.** The user searches the Wiktapi language list (plus a synthetic “Any | ?”), pastes a passage, and optionally types a title. Submit refuses a passage longer than 20,000 Unicode [code points](glossary.md#code-point), which are not [UTF-16](glossary.md#utf-16) units. When the text fits, it is written locally, and then synced if the user is signed in. The reader shows one page at a time.
 
@@ -66,7 +66,7 @@ The first HTML is the header alone, with the mark spinning. It does not say that
 
 **Read and look up.** Each word-like token is a button. A click resolves the word against Wiktionary and shows the entry. A hit appends a history row for that language. A miss is shown and is not stored. The history list is the default definitions view. Clicking a history row shows it again and does not add a row. A trash control deletes that history row. The Highlight item in the menu marks every case-insensitive match of the last clicked [surface](glossary.md#surface) on the current page. A header search looks up a typed word in the language of the open text, with an empty context sentence. A search that misses is not stored either.
 
-**Account.** Log in is GitHub, Google, or both, whichever credentials exist. The header mark spins from the click until the browser leaves this page. If the provider request throws, returns an error, or does not include a redirect URL, the mark stops and the dialog says sign-in could not be started. The mark spins again while log-out uploads pending rows and ends the session. The login dialog says that logging in starts saving texts, lookup history, and context sentences to the account. If this browser still has guest rows, a second dialog offers three choices: bring them into the account, discard them, or cancel. Cancel signs out, leaves the guest rows alone, and leaves this browser’s account database in place. Log out uploads pending rows, deletes the local account database, and signs out. If that upload fails, or if rows were refused and [parked](glossary.md#parked-row), the session stays and the local rows stay. Rows on the server stay. Menu → Clear data wipes the guest database when the user is logged out. When the user is logged in, it wipes the app data for the account, on the server and in this browser, and leaves the login in place. Clear data while signed in is accepted only while the session is younger than 10 minutes. Copies already stored on other devices stay there. Either way, the saved language is set back to Any, and highlighting is set back to on, and that default is not uploaded until the user changes it. Menu → Close account deletes the Better Auth user first. This browser’s account database is wiped only after that succeeds. The language slot returns to the defaults, so a new account on this browser does not start from the closed account’s preferences. When the user is deleted, foreign keys [cascade](glossary.md#cascade), so preferences, texts, lookups, and contexts go with the user. Log out restores this browser’s guest language. The first time there is no guest record, the guest keeps a clean copy of the account’s last language, and that copy is not uploaded on the next sign-in.
+**Account.** Sign in is GitHub, Google, or both, whichever credentials exist. The header mark spins from the click until the browser leaves this page. If the provider request throws, returns an error, or does not include a redirect URL, the mark stops and the dialog says sign-in could not be started. The mark spins again while sign-out uploads pending rows and ends the session. The sign-in dialog says that signing in starts saving texts, lookup history, and context sentences to the account. If this browser still has guest rows, a second dialog offers three choices: bring them into the account, discard them, or cancel. Cancel signs out, leaves the guest rows alone, and leaves this browser’s account database in place. Sign out uploads pending rows, deletes the local account database, and signs out. If that upload fails, or if rows were refused and [parked](glossary.md#parked-row), the session stays and the local rows stay. Rows on the server stay. Menu → Clear data wipes the guest database when the user is signed out. When the user is signed in, it wipes the app data for the account, on the server and in this browser, and leaves the sign-in in place. Clear data while signed in is accepted only while the session is younger than 10 minutes. Copies already stored on other devices stay there. Either way, the saved language is set back to Any, and highlighting is set back to on, and that default is not uploaded until the user changes it. Menu → Close account deletes the Better Auth user first. This browser’s account database is wiped only after that succeeds. The language slot returns to the defaults, so a new account on this browser does not start from the closed account’s preferences. When the user is deleted, foreign keys [cascade](glossary.md#cascade), so preferences, texts, lookups, and contexts go with the user. Sign out restores this browser’s guest language. The first time there is no guest record, the guest keeps a clean copy of the account’s last language, and that copy is not uploaded on the next sign-in.
 
 **Export / import.** Export downloads the active database (guest or account) plus preferences as JSON. Import replaces texts, lookups, and contexts in the active database. When the user is signed in, a confirmation says that import replaces the account, that any row absent from the file is deleted, and that a file over a size limit is not imported, so the passages already stored stay. Guest import does not ask before a file that fits. A file over a size limit is refused for a guest as well, and the note says nothing was imported.
 
@@ -100,7 +100,7 @@ All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, th
 | `SYNC_MAX_BODY_BYTES` | 48 MiB | Largest sync upload body that is buffered. |
 | `MAX_DELETIONS` | 30,000 | Max tombstones per user. A further deletion drops the oldest tombstone. |
 | `SESSION_FRESH_AGE_SECONDS` | 600 | Close account and clear account data are accepted only while the session is younger than this. |
-| `SYNC_FETCH_TIMEOUT_MS` | 30,000 | One sync page, sync upload, or account-data deletion. Not sent again until the next sync, logout, or clear. |
+| `SYNC_FETCH_TIMEOUT_MS` | 30,000 | One sync page, sync upload, or account-data deletion. Not sent again until the next sync, sign-out, or clear. |
 | `WIKTAPI_RATE_PER_MINUTE` | 30 | Refill rate of the outbound [token bucket](glossary.md#token-bucket). |
 | `WIKTAPI_RATE_BURST` | 8 | Bucket capacity and the deepest queue. A further caller is refused immediately. |
 | `WIKTAPI_RATE_WAIT_MS` | 5,000 | Max wait for a token before HTTP 429, measured from the call. |
@@ -122,8 +122,8 @@ The paste form’s `draftLanguage` and `draftLanguageLabel` are form state. A sy
 
 IndexedDB database name:
 
-- logged out: `glossamer-guest`
-- logged in: `glossamer-user-{betterAuthUserId}`
+- signed out: `glossamer-guest`
+- signed in: `glossamer-user-{betterAuthUserId}`
 
 `setDbUser` switches which database `getDb()` returns. Stores:
 
@@ -135,7 +135,7 @@ IndexedDB database name:
 | `contexts` | `id`, `language`, `lemma`, `sentence`, `created_at`, `synced_at`. Unique on language + lemma + sentence. `sync_error` when the server refused the row. | No. A new row past 10,000 is refused. |
 | `definitions` | Key `[edition, language, headword]`, trimmed JSON, timestamps, `schema_version` | Yes. LRU above 100 MB. Never synced. |
 
-Those caps apply to each database on its own. This origin keeps `glossamer-guest` and one `glossamer-user-{id}` database for every account that has signed in here. Nothing limits how many of those databases remain. Log out, Clear data, and Close account empty the active database. Signing in as a different account leaves the previous one in place, and so does a session that ends without one of those three. Cancel on the guest prompt leaves the account database in place as well. Every database on the origin counts toward the browser’s storage quota.
+Those caps apply to each database on its own. This origin keeps `glossamer-guest` and one `glossamer-user-{id}` database for every account that has signed in here. Nothing limits how many of those databases remain. Sign out, Clear data, and Close account empty the active database. Signing in as a different account leaves the previous one in place, and so does a session that ends without one of those three. Cancel on the guest prompt leaves the account database in place as well. Every database on the origin counts toward the browser’s storage quota.
 
 `synced_at` is `""` until the server accepts the row. A refused text, lookup, or context keeps `sync_error` and is not sent again until that code is cleared. Ids are `crypto.randomUUID()` for rows that the app creates. Import and sync accept an id only when it is 1–64 characters of ASCII letters, digits, `_`, or `-`. A lookup that the app inserts has `status: "found"`. `not_found` stays valid on a row that is already stored, and import and sync still accept it.
 
@@ -163,7 +163,7 @@ Definitions are not stored on the server. They can be rebuilt from Wiktapi.
 | --- | --- | --- |
 | This origin, `/api/define` | Cache miss for a headword | `word`, `lang` (the text’s language code, or `?` for Any). |
 | This origin, `/api/languages` | Once per page load | Nothing sensitive. |
-| This origin, `/api/sync` | Signed in: load, `online`, after a local write, log out, import | Full text bodies, history rows (surface, sentence, lemma, status), context sentences, language preference. |
+| This origin, `/api/sync` | Signed in: load, `online`, after a local write, sign out, import | Full text bodies, history rows (surface, sentence, lemma, status), context sentences, language preference. |
 | This origin, `/api/account/data` | Clear data while signed in | Session cookie only. |
 | Better Auth | Sign-in, sign-out, close account | OAuth redirect. Provider receives Better Auth’s authorization request, not the user’s texts. |
 | Wiktapi | Server-side, from the define and languages routes | The looked-up word and optional `lang`. `User-Agent: Glossamer/0.1 (+https://github.com/pjtunstall/glossamer)`. |
@@ -193,7 +193,7 @@ Removing a text deletes that text only. In the same transaction it writes a loca
 
 ## Sync rules
 
-Saving is local-first. The UI writes IndexedDB, then calls `runAccountSync` if there is a session. In brief, user data is synced on load, after a local write, when the browser comes online, on log out, and after import. Definition bodies are the exception. In detail:
+Saving is local-first. The UI writes IndexedDB, then calls `runAccountSync` if there is a session. In brief, user data is synced on load, after a local write, when the browser comes online, on sign out, and after import. Definition bodies are the exception. In detail:
 
 1. `GET /api/sync` returns one page of each kind, up to 500 rows, ordered by id with the [collation](glossary.md#collation) `"C"`. Deletions are ordered by kind, then id, the same way. The response says whether that kind is finished and, if not, the last id on the page. The client asks again with that id until texts, lookups, contexts, and deletions have each finished. A page adds the rows it carries. It does not delete a local row that the page left out, even when the page finishes its kind. Only a tombstone listed on the page removes a row. If a later page fails, the pages that were already applied stay, the download is not finished, and unsynced creates, title updates, and tombstones are still uploaded. Ids are ASCII, so the client’s string comparison matches that order.
 2. The active preference record belongs to the signed-in user. Sign-in loads that user’s saved record, or a clean default when this browser has none. A dirty guest edit stays on the guest record and is left out of the upload. If the active record is clean, server preferences replace it, including `updatedAt`. A dirty edit by this user is kept.
@@ -209,9 +209,9 @@ Server insert semantics:
 - The text quota, the caps on lookups and contexts, and the length checks reject individual items. The response lists them in `rejected` and still returns 200. A quota, a row cap, or a length failure is a limit error. Any other refusal is stored on the row as `sync_error` and left out of later batches, so it cannot sit at the front of the queue. The note names the text or the looked-up word, and it stays until that row is deleted or Try again clears the code. An unknown database error is not described as a size limit. A batch that accepts nothing still continues to later ids.
 - Field strings are shortened to their maximum. That covers title, language, sentences, lemma, and surface. Text **content** is rejected when it is longer than 20,000 code points. It is not truncated. Invalid ids, empty titles, and bad dates are rejected. An id from the client is accepted when it is 1–64 characters of `[A-Za-z0-9_-]`.
 
-Account work shares one queue: sync, preference posts, remote deletions, the login choice, logout, clear, and close account. A sync captures an [epoch](glossary.md#epoch) when it starts. Logout, cancel, clear, close account, and a change of signed-in user advance that epoch. A sync that has already started does not apply its download, or send a further upload, after the epoch changes. The `"online"` event does not start a sync while the login dialog is open, or while a teardown is in progress.
+Account work shares one queue: sync, preference posts, remote deletions, the sign-in choice, sign-out, clear, and close account. A sync captures an [epoch](glossary.md#epoch) when it starts. Sign-out, cancel, clear, close account, and a change of signed-in user advance that epoch. A sync that has already started does not apply its download, or send a further upload, after the epoch changes. The `"online"` event does not start a sync while the sign-in dialog is open, or while a teardown is in progress.
 
-Each page of a sync download, each sync upload, and each deletion of account data aborts after 30 seconds, once. That attempt is not sent again until the next sync, logout, or clear. The queue continues. A download page that has already arrived stays. The page that did not finish leaves the download unfinished, and local changes are still uploaded. The flush therefore fails, and the user stays signed in, instead of logout waiting inside the flush.
+Each page of a sync download, each sync upload, and each deletion of account data aborts after 30 seconds, once. That attempt is not sent again until the next sync, sign-out, or clear. The queue continues. A download page that has already arrived stays. The page that did not finish leaves the download unfinished, and local changes are still uploaded. The flush therefore fails, and the user stays signed in, instead of sign-out waiting inside the flush.
 
 Preference edits are not a separate request. They are marked dirty and travel in the next queued sync. A download that started before the edit cannot write `localStorage` once the record is dirty, and the push sends the dirty values rather than the download. If the server rejects that push because its row is newer, a clean client takes the server row. A dirty client keeps the local edit and advances `updatedAt` to the server time. The following push is then judged against that time, and it can replace the server row. Two devices still agree on the last push the server accepted. A device cannot roll its own newer edit back to the download that it already had in flight.
 
@@ -224,7 +224,7 @@ Another tab on this browser reloads its texts and history after a sync, an impor
 ## Auth lifecycle
 
 ```text
-logged out  --OAuth-->  session
+signed out  --OAuth-->  session
                          |
                          +-- guest DB has rows --> prompt (sync held)
                          |     bring: copy into user DB (skip existing ids), clear guest texts/lookups/contexts, sync
@@ -233,18 +233,18 @@ logged out  --OAuth-->  session
                          |
                          +-- no guest rows --> sync
                          |
-logged in --log out--> flush on the queue; if the flush fails, or parked rows remain, stay signed in
+signed in --sign out--> flush on the queue; if the flush fails, or parked rows remain, stay signed in
                        if it succeeds, wipe user DB, signOut
-logged in --clear data--> stop in-flight sync from applying,
+signed in --clear data--> stop in-flight sync from applying,
                           DELETE /api/account/data in one transaction
                           (fresh session only),
                           wipe user DB, reset preferences to defaults, stay signed in
-logged in --close account--> deleteUser first (cascade); wipe user DB and reset preferences only after that succeeds
+signed in --close account--> deleteUser first (cascade); wipe user DB and reset preferences only after that succeeds
 ```
 
-Cancel on the guest prompt advances the epoch, so a pull or a push that is already in flight does not apply. Cancel then signs out and leaves both databases in place. It does not upload. Unsynced rows left from an earlier session on this browser stay in the local account database. The next login of that account opens that database and syncs. Cancel restores the snapshot of the preference that was taken when that dialog opened, so the guest language is the one from before the prompt.
+Cancel on the guest prompt advances the epoch, so a pull or a push that is already in flight does not apply. Cancel then signs out and leaves both databases in place. It does not upload. Unsynced rows left from an earlier session on this browser stay in the local account database. The next sign-in of that account opens that database and syncs. Cancel restores the snapshot of the preference that was taken when that dialog opened, so the guest language is the one from before the prompt.
 
-Log out flushes on the queue, and tries once more if rows were written during the flush. Each flush keeps going, up to five passes, when a pass stops only because it hit the 20-round cap. If the upload fails, if it does not finish within 30 seconds, if rows are still unsynced, or if a row is parked because the server refused it, the session and the local account database stay. If the flush succeeds, the local account database is wiped and then the session ends. Sign-out restores the guest record. The first time this browser has none, that record is a clean copy of the account’s language and highlighting, and the next sign-in does not upload it. A lookup that started while the user was signed in writes into the database that was captured at the click. It does not write into the guest database after sign-out. If the epoch has moved for a flush or a teardown, that write is dropped instead of being put back after the wipe.
+Sign out flushes on the queue, and tries once more if rows were written during the flush. Each flush keeps going, up to five passes, when a pass stops only because it hit the 20-round cap. If the upload fails, if it does not finish within 30 seconds, if rows are still unsynced, or if a row is parked because the server refused it, the session and the local account database stay. If the flush succeeds, the local account database is wiped and then the session ends. Sign-out restores the guest record. The first time this browser has none, that record is a clean copy of the account’s language and highlighting, and the next sign-in does not upload it. A lookup that started while the user was signed in writes into the database that was captured at the click. It does not write into the guest database after sign-out. If the epoch has moved for a flush or a teardown, that write is dropped instead of being put back after the wipe.
 
 Switching texts clears the definition on screen and resets the reader to page 0 before the new page is shown. A definition that arrives after that switch, or after a newer lookup has started, is dropped. A found history row is still stored when the captured database is still the right one to write. A miss is not stored.
 
@@ -252,7 +252,7 @@ Bringing guest data in copies texts, lookups, and contexts. It does not copy def
 
 Close account calls `deleteUser()` first. There is still no password, and the existing confirmation is the extra click. That deletion is accepted only while the session is younger than 10 minutes. After that, Better Auth refuses it, and the error message asks the user to sign in again, then retry. Clear data uses the same freshness rule. A session older than 10 minutes gets the same “sign in again” note, and nothing is deleted. Foreign keys cascade, so server rows go with the user. The local account database is wiped only after that succeeds, and that account’s preference record returns to the defaults (clean, with no server time). Sign-out then restores the guest record. If that deletion fails, the local copy, the session, and the account preference record stay.
 
-Clear data while signed in deletes the app rows on the server in one transaction (texts, lookups, contexts, preferences, and tombstones together), and then deletes the local account database. Other devices that already downloaded those rows are not told to delete them, because the tombstones go with the wipe. If the server deletion fails, if the session is not fresh, or if the request does not finish within 30 seconds, the local database and that account’s preference record stay. Clear data does not delete the Better Auth user, the sessions, or the OAuth account row. An in-flight sync does not apply after Clear data starts. On success that account’s preference record is reset to the defaults and marked clean, so the next sync does not recreate the deleted row. Clear data while logged out resets the guest record after wiping the guest database.
+Clear data while signed in deletes the app rows on the server in one transaction (texts, lookups, contexts, preferences, and tombstones together), and then deletes the local account database. Other devices that already downloaded those rows are not told to delete them, because the tombstones go with the wipe. If the server deletion fails, if the session is not fresh, or if the request does not finish within 30 seconds, the local database and that account’s preference record stay. Clear data does not delete the Better Auth user, the sessions, or the OAuth account row. An in-flight sync does not apply after Clear data starts. On success that account’s preference record is reset to the defaults and marked clean, so the next sync does not recreate the deleted row. Clear data while signed out resets the guest record after wiping the guest database.
 
 Reloading the page while the same user is signed in does not jump the reader back to the newest text. A change of user does.
 
@@ -309,7 +309,7 @@ flowchart TD
   prefs --> ls[("localStorage")]
   shell -->|"signed in, no guest prompt"| sync["performSync → runAccountSync"]
   sync -->|a page lists texts| loading
-  shell -->|"just signed in, guest rows exist"| prompt["LoginSyncDialog"]
+  shell -->|"just signed in, guest rows exist"| prompt["SignInSyncDialog"]
   loading --> ready["setReady, show the app"]
   holdCheck --> ready
   prompt --> ready
@@ -405,8 +405,8 @@ flowchart TD
   catalog --> replace
   replace --> tomb["tombstone server ids missing from the file"]
   tomb --> sync["runAccountSync"]
-  clearOut["Clear data, logged out"] --> guestWipe["clearGuestDatabase"]
-  clearIn["Clear data, logged in"] --> apiDel["DELETE /api/account/data"]
+  clearOut["Clear data, signed out"] --> guestWipe["clearGuestDatabase"]
+  clearIn["Clear data, signed in"] --> apiDel["DELETE /api/account/data"]
   apiDel --> userWipe["clearActiveDatabase"]
   close["Close account"] --> delUser["deleteUser → Better Auth, cascade"]
   delUser --> userWipe2["clearActiveDatabase"]
@@ -446,11 +446,11 @@ These are behaviors of the current code that are easy to miss from the product d
 
 **Content is inserted once.** A second push does not change a text body, a lookup’s surface or sentence, or a context sentence. If the same id arrives with a different body, the server rejects it as a conflict, and the client parks the row instead of marking it synced. Titles do update. Editing a synced passage, or its language, does not rewrite that id. This device replaces it with a new id, and the server applies the tombstone and the insert in one transaction. A lookup may change in one case. An id that is already stored can go from `not_found` to `found`, with the lemma and the chain filled in. New misses are not inserted. The same context sentence is stored once. The duplicate id is dropped, and the existing id is kept. Tombstones are how deletions travel, including to another device on its next sync. Deleting the last history row for a sentence removes that context. Removing a text does not. A pull that had already passed its epoch check can insert a row once. The tombstone stops the next pull from inserting it.
 
-**A refused row leaves the queue.** Quota failures, the caps on history and context, and length failures are the limit errors. Other refusals, including a body conflict, are parked on the row, named in a note, and left out of the next batch until the user deletes the row or tries again. They do not block later ids, and they are not described as a size limit. Log out will not discard them. If any parked row remains after the flush, the session stays.
+**A refused row leaves the queue.** Quota failures, the caps on history and context, and length failures are the limit errors. Other refusals, including a body conflict, are parked on the row, named in a note, and left out of the next batch until the user deletes the row or tries again. They do not block later ids, and they are not described as a size limit. Sign out will not discard them. If any parked row remains after the flush, the session stays.
 
 **Each owner has a preference record.** The active key is `glossamer.preferences`. The guest and each account have a saved key. Sign-in loads that account’s record, or a clean default when this browser has none. A dirty guest edit stays on the guest key and is not pushed. A stored record with no `ownerId` is kept for the guest. Sign-out restores the guest record. The first sign-out copies the account language and highlighting into a clean guest record. Clear data and close account reset that owner’s record to Any and highlighting on. A clean default is not pushed, so Clear data does not recreate the server row. Cancel sign-in puts back the guest snapshot from when the prompt opened.
 
-**Cancel sign-in keeps the local account copy.** It signs out without uploading and without deleting that database. Unsynced rows from an earlier session on this browser stay for the next login of that account. Log out still uploads first. If the flush fails, the session stays, and the local rows stay with it. An in-flight sync does not apply after cancel, logout, clear, or close account. A lookup that finishes after sign-out is not written into the guest database.
+**Cancel sign-in keeps the local account copy.** It signs out without uploading and without deleting that database. Unsynced rows from an earlier session on this browser stay for the next sign-in of that account. Sign out still uploads first. If the flush fails, the session stays, and the local rows stay with it. An in-flight sync does not apply after cancel, sign-out, clear, or close account. A lookup that finishes after sign-out is not written into the guest database.
 
 **Signed-in import replaces the account after confirmation.** An id that is in the file and absent from the server is created. An id that is on the server and absent from the file gets a tombstone. The same id does not change server content. A different body is parked, rather than treated as saved. The note says the account was replaced only when that upload finished without a parked row and without a download failure. Guest import replaces only this browser’s copy.
 

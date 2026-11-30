@@ -117,7 +117,7 @@ If the code read “which database” after an `await`, it used whoever was sign
 
 #### Solution
 
-The database, the user, and a request id are captured when the action starts. Writes use that database. A result is applied only while the [epoch](glossary.md#epoch) is still current, the same text is open, and this request is still the latest. Logout, cancel, clear, close account, and a real user change bump the epoch.
+The database, the user, and a request id are captured when the action starts. Writes use that database. A result is applied only while the [epoch](glossary.md#epoch) is still current, the same text is open, and this request is still the latest. Sign-out, cancel, clear, close account, and a real user change bump the epoch.
 
 #### Lesson
 
@@ -129,7 +129,7 @@ Account changes that run side by side overwrite each other.
 
 #### Context
 
-[Sync](glossary.md#sync), preference posts, deletions, the login choice, import, logout, clear, and close account all change the account or the local copy of it. Several of them can be started while another is already running, including a sync that starts because the browser came online.
+[Sync](glossary.md#sync), preference posts, deletions, the sign-in choice, import, sign-out, clear, and close account all change the account or the local copy of it. Several of them can be started while another is already running, including a sync that starts because the browser came online.
 
 #### Issue
 
@@ -137,7 +137,7 @@ Work that ran beside the queue could finish out of order and overwrite the queue
 
 #### Solution
 
-Those actions run on one queue. When the browser comes online, that event does not start a sync while the login dialog is open, or while a teardown is in progress. Logout flushes on the queue. If rows appeared during the flush, it tries once more. If the flush fails, or if [parked](glossary.md#parked-row) rows remain, the user stays signed in. Close account deletes the server user first and wipes this browser only after that succeeds. Clear data deletes the account rows in one database transaction. A failed response leaves the local database as it was.
+Those actions run on one queue. When the browser comes online, that event does not start a sync while the sign-in dialog is open, or while a teardown is in progress. Sign-out flushes on the queue. If rows appeared during the flush, it tries once more. If the flush fails, or if [parked](glossary.md#parked-row) rows remain, the user stays signed in. Close account deletes the server user first and wipes this browser only after that succeeds. Clear data deletes the account rows in one database transaction. A failed response leaves the local database as it was.
 
 #### Lesson
 
@@ -171,23 +171,23 @@ A request that never returns never becomes an error the screen can show.
 
 #### Context
 
-The define request, each [sync](glossary.md#sync) page, each sync upload, and the account-data deletion are fetches. Logout waits on sync before it can show a result. The dictionary [token bucket](glossary.md#token-bucket) may delay a caller before it answers.
+The define request, each [sync](glossary.md#sync) page, each sync upload, and the account-data deletion are fetches. Sign-out waits on sync before it can show a result. The dictionary [token bucket](glossary.md#token-bucket) may delay a caller before it answers.
 
 #### Issue
 
-A `fetch` that never completed was not yet a failure. The lookup panel stayed on “Looking up…”. If logout was waiting on sync, it never reached its error note, because the function had not returned.
+A `fetch` that never completed was not yet a failure. The lookup panel stayed on “Looking up…”. If sign-out was waiting on sync, it never reached its error note, because the function had not returned.
 
 #### Solution
 
-Those four fetches abort once, at a deadline. A timed-out page is not applied. Pages that already arrived stay, and local changes are still uploaded. The queue continues, so a logout flush can fail and the session can stay.
+Those four fetches abort once, at a deadline. A timed-out page is not applied. Pages that already arrived stay, and local changes are still uploaded. The queue continues, so a sign-out flush can fail and the session can stay.
 
-Each user action gets one attempt. If a sync stops because it hit its round cap, the same action starts a limited number of further passes. Logout is included. A request that hit its deadline is not sent again until the user retries or a later action syncs. Only a deadline abort is reported as a timeout. An abort that the caller requested is a different error.
+Each user action gets one attempt. If a sync stops because it hit its round cap, the same action starts a limited number of further passes. Sign-out is included. A request that hit its deadline is not sent again until the user retries or a later action syncs. Only a deadline abort is reported as a timeout. An abort that the caller requested is a different error.
 
 The token bucket may wait a few seconds and then refuse. That wait is a single delay, measured from the call. It ends in a refusal.
 
 #### Lesson
 
-Put one deadline on every request. Keep the pages that arrived, upload local changes, and move the queue, so a logout flush can fail and the session can stay. Send a timed-out request again only when the user retries or a later action syncs. Report a timeout only for a deadline abort. The bucket’s wait is one delay from the call, and the answer at the end of it is a refusal.
+Put one deadline on every request. Keep the pages that arrived, upload local changes, and move the queue, so a sign-out flush can fail and the session can stay. Send a timed-out request again only when the user retries or a later action syncs. Report a timeout only for a deadline abort. The bucket’s wait is one delay from the call, and the answer at the end of it is a refusal.
 
 ### Limit the shared work first
 
@@ -345,7 +345,7 @@ A value typed in a form is not yet the saved preference.
 
 #### Context
 
-The paste form has its own language, held as form state. The saved preference is one [localStorage](glossary.md#localstorage) record for the whole origin, with a [dirty](glossary.md#dirty) flag and the server time that was last accepted. [Sync](glossary.md#sync), the language search, cancel sign-in, clear data, close account, and log out all read or write that record.
+The paste form has its own language, held as form state. The saved preference is one [localStorage](glossary.md#localstorage) record for the whole origin, with a [dirty](glossary.md#dirty) flag and the server time that was last accepted. [Sync](glossary.md#sync), the language search, cancel sign-in, clear data, close account, and sign out all read or write that record.
 
 #### Issue
 
@@ -355,11 +355,11 @@ Using the form language as the saved preference turned a keystroke into an accou
 
 Sync may update highlighting. It updates the draft language only when the form is closed. A single match in the language search highlights that row and does not write the preference.
 
-Cancel sign-in puts back the snapshot of the preference that was taken when the dialog opened. Clear data resets the slot, and so does a close account that succeeds. The slot returns to Any and highlighting on, clean, with no server time, so the next sync does not recreate the previous row. On log out, the slot stays, so the guest session keeps its language.
+Cancel sign-in puts back the snapshot of the preference that was taken when the dialog opened. Clear data resets the slot, and so does a close account that succeeds. The slot returns to Any and highlighting on, clean, with no server time, so the next sync does not recreate the previous row. On sign out, the slot stays, so the guest session keeps its language.
 
 #### Lesson
 
-Keep the draft in the form. Write the preference from an explicit save, and let a one-character search match highlight a row. On cancel, restore the snapshot from when the dialog opened. On clear, and on a close that succeeds, reset the slot to Any and highlighting on, clean, with no server time, so the next sync does not recreate the row. On log out, leave the slot, because the guest session still uses that language.
+Keep the draft in the form. Write the preference from an explicit save, and let a one-character search match highlight a row. On cancel, restore the snapshot from when the dialog opened. On clear, and on a close that succeeds, reset the slot to Any and highlighting on, clean, with no server time, so the next sync does not recreate the row. On sign out, leave the slot, because the guest session still uses that language.
 
 ### The note matches the outcome
 
@@ -367,11 +367,11 @@ A status note may claim only an outcome that the operation has already reached.
 
 #### Context
 
-Import, clear data, and logout each end by telling the user what happened to this device and to copies on other devices. The sentence is easy to write for the path where everything succeeded.
+Import, clear data, and sign-out each end by telling the user what happened to this device and to copies on other devices. The sentence is easy to write for the path where everything succeeded.
 
 #### Issue
 
-When a [sync](glossary.md#sync) hid its failure, the success sentence that followed claimed a replacement that had not finished. That claim could hide a quota warning. A Clear data note that said other devices drop their copies would have been false. Clearing the account also clears [tombstones](glossary.md#tombstone), so other devices are not told to drop the copies that they already hold. Wiping the database on the way out of logout would have made the note on a [parked](glossary.md#parked-row) row false. If a flush failed and the app still signed the user out, the note would have been false in the same way.
+When a [sync](glossary.md#sync) hid its failure, the success sentence that followed claimed a replacement that had not finished. That claim could hide a quota warning. A Clear data note that said other devices drop their copies would have been false. Clearing the account also clears [tombstones](glossary.md#tombstone), so other devices are not told to drop the copies that they already hold. Wiping the database on the way out of sign-out would have made the note on a [parked](glossary.md#parked-row) row false. If a flush failed and the app still signed the user out, the note would have been false in the same way.
 
 #### Solution
 
@@ -379,7 +379,7 @@ The import note says the account was replaced only when the upload finished with
 
 Clear data says copies already on other devices stay there. A [pull](glossary.md#pull) adds rows. It removes a local row when a tombstone names it.
 
-While parked rows remain, logout does not sign the user out. The note on a parked row says it stays on this device until the user deletes it or retries. If the flush fails, the session and the local rows stay, which is what makes that sentence true.
+While parked rows remain, sign-out does not sign the user out. The note on a parked row says it stays on this device until the user deletes it or retries. If the flush fails, the session and the local rows stay, which is what makes that sentence true.
 
 #### Lesson
 
@@ -455,11 +455,11 @@ Set `Cache-Control` on the handler that returns the library. Leave dictionary hi
 
 ### A destructive action needs a fresh session and a page that cannot be framed
 
-Deleting the account needs a recent login, on a page that no other site can frame.
+Deleting the account needs a recent sign-in, on a page that no other site can frame.
 
 #### Context
 
-Close account deletes the user. There is no password provider, so the action has no password to ask for. Clear data deletes every text, history row, [context sentence](glossary.md#context-sentence), preference, and [tombstone](glossary.md#tombstone). Both are buttons on the page. A session cookie can last far longer than the login that created it.
+Close account deletes the user. There is no password provider, so the action has no password to ask for. Clear data deletes every text, history row, [context sentence](glossary.md#context-sentence), preference, and [tombstone](glossary.md#tombstone). Both are buttons on the page. A session cookie can last far longer than the sign-in that created it.
 
 #### Issue
 
@@ -467,13 +467,13 @@ A stolen long-lived cookie was enough for someone to press either button. Anothe
 
 #### Solution
 
-Both require a [fresh session](glossary.md#fresh-session): the login is younger than ten minutes.
+Both require a [fresh session](glossary.md#fresh-session): the sign-in is younger than ten minutes.
 
 Every response forbids framing (`frame-ancestors 'none'` and `X-Frame-Options: DENY`), sets [nosniff](glossary.md#nosniff), a referrer policy, and a permissions policy. See [CSP](glossary.md#csp). Document responses also send a script policy that uses a [nonce](glossary.md#nonce). The home page is rendered for the request so the nonce can be set on that response.
 
 #### Lesson
 
-Require a login younger than ten minutes for close account and for clear data. A long-lived cookie is otherwise enough, and there is no password to ask for. Forbid framing on every response, and send nosniff, the referrer policy, and the permissions policy with it. Render the home page for the request so the nonce exists on that response.
+Require a sign-in younger than ten minutes for close account and for clear data. A long-lived cookie is otherwise enough, and there is no password to ask for. Forbid framing on every response, and send nosniff, the referrer policy, and the permissions policy with it. Render the home page for the request so the nonce exists on that response.
 
 ### Drop credentials the app never reads
 
@@ -481,7 +481,7 @@ A credential that the app never reads does not belong in the database.
 
 #### Context
 
-GitHub and Google hand back access, refresh, and id tokens at login. The app signs the user in and then serves texts and definitions. Public routes can also fail inside the database driver, and that failure has a body.
+GitHub and Google hand back access, refresh, and id tokens at sign-in. The app signs the user in and then serves texts and definitions. Public routes can also fail inside the database driver, and that failure has a body.
 
 #### Issue
 

@@ -49,11 +49,11 @@ export type AccountDeps = {
   setTexts: Dispatch<SetStateAction<TextRow[]>>;
   setActiveId: Dispatch<SetStateAction<string | null>>;
   setShowForm: Dispatch<SetStateAction<boolean>>;
-  setShowLoginSyncPrompt: Dispatch<SetStateAction<boolean>>;
-  setLoginGuestCounts: Dispatch<SetStateAction<GuestDataCounts | null>>;
-  loginPrefSnapshotRef: RefObject<LocalPreferences | null>;
+  setShowSignInSyncPrompt: Dispatch<SetStateAction<boolean>>;
+  setSignInGuestCounts: Dispatch<SetStateAction<GuestDataCounts | null>>;
+  signInPrefSnapshotRef: RefObject<LocalPreferences | null>;
   clearLookup: () => void;
-  isLoggedIn: boolean;
+  isSignedIn: boolean;
 };
 
 export function useAccount(deps: AccountDeps) {
@@ -64,7 +64,7 @@ export function useAccount(deps: AccountDeps) {
   const [accountBusy, setAccountBusy] = useState(false);
   const importPendingRef = useRef<unknown>(null);
 
-  function reopenHoldIf(expected: "login-choice" | "flushing" | "teardown") {
+  function reopenHoldIf(expected: "sign-in-choice" | "flushing" | "teardown") {
     if (currentSyncHold() === expected) releaseSyncHold();
   }
 
@@ -77,10 +77,10 @@ export function useAccount(deps: AccountDeps) {
     }
   }
 
-  async function handleLoginBringGuest() {
+  async function handleSignInBringGuest() {
     const scope = captureScope();
-    deps.setShowLoginSyncPrompt(false);
-    deps.setLoginGuestCounts(null);
+    deps.setShowSignInSyncPrompt(false);
+    deps.setSignInGuestCounts(null);
 
     await whileAccountBusy(() =>
       enqueueAccountWork(async () => {
@@ -103,15 +103,15 @@ export function useAccount(deps: AccountDeps) {
           }
         }
 
-        reopenHoldIf("login-choice");
+        reopenHoldIf("sign-in-choice");
         await deps.syncNow(false, captureScope());
       }),
     );
   }
 
-  async function handleLoginDiscardGuest() {
-    deps.setShowLoginSyncPrompt(false);
-    deps.setLoginGuestCounts(null);
+  async function handleSignInDiscardGuest() {
+    deps.setShowSignInSyncPrompt(false);
+    deps.setSignInGuestCounts(null);
 
     await whileAccountBusy(() =>
       enqueueAccountWork(async () => {
@@ -122,18 +122,18 @@ export function useAccount(deps: AccountDeps) {
           deps.setStorageNote("Could not discard browser data.");
         }
 
-        reopenHoldIf("login-choice");
+        reopenHoldIf("sign-in-choice");
         await deps.syncNow(true, captureScope());
       }),
     );
   }
 
-  async function handleLoginCancelGuest() {
+  async function handleSignInCancelGuest() {
     // Abort sign-in: leave guest data and the local account copy, do not sync, sign out.
-    deps.setShowLoginSyncPrompt(false);
-    deps.setLoginGuestCounts(null);
+    deps.setShowSignInSyncPrompt(false);
+    deps.setSignInGuestCounts(null);
     holdSync("teardown");
-    const snapshot = deps.loginPrefSnapshotRef.current;
+    const snapshot = deps.signInPrefSnapshotRef.current;
     if (snapshot) {
       writePreferenceRecord(snapshot);
       deps.applyPreferencesToUi(snapshot);
@@ -380,7 +380,7 @@ export function useAccount(deps: AccountDeps) {
     try {
       const text = await file.text();
       const parsed: unknown = JSON.parse(text);
-      if (deps.isLoggedIn) {
+      if (deps.isSignedIn) {
         importPendingRef.current = parsed;
         setShowImportPrompt(true);
         return;
@@ -423,9 +423,9 @@ export function useAccount(deps: AccountDeps) {
     setShowClearAccountPrompt,
     showCloseAccountPrompt,
     setShowCloseAccountPrompt,
-    handleLoginBringGuest,
-    handleLoginDiscardGuest,
-    handleLoginCancelGuest,
+    handleSignInBringGuest,
+    handleSignInDiscardGuest,
+    handleSignInCancelGuest,
     accountBusy,
     requestSignOut,
     confirmClearBrowser,

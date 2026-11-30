@@ -8,7 +8,7 @@ import type { DraftModel } from "./useDraft";
 
 type TextFormProps = {
   draft: DraftModel;
-  isLoggedIn: boolean;
+  isSignedIn: boolean;
   canCancel: boolean;
   editing: boolean;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
@@ -17,7 +17,7 @@ type TextFormProps = {
 
 export function TextForm({
   draft,
-  isLoggedIn,
+  isSignedIn,
   canCancel,
   editing,
   onSubmit,
@@ -101,8 +101,8 @@ export function TextForm({
           placeholder="Paste a passage…"
         />
         <p className="field__hint" id="storage-hint">
-          {!isLoggedIn
-            ? `Stored only in this browser (max ${limitLabel}). Browsers may clear storage after a period without visits. Use Export to keep a backup, or log in.`
+          {!isSignedIn
+            ? `Stored only in this browser (max ${limitLabel}). Browsers may clear storage after a period without visits. Use Export to keep a backup, or sign in.`
             : `Saved to your account (max ${limitLabel}).`}
         </p>
         {draft.formError ? (

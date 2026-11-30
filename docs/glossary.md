@@ -68,7 +68,7 @@ A function React runs after the browser has painted the update. The right place 
 
 ### Epoch
 
-A counter bumped when the signed-in user changes, or when logout, cancel, clear, or close account starts. Work that captured an older epoch does not apply its download or its upload.
+A counter bumped when the signed-in user changes, or when sign-out, cancel, clear, or close account starts. Work that captured an older epoch does not apply its download or its upload.
 
 ### Form-of
 
@@ -76,7 +76,7 @@ A Wiktionary link from an inflected word to the entry it belongs to, such as fro
 
 ### Fresh session
 
-A login younger than ten minutes. Close account and clear data both require one.
+A sign-in younger than ten minutes. Close account and clear data both require one.
 
 ### Headword
 

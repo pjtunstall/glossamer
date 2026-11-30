@@ -21,7 +21,7 @@ describe("syncGates", () => {
     expect(syncGates(currentEpoch())).toEqual({ apply: false, push: false });
   });
 
-  it("lets a logout flush upload on the epoch captured after the hold, and not before", () => {
+  it("lets a sign-out flush upload on the epoch captured after the hold, and not before", () => {
     const before = currentEpoch();
     holdSync("flushing");
     const during = currentEpoch();

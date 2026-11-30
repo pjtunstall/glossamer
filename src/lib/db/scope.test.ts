@@ -17,7 +17,7 @@ describe("scopeWritable", () => {
     resetSyncControlForTests();
   });
 
-  it("writes a signed-in click to that account until logout or clear begins", () => {
+  it("writes a signed-in click to that account until sign-out or clear begins", () => {
     setDbUser("user-a");
     resetSyncControlForTests();
     expect(scopeWritable(scope("user-a"))).toBe(true);
@@ -36,9 +36,9 @@ describe("scopeWritable", () => {
     expect(scopeWritable(scope("user-a"))).toBe(false);
   });
 
-  it("keeps a guest click on the guest database during the login prompt", () => {
+  it("keeps a guest click on the guest database during the sign-in prompt", () => {
     setDbUser("user-a");
-    holdSync("login-choice");
+    holdSync("sign-in-choice");
     expect(scopeWritable(scope(null))).toBe(true);
     releaseSyncHold();
   });

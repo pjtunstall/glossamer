@@ -3,7 +3,7 @@
 import type { GuestDataCounts } from "@/lib/db/mergeGuest";
 import { useEffect, useId, useRef } from "react";
 
-type LoginSyncDialogProps = {
+type SignInSyncDialogProps = {
   open: boolean;
   guestCounts: GuestDataCounts;
   /** Merge guest IndexedDB into the account, then sync. */
@@ -18,13 +18,13 @@ type LoginSyncDialogProps = {
  * On sign-in when this browser still has guest data: bring it into the
  * account or discard it. Esc cancels sign-in and keeps the guest data.
  */
-export function LoginSyncDialog({
+export function SignInSyncDialog({
   open,
   guestCounts,
   onBring,
   onDiscard,
   onCancel,
-}: LoginSyncDialogProps) {
+}: SignInSyncDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const openRef = useRef(open);
   const titleId = useId();

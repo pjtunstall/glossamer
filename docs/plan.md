@@ -32,12 +32,12 @@ All tunable values live in one config file.
 
 ## Layout
 
-The layout depends on the window shape. Both layouts have a button to log in, register or log out.
+The layout depends on the window shape. Both layouts have a button to sign in, register or sign out.
 
 - **Landscape:** definition panel on the left, reader panel on the right.
 - **Portrait:** reader on top; definitions below, hidden by default. A header control (left of Info) toggles definitions; clicking a word opens them. The definitions panel has its own close control.
 
-**Reader panel:** the current page of the source text, with previous/next page controls, and a way to switch between saved texts, paste a new one, or remove a saved text. Removing a text deletes only that text from the browser (and from the server if it was synced); lookup history and context sentences for its language are left alone. Each text has a language. When pasting, the storage hint reflects whether the user is logged in: guests are told the text stays in the browser; signed-in users are told it is saved to the account (still capped at `MAX_TEXT_CHARS`).
+**Reader panel:** the current page of the source text, with previous/next page controls, and a way to switch between saved texts, paste a new one, or remove a saved text. Removing a text deletes only that text from the browser (and from the server if it was synced); lookup history and context sentences for its language are left alone. Each text has a language. When pasting, the storage hint reflects whether the user is signed in: guests are told the text stays in the browser; signed-in users are told it is saved to the account (still capped at `MAX_TEXT_CHARS`).
 
 **Definition panel:**
 
@@ -111,10 +111,10 @@ Neon Postgres, through Drizzle, with tables for `preferences` (language, languag
 
 Saving is local-first. Every change is written to IndexedDB first. When the user is signed in, eligible rows are then sent to the server in batches of at most `SYNC_BATCH`. Rows with an empty `synced_at` are sent again on app start and when the connection returns. Texts over `MAX_TEXT_CHARS` are never accepted (client or server).
 
-- **Register / log in:** if this browser still has guest data, offer to bring it into the account (copy into the account database, then clear the guest database) or discard it. Escape cancels sign-in and leaves the guest data alone. Then exchange rows with the server (pull missing remotes, push unsynced locals). Rows are matched by `id`, and existing rows are left alone. If the server has preferences, they replace the local ones.
-- **Log out:** flush any unsynced rows to the server, clear the account’s local IndexedDB, and return to the guest database. Remote data stays on the account.
+- **Register / sign in:** if this browser still has guest data, offer to bring it into the account (copy into the account database, then clear the guest database) or discard it. Escape cancels sign-in and leaves the guest data alone. Then exchange rows with the server (pull missing remotes, push unsynced locals). Rows are matched by `id`, and existing rows are left alone. If the server has preferences, they replace the local ones.
+- **Sign out:** flush any unsynced rows to the server, clear the account’s local IndexedDB, and return to the guest database. Remote data stays on the account.
 
-The server accepts only requests from a logged-in user, scopes every query to that user, and limits the size of each field and request.
+The server accepts only requests from a signed-in user, scopes every query to that user, and limits the size of each field and request.
 
 ## Attribution
 
@@ -130,8 +130,8 @@ Wiktionary content is CC BY-SA. Whenever a definition is shown in the definition
 2. **Definition route.** The route handler that fetches and trims a word from Wiktapi, with cache headers.
 3. **Reader and definitions.** Paste text, paginate, click a word, show the definition (and lemma and forms list), with no storage yet.
 4. **Guest mode.** Dexie stores, lookup history panel, context sentences, preferences, highlighting, text list (open, new, remove), language switching, export/import, size limits. This is the MVP.
-5. **Accounts.** Neon and Drizzle schema, OAuth sign-in, always-on sync while signed in (texts ≤ `MAX_TEXT_CHARS`), and the register/login steps above (guest bring/discard; logout flush and clear local).
-6. **Before public launch.** A privacy notice shown in the login dialog before OAuth (when signed in, texts, lookups, and context sentences are stored on the server), plus a fuller privacy page linked from the app; an option to delete the account and all its server data; a rate limit on the define and sync routes using Vercel's firewall rules; and fonts for more scripts.
+5. **Accounts.** Neon and Drizzle schema, OAuth sign-in, always-on sync while signed in (texts ≤ `MAX_TEXT_CHARS`), and the register/sign-in steps above (guest bring/discard; sign-out flush and clear local).
+6. **Before public launch.** A privacy notice shown in the sign-in dialog before OAuth (when signed in, texts, lookups, and context sentences are stored on the server), plus a fuller privacy page linked from the app; an option to delete the account and all its server data; a rate limit on the define and sync routes using Vercel's firewall rules; and fonts for more scripts.
 
 ## After the MVP
 

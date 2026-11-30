@@ -72,7 +72,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const previousUserIdRef = useRef<string | null | undefined>(undefined);
   const activeIdRef = useRef<string | null>(null);
   const showFormRef = useRef(true);
-  const loginPrefSnapshotRef = useRef<LocalPreferences | null>(null);
+  const signInPrefSnapshotRef = useRef<LocalPreferences | null>(null);
 
   const initialPrefs = useMemo(() => readPreferences(), []);
 
@@ -83,8 +83,8 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const [showForm, setShowForm] = useState(true);
   const [pageIndex, setPageIndex] = useState(0);
   const [highlighting, setHighlighting] = useState(initialPrefs.highlighting);
-  const [showLoginSyncPrompt, setShowLoginSyncPrompt] = useState(false);
-  const [loginGuestCounts, setLoginGuestCounts] =
+  const [showSignInSyncPrompt, setShowSignInSyncPrompt] = useState(false);
+  const [signInGuestCounts, setSignInGuestCounts] =
     useState<GuestDataCounts | null>(null);
   const [showRemoveTextPrompt, setShowRemoveTextPrompt] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -111,7 +111,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const [pagedTextId, setPagedTextId] = useState(activeId);
 
   const currentPage = pages[pageIndex] ?? null;
-  const isLoggedIn = Boolean(session?.user);
+  const isSignedIn = Boolean(session?.user);
 
   function applyPreferencesToUi(prefs: LocalPreferences, forceDraft = false) {
     setHighlighting(prefs.highlighting);
@@ -406,7 +406,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     let cancelled = false;
     const userId = session?.user?.id ?? null;
     const previousUserId = previousUserIdRef.current;
-    const justLoggedIn = Boolean(userId && userId !== previousUserId);
+    const justSignedIn = Boolean(userId && userId !== previousUserId);
 
     const userChanged = userId !== previousUserId;
     if (userChanged) {
@@ -414,7 +414,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
       const before = readPreferences();
       // Snapshot the guest record before the account record replaces it.
       if (userId && (before.ownerId ?? null) !== userId) {
-        loginPrefSnapshotRef.current = before;
+        signInPrefSnapshotRef.current = before;
       }
       applyPreferencesToUi(activatePreferenceOwner(userId), true);
     }
@@ -422,7 +422,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     async function load() {
       try {
         // Hold before the first await so "online" cannot sync before the choice.
-        if (justLoggedIn && userId) holdSync("login-choice");
+        if (justSignedIn && userId) holdSync("sign-in-choice");
         setDbUser(userId);
         const db = captureScope().db;
 
@@ -451,19 +451,19 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
         const prefs = readPreferences();
         setHighlighting(prefs.highlighting);
 
-        if (justLoggedIn && userId) {
+        if (justSignedIn && userId) {
           const guestData = await guestHasData();
           if (cancelled || getActiveUserId() !== userId) return;
           if (guestData) {
             // One-time choice: bring guest rows into the account, or discard.
             // Keep the guest snapshot taken before the account record was loaded.
-            if (!loginPrefSnapshotRef.current) {
-              loginPrefSnapshotRef.current = readPreferences();
+            if (!signInPrefSnapshotRef.current) {
+              signInPrefSnapshotRef.current = readPreferences();
             }
-            setLoginGuestCounts(await countGuestData());
-            setShowLoginSyncPrompt(true);
+            setSignInGuestCounts(await countGuestData());
+            setShowSignInSyncPrompt(true);
           } else {
-            if (currentSyncHold() === "login-choice") releaseSyncHold();
+            if (currentSyncHold() === "sign-in-choice") releaseSyncHold();
             await performSync(true);
           }
         } else if (userId) {
@@ -537,7 +537,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     ready,
     loadNote,
     sessionPending,
-    isLoggedIn,
+    isSignedIn,
     texts,
     setTexts,
     activeId,
@@ -555,11 +555,11 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     noteRetry: note.noteRetry,
     setStorageNote: note.setStorageNote,
     retryParked,
-    showLoginSyncPrompt,
-    setShowLoginSyncPrompt,
-    loginGuestCounts,
-    setLoginGuestCounts,
-    loginPrefSnapshotRef,
+    showSignInSyncPrompt,
+    setShowSignInSyncPrompt,
+    signInGuestCounts,
+    setSignInGuestCounts,
+    signInPrefSnapshotRef,
     activeIdRef,
     showRemoveTextPrompt,
     setShowRemoveTextPrompt,

@@ -22,22 +22,22 @@ export function InfoNotice() {
         whether to mark each instance of the last word you looked up.
       </p>
       <p>
-        When not logged in, everything is stored only in this browser. A text
-        may be up to {limitLabel}. After you log in, changes are saved to your
+        When not signed in, everything is stored only in this browser. A text
+        may be up to {limitLabel}. After you sign in, changes are saved to your
         account. If this browser still has data from before sign-in, you can
-        bring it into the account once or discard it. Logging out clears
+        bring it into the account once or discard it. Signing out clears
         account data from this browser; it stays on the server. The language
         you last used stays on this browser.
       </p>
       <p>
         From the menu, <strong>Clear data</strong> wipes browser storage when
-        logged out, or account data when logged in, and returns language and
+        signed out, or account data when signed in, and returns language and
         highlighting to the defaults. Close account deletes the account and
-        does the same. Each asks for confirmation first. Log out does not reset
+        does the same. Each asks for confirmation first. Sign out does not reset
         the language.
       </p>
       <p>
-        If you prefer not to log in, be aware that browsers may clear local
+        If you prefer not to sign in, be aware that browsers may clear local
         storage after a while without visits (e.g. Safari after about seven
         days), so you might want to keep a backup: <strong>Export</strong>{" "}
         downloads a JSON file with your saved texts, lookup history, context

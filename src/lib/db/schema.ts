@@ -66,7 +66,7 @@ function getGuestDbInstance(): GlossamerDB {
   return guestDb;
 }
 
-/** Guest IndexedDB (also used when logged out). */
+/** Guest IndexedDB (also used when signed out). */
 export function getGuestDb(): GlossamerDB {
   if (typeof indexedDB === "undefined") {
     throw new Error("IndexedDB is not available in this environment.");
@@ -92,7 +92,7 @@ export function setDbUser(userId: string | null): void {
   if (signingOut) noteSignedOut();
 }
 
-/** Active IndexedDB: guest, or `glossamer-user-{id}` when logged in. */
+/** Active IndexedDB: guest, or `glossamer-user-{id}` when signed in. */
 export function getDb(): GlossamerDB {
   if (typeof indexedDB === "undefined") {
     throw new Error("IndexedDB is not available in this environment.");

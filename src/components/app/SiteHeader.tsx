@@ -186,7 +186,7 @@ export function SiteHeader({
           >
             Import
           </button>
-          {library.isLoggedIn ? (
+          {library.isSignedIn ? (
             <>
               <button
                 type="button"

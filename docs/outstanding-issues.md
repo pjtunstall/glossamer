@@ -99,9 +99,9 @@ Highlighting marks every case-insensitive match of the last clicked surface on t
 
 ## A timed-out request is not retried
 
-**Priority: medium.** Define already offers Try again. A sync page, upload, or account-data deletion that hits 30 seconds waits for the next sync, logout, or clear. The personal note still asks for a fitting message and a fitting retry on each resource.
+**Priority: medium.** Define already offers Try again. A sync page, upload, or account-data deletion that hits 30 seconds waits for the next sync, sign-out, or clear. The personal note still asks for a fitting message and a fitting retry on each resource.
 
-A define request that hits its 20 second deadline fails once, shows the error and Try again, and does not call Wiktapi again until the user retries. A sync page, sync upload, or account-data deletion that hits its 30 second deadline is not sent again until the next sync, logout, or clear. The Wiktapi token bucket may wait up to 5 seconds from the call, then return 429. That wait is one delay.
+A define request that hits its 20 second deadline fails once, shows the error and Try again, and does not call Wiktapi again until the user retries. A sync page, sync upload, or account-data deletion that hits its 30 second deadline is not sent again until the next sync, sign-out, or clear. The Wiktapi token bucket may wait up to 5 seconds from the call, then return 429. That wait is one delay.
 
 The notes ask for a check that each resource has a fitting console message, a fitting message on screen, and a fitting retry policy when it is not immediately available.
 

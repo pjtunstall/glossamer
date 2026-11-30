@@ -12,15 +12,15 @@ import {
 import { createPortal } from "react-dom";
 
 export type AuthControlsHandle = {
-  openLogin: () => void;
+  openSignIn: () => void;
 };
 
 type AuthControlsProps = {
   githubConfigured: boolean;
   googleConfigured: boolean;
-  /** If set, Log out asks the parent first (e.g. clear-data prompt). */
+  /** If set, Sign out asks the parent first (e.g. clear-data prompt). */
   onSignOutRequest?: () => void;
-  /** Log out is already flushing or tearing down. */
+  /** Sign out is already flushing or tearing down. */
   signOutPending?: boolean;
   /** The provider request, or a direct sign-out, is in flight. */
   onBusyChange?: (busy: boolean) => void;
@@ -38,19 +38,19 @@ export function AuthControls({
   const { data: session, isPending } = useSession();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [loginOpen, setLoginOpen] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const loginOpenRef = useRef(loginOpen);
+  const signInOpenRef = useRef(signInOpen);
   const titleId = useId();
-  loginOpenRef.current = loginOpen;
+  signInOpenRef.current = signInOpen;
 
   const anyProvider = githubConfigured || googleConfigured;
 
   useImperativeHandle(ref, () => ({
-    openLogin: () => {
+    openSignIn: () => {
       if (!anyProvider || session?.user) return;
-      setLoginOpen(true);
+      setSignInOpen(true);
     },
   }));
 
@@ -65,9 +65,9 @@ export function AuthControls({
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    if (loginOpen && !dialog.open) dialog.showModal();
-    if (!loginOpen && dialog.open) dialog.close();
-  }, [loginOpen, mounted]);
+    if (signInOpen && !dialog.open) dialog.showModal();
+    if (!signInOpen && dialog.open) dialog.close();
+  }, [signInOpen, mounted]);
 
   function failSignIn() {
     setError("Could not start sign-in. Try again.");
@@ -99,33 +99,33 @@ export function AuthControls({
     }
   }
 
-  const loginDialog =
+  const signInDialog =
     mounted &&
     !session?.user &&
     anyProvider &&
     createPortal(
       <dialog
         ref={dialogRef}
-        className="sync-dialog login-dialog"
+        className="sync-dialog sign-in-dialog"
         aria-labelledby={titleId}
         closedby="closerequest"
         onClose={() => {
           if (dialogRef.current) dialogRef.current.returnValue = "";
-          if (!loginOpenRef.current) return;
-          setLoginOpen(false);
+          if (!signInOpenRef.current) return;
+          setSignInOpen(false);
           setBusy(false);
           setError(null);
         }}
       >
         <h2 id={titleId} className="sync-dialog__title">
-          Log in
+          Sign in
         </h2>
         <p className="sync-dialog__body">
-          Logging in starts saving your data (texts, lookup history, and context
+          Signing in starts saving your data (texts, lookup history, and context
           sentences) to your account. You can choose whether to sync data from
-          before you log in with your account.
+          before you sign in with your account.
         </p>
-        <div className="login-dialog__actions">
+        <div className="sign-in-dialog__actions">
           {githubConfigured ? (
             <button
               type="button"
@@ -136,7 +136,7 @@ export function AuthControls({
                 void handleSignIn("github");
               }}
             >
-              Log in with GitHub
+              Sign in with GitHub
             </button>
           ) : null}
           {googleConfigured ? (
@@ -149,7 +149,7 @@ export function AuthControls({
                 void handleSignIn("google");
               }}
             >
-              Log in with Google
+              Sign in with Google
             </button>
           ) : null}
           <form method="dialog">
@@ -173,7 +173,7 @@ export function AuthControls({
         <button type="button" className="btn btn--ghost" disabled>
           …
         </button>
-        {loginDialog}
+        {signInDialog}
       </div>
     );
   }
@@ -193,7 +193,7 @@ export function AuthControls({
             else void handleSignOut();
           }}
         >
-          Log out
+          Sign out
         </button>
         {error ? (
           <p className="field__hint" role="alert">
@@ -213,7 +213,7 @@ export function AuthControls({
           disabled
           title="Add GitHub or Google OAuth credentials to .env.local"
         >
-          Log in
+          Sign in
         </button>
       </div>
     );
@@ -224,12 +224,12 @@ export function AuthControls({
       <button
         type="button"
         className="btn btn--ghost"
-        disabled={busy && loginOpen}
-        onClick={() => setLoginOpen(true)}
+        disabled={busy && signInOpen}
+        onClick={() => setSignInOpen(true)}
       >
-        Log in
+        Sign in
       </button>
-      {loginDialog}
+      {signInDialog}
     </div>
   );
 }

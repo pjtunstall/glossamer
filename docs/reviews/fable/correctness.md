@@ -42,7 +42,7 @@ The current test (`reconcile.test.ts:61-70`) asserts the keep-dirty behavior, so
 this is implemented as designed — but the design has no escape from the rejected
 state.
 
-### C2. Logout flush silently destroys parked rows — Medium
+### C2. Sign-out flush silently destroys parked rows — Medium
 
 Rows refused by the server for a non-actionable reason are "parked" with
 `sync_error` and deliberately excluded from future push batches (`needsPush`,
@@ -57,7 +57,7 @@ therefore does **not** count parked rows. The flush reports success, then
 refused for exceeding the server quota (but was fine locally) is destroyed
 without warning, contradicting the promise in the parked note.
 
-Fix: have the logout path check `hasParkedRows` (already exists,
+Fix: have the sign-out path check `hasParkedRows` (already exists,
 `src/lib/db/unsynced.ts:209-216`) and either block with a prompt ("N items never
 reached your account and will be lost") or auto-retry them once before clearing.
 
@@ -133,7 +133,7 @@ A push run is bounded at 20 rounds × 500 rows per kind
 An import that tombstones more server rows than that (cap is 30,000 tombstones)
 or carries more rows leaves the remainder pending with no timer-based retry —
 the next sync only happens on the next user action (save, lookup, delete,
-login, `online` event). The state is consistent throughout (that's well
+sign-in, `online` event). The state is consistent throughout (that's well
 handled); it's only completion that stalls. Consider one follow-up `performSync`
 when a sync ends with work still pending (`syncRoundContinues` already computes
 exactly this signal).
@@ -158,7 +158,7 @@ inconsistent; the message shown is right.
 
 - **Epoch/scope guards**: the `epoch`/`hold` machinery
   (`src/lib/sync/epoch.ts`, `src/lib/db/scope.ts`) correctly fences in-flight
-  syncs across login, logout, clear, and the login-choice dialog; `setDbUser`
+  syncs across sign-in, sign-out, clear, and the sign-in-choice dialog; `setDbUser`
   bumps the epoch and the sign-out path reopens the hold so a guest session is
   never stuck. Writes captured before a user switch are refused afterwards.
 - **Tombstone semantics** are coherent in both directions: push suppresses

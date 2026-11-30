@@ -204,18 +204,18 @@ body {
   color: var(--color-text-muted);
 }
 
-.login-dialog__actions {
+.sign-in-dialog__actions {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 0.75rem;
 }
 
-.login-dialog__actions .btn {
+.sign-in-dialog__actions .btn {
   width: 100%;
 }
 
-.login-dialog__actions form {
+.sign-in-dialog__actions form {
   margin: 0.25rem 0 0;
 }
 

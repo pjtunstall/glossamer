@@ -52,11 +52,11 @@ export function AppShell({ oauth }: AppShellProps) {
     setTexts: library.setTexts,
     setActiveId: library.setActiveId,
     setShowForm: library.setShowForm,
-    setShowLoginSyncPrompt: library.setShowLoginSyncPrompt,
-    setLoginGuestCounts: library.setLoginGuestCounts,
-    loginPrefSnapshotRef: library.loginPrefSnapshotRef,
+    setShowSignInSyncPrompt: library.setShowSignInSyncPrompt,
+    setSignInGuestCounts: library.setSignInGuestCounts,
+    signInPrefSnapshotRef: library.signInPrefSnapshotRef,
     clearLookup: lookup.clearLookup,
-    isLoggedIn: library.isLoggedIn,
+    isSignedIn: library.isSignedIn,
   });
 
   if (!library.ready) return <LoadingScreen note={library.loadNote} />;

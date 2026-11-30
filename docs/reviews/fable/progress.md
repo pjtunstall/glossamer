@@ -5,12 +5,12 @@ Implemented from `docs/reviews/fable/security.md` and `docs/reviews/fable/correc
 ## Correctness
 
 - **C1.** A rejected dirty preference edit now keeps its values and moves `updatedAt` to the server time, so the next push can land.
-- **C2.** Log out stays signed in when parked rows remain, instead of wiping them.
+- **C2.** Sign out stays signed in when parked rows remain, instead of wiping them.
 - **C3.** A push of an id the server already has is accepted only when the body matches. A different body is `conflict` and parked. Title is not part of that comparison.
 - **C4.** Ids must be `[A-Za-z0-9_-]`, and sync pages are ordered with `COLLATE "C"`, so the client cursor matches the server.
 - **C5.** The import note follows the sync result. It claims the account was replaced only when the upload finished without a parked row or a failed download.
 - **C6.** `isTimeoutError` matches `TimeoutError` only.
-- **C7.** A sync that stops because it hit the 20-round cap starts another pass, up to five. Log out uses the same helper, then one extra flush if rows were written during it.
+- **C7.** A sync that stops because it hit the 20-round cap starts another pass, up to five. Sign out uses the same helper, then one extra flush if rows were written during it.
 - **C9.** The too-long text error reports code points, not UTF-16 units.
 
 C8 (the quota counts code points, not UTF-8 bytes) is unchanged. `docs/description.md` already says the quota is not a byte size.
