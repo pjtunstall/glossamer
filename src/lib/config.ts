@@ -81,8 +81,9 @@ export const FORM_OF_MAX_DEPTH = 3;
 
 /**
  * Language codes where Wiktapi indexes headwords without diacritics
- * (e.g. length macrons). Lookups strip marks for these only; other
- * languages keep diacritics as significant (Swedish, etc.).
+ * (e.g. length macrons). Lookups for these languages send only the
+ * unmarked spelling. Every other language sends the marked spelling
+ * first, then the unmarked spelling.
  */
 export const LOOKUP_STRIP_DIACRITICS_LANGS = ["ang", "la"] as const;
 

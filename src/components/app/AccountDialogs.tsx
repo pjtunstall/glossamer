@@ -33,7 +33,7 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
       <ConfirmDialog
         open={account.showImportPrompt}
         title="Replace account data?"
-        body="This replaces the texts, lookup history, and context sentences in your account with this file. Anything in the account that is not in the file is deleted. Preferences in the file are saved too."
+        body="This replaces the texts, lookup history, and context sentences in your account with this file. Anything in the account that is not in the file is deleted. Preferences in the file are saved too. If the file is over a size limit, nothing is imported and the passages already stored stay."
         confirmLabel="Replace account"
         danger
         onConfirm={() => {

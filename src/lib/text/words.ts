@@ -76,30 +76,35 @@ function replaceEthWithThorn(value: string): string {
 }
 
 /**
- * Candidate headwords for a Wiktapi lookup, most faithful first.
- * For languages in LOOKUP_STRIP_DIACRITICS_LANGS, also try forms with
- * diacritics removed (Wiktapi indexes those without length marks).
- * For Old English, also try lowercase forms with eth rewritten to thorn.
+ * Candidate headwords for a Wiktapi lookup.
+ * The given spelling is first, then that spelling lowercased. For every
+ * language except Latin and Old English, the same forms with diacritics
+ * removed come after those, and only a form that is not already listed.
+ * Latin and Old English are indexed without length marks, so a request
+ * that still has those marks misses. Those two languages are queried only
+ * after diacritics are removed. Old English also tries the lowercase form
+ * with eth rewritten to thorn. Eth and thorn are letters, so eth is still
+ * requested.
  */
 export function normaliseHeadwords(surface: string, lang: string): string[] {
   const exact = surface.normalize("NFC");
-  const lower = foldForLanguage(exact, lang);
+  const stripsFirst = lookupStripsDiacritics(lang);
+  const spelled = stripsFirst ? stripDiacritics(exact) : exact;
+  const lower = foldForLanguage(spelled, lang);
   const candidates: string[] = [];
-  for (const candidate of [exact, lower]) {
+  const push = (candidate: string) => {
     if (!candidates.includes(candidate)) candidates.push(candidate);
-  }
+  };
 
-  if (lookupStripsDiacritics(lang)) {
-    for (const candidate of [stripDiacritics(exact), stripDiacritics(lower)]) {
-      if (!candidates.includes(candidate)) candidates.push(candidate);
-    }
+  push(spelled);
+  push(lower);
+  if (!stripsFirst) {
+    push(stripDiacritics(spelled));
+    push(stripDiacritics(lower));
   }
 
   if (lang === LOOKUP_ETH_TO_THORN_LANG) {
-    for (const base of [lower, stripDiacritics(lower)]) {
-      const thorn = replaceEthWithThorn(base);
-      if (!candidates.includes(thorn)) candidates.push(thorn);
-    }
+    push(replaceEthWithThorn(lower));
   }
 
   return candidates;

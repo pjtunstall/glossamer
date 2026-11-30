@@ -32,6 +32,26 @@ export function textsQuotaMessage(): string {
   return `Saved texts would exceed ${MAX_TEXTS_MB} MB. Remove a text and try again.`;
 }
 
+/** Import refused because the file itself is over the text total. Stored rows stay. */
+export function importTextsQuotaMessage(): string {
+  return `This file would exceed ${MAX_TEXTS_MB} MB of saved texts. Nothing was imported, and the passages already stored stay. Make the file smaller and try again.`;
+}
+
+/** Import refused because one passage is over the per-text cap. Stored rows stay. */
+export function importTextTooLongMessage(length: number): string {
+  return `${textTooLongMessage(length)} Nothing was imported, and the passages already stored stay.`;
+}
+
+/** Import refused because the file has too many lookup rows. Stored rows stay. */
+export function importLookupsCapMessage(): string {
+  return `This file has more than ${MAX_LOOKUPS.toLocaleString()} lookup rows. Nothing was imported, and the history already stored stays.`;
+}
+
+/** Import refused because the file has too many context sentences. Stored rows stay. */
+export function importContextsCapMessage(): string {
+  return `This file has more than ${MAX_CONTEXTS.toLocaleString()} context sentences. Nothing was imported, and the sentences already stored stay.`;
+}
+
 export function lookupsCapMessage(): string {
   return `Lookup history is full (${MAX_LOOKUPS.toLocaleString()} words). Remove a history row and try again.`;
 }

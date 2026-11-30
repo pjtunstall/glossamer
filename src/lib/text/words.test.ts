@@ -6,21 +6,32 @@ describe("normaliseHeadwords", () => {
     expect(normaliseHeadwords("Hello", "en")).toEqual(["Hello", "hello"]);
   });
 
-  it("also tries Latin without diacritics", () => {
-    expect(normaliseHeadwords("Wǣron", "la")).toEqual([
-      "Wǣron",
-      "wǣron",
-      "Wæron",
-      "wæron",
-    ]);
+  it("looks up Latin only with diacritics removed", () => {
+    expect(normaliseHeadwords("Wǣron", "la")).toEqual(["Wæron", "wæron"]);
+  });
+
+  it("looks up Old English only with diacritics removed", () => {
+    expect(normaliseHeadwords("Wǣron", "ang")).toEqual(["Wæron", "wæron"]);
   });
 
   it("rewrites Old English eth to thorn on the lowercase candidates", () => {
     expect(normaliseHeadwords("Wið", "ang")).toEqual(["Wið", "wið", "wiþ"]);
   });
 
-  it("leaves diacritics in place for languages that are not Latin or Old English", () => {
-    expect(normaliseHeadwords("Äpfel", "de")).toEqual(["Äpfel", "äpfel"]);
+  it("tries a marked spelling first, then the same spelling without diacritics", () => {
+    expect(normaliseHeadwords("Äpfel", "de")).toEqual([
+      "Äpfel",
+      "äpfel",
+      "Apfel",
+      "apfel",
+    ]);
+    expect(normaliseHeadwords("amō", "?")).toEqual(["amō", "amo"]);
+    expect(normaliseHeadwords("Wǣron", "?")).toEqual([
+      "Wǣron",
+      "wǣron",
+      "Wæron",
+      "wæron",
+    ]);
   });
 
   it("folds an English I to i, including when the browser locale would use Turkish", () => {

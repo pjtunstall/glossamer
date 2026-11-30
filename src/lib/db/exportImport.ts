@@ -17,7 +17,13 @@ import type { SyncPullResponse } from "@/lib/sync/types";
 import type { GlossamerDB } from "./schema";
 import { allocateUniqueTitle } from "./titles";
 import { MAX_CONTEXTS, MAX_LOOKUPS } from "@/lib/config";
-import { contextsCapMessage, lookupsCapMessage } from "@/lib/limitMessages";
+import {
+  importContextsCapMessage,
+  importLookupsCapMessage,
+  importTextTooLongMessage,
+  importTextsQuotaMessage,
+} from "@/lib/limitMessages";
+import { charLength } from "@/lib/charLength";
 import { admitsRows } from "@/lib/rowCap";
 import { clampLookupChain } from "@/lib/lookup/chain";
 import { canonicalContexts } from "@/lib/sync/contextRules";
@@ -149,7 +155,10 @@ export async function importGuestData(
     }
     const tooLong = contentTooLong(text.content);
     if (tooLong) {
-      return { ok: false, error: tooLong.message };
+      return {
+        ok: false,
+        error: importTextTooLongMessage(charLength(text.content)),
+      };
     }
     const languageLabel =
       typeof text.languageLabel === "string"
@@ -167,7 +176,7 @@ export async function importGuestData(
     totalBytes += estimateTextBytes(row);
     const quota = quotaWouldExceed(totalBytes);
     if (quota) {
-      return { ok: false, error: quota.message };
+      return { ok: false, error: importTextsQuotaMessage() };
     }
     texts.push(row);
   }
@@ -266,10 +275,10 @@ export async function importGuestData(
   }
   const uniqueContexts = contexts.filter((row) => keptContextIds.has(row.id));
   if (!admitsRows(0, lookups.length, MAX_LOOKUPS)) {
-    return { ok: false, error: lookupsCapMessage() };
+    return { ok: false, error: importLookupsCapMessage() };
   }
   if (!admitsRows(0, uniqueContexts.length, MAX_CONTEXTS)) {
-    return { ok: false, error: contextsCapMessage() };
+    return { ok: false, error: importContextsCapMessage() };
   }
 
   await db.transaction(
