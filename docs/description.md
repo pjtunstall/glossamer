@@ -135,6 +135,8 @@ IndexedDB database name:
 | `contexts` | `id`, `language`, `lemma`, `sentence`, `created_at`, `synced_at`. Unique on language + lemma + sentence. `sync_error` when the server refused the row. | No. A new row past 10,000 is refused. |
 | `definitions` | Key `[edition, language, headword]`, trimmed JSON, timestamps, `schema_version` | Yes. LRU above 100 MB. Never synced. |
 
+Those caps apply to each database on its own. This origin keeps `glossamer-guest` and one `glossamer-user-{id}` database for every account that has signed in here. Nothing limits how many of those databases remain. Log out, Clear data, and Close account empty the active database. Signing in as a different account leaves the previous one in place, and so does a session that ends without one of those three. Cancel on the guest prompt leaves the account database in place as well. Every database on the origin counts toward the browser’s storage quota.
+
 `synced_at` is `""` until the server accepts the row. A refused text, lookup, or context keeps `sync_error` and is not sent again until that code is cleared. Ids are `crypto.randomUUID()` for rows that the app creates. Import and sync accept an id only when it is 1–64 characters of ASCII letters, digits, `_`, or `-`. A lookup that the app inserts has `status: "found"`. `not_found` stays valid on a row that is already stored, and import and sync still accept it.
 
 After the first successful recorded lookup, the app calls `navigator.storage.persist()` once per page load (`src/lib/storagePersist.ts`). The browser may still refuse. Guest data can disappear if the browser evicts storage.
