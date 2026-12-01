@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable, type Table } from "dexie";
+import { contextId } from "@/lib/sync/contextId";
 import { bumpEpoch, noteSignedOut } from "@/lib/sync/epoch";
 import { canonicalContexts } from "@/lib/sync/contextRules";
 import type {
@@ -6,6 +7,7 @@ import type {
   DefinitionRow,
   DeletionRow,
   LookupRow,
+  SyncMetaRow,
   TextRow,
 } from "./types";
 
@@ -15,6 +17,7 @@ export type GlossamerDB = Dexie & {
   contexts: EntityTable<ContextRow, "id">;
   definitions: Table<DefinitionRow, [string, string, string]>;
   deletions: Table<DeletionRow, [string, string]>;
+  meta: EntityTable<SyncMetaRow, "key">;
 };
 
 function createDb(name: string): GlossamerDB {
@@ -53,6 +56,61 @@ function createDb(name: string): GlossamerDB {
   db.version(4).stores({
     contexts: "id, [language+lemma], &[language+lemma+sentence]",
   });
+
+  db.version(5)
+    .stores({
+      meta: "key",
+    })
+    .upgrade(async (tx) => {
+      const textsTable = tx.table("texts");
+      for (const raw of (await textsTable.toArray()) as (TextRow &
+        Record<string, unknown>)[]) {
+        const next: Record<string, unknown> = {
+          ...raw,
+          updated_at: raw.updated_at ?? raw.created_at,
+          synced_at: "",
+          base_rev: 0,
+        };
+        delete next.title_dirty;
+        delete next.replaces_id;
+        delete next.sync_error;
+        await textsTable.put(next);
+      }
+
+      const lookupsTable = tx.table("lookups");
+      for (const raw of (await lookupsTable.toArray()) as (LookupRow &
+        Record<string, unknown>)[]) {
+        const next: Record<string, unknown> = {
+          ...raw,
+          synced_at: "",
+          base_rev: 0,
+        };
+        delete next.found_dirty;
+        delete next.sync_error;
+        await lookupsTable.put(next);
+      }
+
+      const contextsTable = tx.table("contexts");
+      const oldContexts = (await contextsTable.toArray()) as (ContextRow &
+        Record<string, unknown>)[];
+      await contextsTable.clear();
+      for (const raw of oldContexts) {
+        const id = contextId(raw.language, raw.lemma, raw.sentence);
+        const next: ContextRow = {
+          id,
+          language: raw.language,
+          lemma: raw.lemma,
+          sentence: raw.sentence,
+          created_at: raw.created_at,
+          synced_at: "",
+          base_rev: 0,
+        };
+        await contextsTable.put(next);
+      }
+
+      await tx.table("deletions").clear();
+      await tx.table("meta").clear();
+    });
 
   return db;
 }

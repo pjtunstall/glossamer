@@ -1,22 +1,113 @@
-import { SYNC_BATCH } from "@/lib/config";
-import { SyncAborted } from "@/lib/sync/abort";
-import type { GlossamerDB } from "./schema";
-import type { ContextRow, DeletionRow, LookupRow, TextRow } from "./types";
-import { contextKey } from "@/lib/sync/contextRules";
-import { rowsMissingLocally, tombstoneIdSet } from "@/lib/sync/protocol";
-import { heldReplacementIds } from "@/lib/sync/textReplace";
+import { BYTES_PER_MB, SYNC_BATCH } from "@/lib/config";
 import type { LimitCode } from "@/lib/limitMessages";
+import { SyncAborted } from "@/lib/sync/abort";
+import {
+  sameLookupBody,
+  sameTextFields,
+  tombstoneIdSet,
+} from "@/lib/sync/protocol";
+import type {
+  SyncAcceptedItem,
+  SyncForkedText,
+  SyncPullContextPayload,
+  SyncPullDeletionPayload,
+  SyncPullLookupPayload,
+  SyncPullTextPayload,
+} from "@/lib/sync/types";
+import { estimateTextBytes } from "@/lib/validateLimits";
+import type { GlossamerDB } from "./schema";
+import type {
+  ContextRow,
+  DeletionRow,
+  LookupRow,
+  SyncMetaRow,
+  TextRow,
+} from "./types";
+
+/** Soft byte cap per `POST /api/sync` batch for texts (~2 MiB, min 1 text). */
+const MAX_PUSH_TEXT_BATCH_BYTES = 2 * BYTES_PER_MB;
 
 function emptySyncedAt(value: string | undefined): boolean {
   return !value;
 }
 
-function needsPush(row: {
-  synced_at: string;
-  sync_error?: string;
-  found_dirty?: boolean;
-}): boolean {
-  return emptySyncedAt(row.synced_at) && !row.sync_error && !row.found_dirty;
+function needsPush(row: { synced_at: string; sync_error?: string }): boolean {
+  return emptySyncedAt(row.synced_at) && !row.sync_error;
+}
+
+export async function readSyncMeta(db: GlossamerDB): Promise<SyncMetaRow> {
+  const row = await db.meta.get("state");
+  if (!row) {
+    return { key: "state", account_epoch: 0, last_pulled_rev: 0 };
+  }
+  return row;
+}
+
+export async function writeSyncMeta(
+  db: GlossamerDB,
+  accountEpoch: number,
+  lastPulledRev: number,
+): Promise<void> {
+  await db.meta.put({
+    key: "state",
+    account_epoch: accountEpoch,
+    last_pulled_rev: lastPulledRev,
+  });
+}
+
+/**
+ * Reset previously synced local rows when `remote.accountEpoch` changed
+ * (after Clear Data or Signed-In Import on another device).
+ * Clean synced rows and local tombstones are removed; any unsynced local
+ * rows keep their edits with `base_rev: 0` so offline work is not lost.
+ */
+export async function resetForNewAccountEpoch(
+  db: GlossamerDB,
+  accountEpoch: number,
+  stillCurrent: () => boolean = () => true,
+): Promise<void> {
+  await db.transaction(
+    "rw",
+    [db.texts, db.lookups, db.contexts, db.deletions, db.meta],
+    async () => {
+      for (const row of await db.texts.toArray()) {
+        if (!stillCurrent()) throw new SyncAborted();
+        if (row.synced_at) {
+          await db.texts.delete(row.id);
+        } else {
+          const next: TextRow = { ...row, base_rev: 0 };
+          delete next.sync_error;
+          await db.texts.put(next);
+        }
+      }
+      for (const row of await db.lookups.toArray()) {
+        if (!stillCurrent()) throw new SyncAborted();
+        if (row.synced_at) {
+          await db.lookups.delete(row.id);
+        } else {
+          const next: LookupRow = { ...row, base_rev: 0 };
+          delete next.sync_error;
+          await db.lookups.put(next);
+        }
+      }
+      for (const row of await db.contexts.toArray()) {
+        if (!stillCurrent()) throw new SyncAborted();
+        if (row.synced_at) {
+          await db.contexts.delete(row.id);
+        } else {
+          const next: ContextRow = { ...row, base_rev: 0 };
+          delete next.sync_error;
+          await db.contexts.put(next);
+        }
+      }
+      await db.deletions.clear();
+      await db.meta.put({
+        key: "state",
+        account_epoch: accountEpoch,
+        last_pulled_rev: 0,
+      });
+    },
+  );
 }
 
 export async function listUnsyncedTexts(
@@ -24,20 +115,19 @@ export async function listUnsyncedTexts(
   limit = SYNC_BATCH,
 ): Promise<TextRow[]> {
   const rows = await db.texts.toArray();
-  return rows
-    .filter((row) => needsPush(row) && !row.replaces_id)
-    .slice(0, limit);
-}
-
-/** New texts that must be stored in the same server transaction as their old id. */
-export async function listTextReplacements(
-  db: GlossamerDB,
-  limit = SYNC_BATCH,
-): Promise<TextRow[]> {
-  const rows = await db.texts.toArray();
-  return rows
-    .filter((row) => needsPush(row) && Boolean(row.replaces_id))
-    .slice(0, limit);
+  const out: TextRow[] = [];
+  let bytes = 0;
+  for (const row of rows) {
+    if (!needsPush(row)) continue;
+    const rowBytes = estimateTextBytes(row);
+    if (out.length > 0 && bytes + rowBytes > MAX_PUSH_TEXT_BATCH_BYTES) {
+      break;
+    }
+    out.push(row);
+    bytes += rowBytes;
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 export async function listUnsyncedLookups(
@@ -60,138 +150,139 @@ export async function listUnsyncedDeletions(
   db: GlossamerDB,
   limit = SYNC_BATCH,
 ): Promise<DeletionRow[]> {
-  const [rows, texts] = await Promise.all([
-    db.deletions.toArray(),
-    db.texts.toArray(),
-  ]);
-  const held = heldReplacementIds(texts);
-  return rows
-    .filter(
-      (row) =>
-        emptySyncedAt(row.synced_at) &&
-        !(row.kind === "text" && held.has(row.id)),
-    )
-    .slice(0, limit);
-}
-
-/** Synced misses that became hits. Not sent as inserts. */
-export async function listLookupUpdates(
-  db: GlossamerDB,
-  limit = SYNC_BATCH,
-): Promise<LookupRow[]> {
-  const rows = await db.lookups.toArray();
-  return rows.filter((row) => row.found_dirty === true).slice(0, limit);
-}
-
-export async function listTitleUpdates(
-  db: GlossamerDB,
-  limit = SYNC_BATCH,
-): Promise<TextRow[]> {
-  const rows = await db.texts.toArray();
-  return rows
-    .filter((row) => Boolean(row.synced_at) && row.title_dirty === true)
-    .slice(0, limit);
+  const rows = await db.deletions.toArray();
+  return rows.filter((row) => emptySyncedAt(row.synced_at)).slice(0, limit);
 }
 
 /** True if this database has any rows not yet acknowledged by the server. */
 export async function hasUnsyncedRows(db: GlossamerDB): Promise<boolean> {
-  const [texts, lookups, contexts, deletions, titles, lookupUpdates, replacements] =
-    await Promise.all([
-      listUnsyncedTexts(db, 1),
-      listUnsyncedLookups(db, 1),
-      listUnsyncedContexts(db, 1),
-      listUnsyncedDeletions(db, 1),
-      listTitleUpdates(db, 1),
-      listLookupUpdates(db, 1),
-      listTextReplacements(db, 1),
-    ]);
-  return (
-    texts.length +
-      lookups.length +
-      contexts.length +
-      deletions.length +
-      titles.length +
-      lookupUpdates.length +
-      replacements.length >
-    0
-  );
+  const [texts, lookups, contexts, deletions] = await Promise.all([
+    listUnsyncedTexts(db, 1),
+    listUnsyncedLookups(db, 1),
+    listUnsyncedContexts(db, 1),
+    listUnsyncedDeletions(db, 1),
+  ]);
+  return texts.length + lookups.length + contexts.length + deletions.length > 0;
 }
 
 export async function markTextsSynced(
   db: GlossamerDB,
-  ids: string[],
+  sent: readonly TextRow[],
+  accepted: readonly SyncAcceptedItem[],
   syncedAt: string,
 ): Promise<void> {
-  if (ids.length === 0) return;
+  if (accepted.length === 0) return;
+  const sentById = new Map(sent.map((row) => [row.id, row]));
   await db.transaction("rw", db.texts, async () => {
-    for (const id of ids) {
-      const row = await db.texts.get(id);
-      if (row) {
-        const next: TextRow = {
-          ...row,
-          synced_at: syncedAt,
-          title_dirty: false,
-        };
-        delete next.replaces_id;
-        await db.texts.put(next);
-      }
+    for (const item of accepted) {
+      const row = await db.texts.get(item.id);
+      if (!row) continue;
+      const pushed = sentById.get(item.id);
+      const unchanged = pushed ? sameTextFields(row, pushed) : true;
+      const next: TextRow = {
+        ...row,
+        base_rev: item.rev,
+        synced_at: unchanged ? syncedAt : "",
+      };
+      if (unchanged) delete next.sync_error;
+      await db.texts.put(next);
     }
   });
 }
 
 export async function markLookupsSynced(
   db: GlossamerDB,
-  ids: string[],
+  sent: readonly LookupRow[],
+  accepted: readonly SyncAcceptedItem[],
   syncedAt: string,
 ): Promise<void> {
-  if (ids.length === 0) return;
-  await db.transaction("rw", db.lookups, async () => {
-    for (const id of ids) {
-      const row = await db.lookups.get(id);
-      if (row) await db.lookups.put({ ...row, synced_at: syncedAt });
-    }
-  });
-}
-
-export async function markLookupUpdatesSynced(
-  db: GlossamerDB,
-  sent: { id: string; lemma: string | null; chain: string[] }[],
-  acceptedIds: string[],
-  syncedAt: string,
-): Promise<void> {
-  if (acceptedIds.length === 0) return;
-  const accepted = new Set(acceptedIds);
+  if (accepted.length === 0) return;
   const sentById = new Map(sent.map((row) => [row.id, row]));
   await db.transaction("rw", db.lookups, async () => {
-    for (const id of accepted) {
-      const row = await db.lookups.get(id);
+    for (const item of accepted) {
+      const row = await db.lookups.get(item.id);
       if (!row) continue;
-      const pushed = sentById.get(id);
-      const changed =
-        pushed !== undefined &&
-        (row.lemma !== pushed.lemma ||
-          JSON.stringify(row.chain ?? []) !== JSON.stringify(pushed.chain));
-      await db.lookups.put({
+      const pushed = sentById.get(item.id);
+      const unchanged = pushed ? sameLookupBody(row, pushed) : true;
+      const next: LookupRow = {
         ...row,
-        synced_at: syncedAt,
-        found_dirty: changed,
-      });
+        base_rev: item.rev,
+        synced_at: unchanged ? syncedAt : "",
+      };
+      if (unchanged) delete next.sync_error;
+      await db.lookups.put(next);
     }
   });
 }
 
 export async function markContextsSynced(
   db: GlossamerDB,
-  ids: string[],
+  accepted: readonly SyncAcceptedItem[],
   syncedAt: string,
 ): Promise<void> {
-  if (ids.length === 0) return;
+  if (accepted.length === 0) return;
   await db.transaction("rw", db.contexts, async () => {
-    for (const id of ids) {
-      const row = await db.contexts.get(id);
-      if (row) await db.contexts.put({ ...row, synced_at: syncedAt });
+    for (const item of accepted) {
+      const row = await db.contexts.get(item.id);
+      if (!row) continue;
+      const next: ContextRow = {
+        ...row,
+        base_rev: item.rev,
+        synced_at: syncedAt,
+      };
+      delete next.sync_error;
+      await db.contexts.put(next);
     }
   });
+}
+
+function fromIso(value: string): number {
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? Date.now() : ms;
+}
+
+function toTextRow(payload: SyncPullTextPayload, syncedAt: string): TextRow {
+  return {
+    id: payload.id,
+    title: payload.title,
+    language: payload.language,
+    languageLabel: payload.languageLabel,
+    content: payload.content,
+    created_at: fromIso(payload.createdAt),
+    updated_at: fromIso(payload.updatedAt),
+    synced_at: syncedAt,
+    base_rev: payload.rev,
+  };
+}
+
+export async function applyForkedTexts(
+  db: GlossamerDB,
+  forked: readonly SyncForkedText[],
+  syncedAt: string,
+): Promise<Map<string, string>> {
+  const remapped = new Map<string, string>();
+  if (forked.length === 0) return remapped;
+
+  const now = Date.now();
+  await db.transaction("rw", db.texts, db.deletions, async () => {
+    for (const item of forked) {
+      if (item.canonical) {
+        await db.texts.put(toTextRow(item.canonical, syncedAt));
+      } else {
+        await db.texts.delete(item.oldId);
+        await db.deletions.put({
+          kind: "text",
+          id: item.oldId,
+          deleted_at: now,
+          synced_at: syncedAt,
+        });
+      }
+      await db.texts.put(toTextRow(item.forked, syncedAt));
+      remapped.set(item.oldId, item.forked.id);
+    }
+  });
+
+  return remapped;
 }
 
 function withoutSyncError<T extends { sync_error?: LimitCode }>(row: T): T {
@@ -247,41 +338,9 @@ export async function hasParkedRows(db: GlossamerDB): Promise<boolean> {
   return [...texts, ...lookups, ...contexts].some((row) => Boolean(row.sync_error));
 }
 
-/**
- * The server stored this sentence under another id. Delete the local
- * duplicate and keep the server id, already synced.
- */
-export async function settleContextDuplicates(
-  db: GlossamerDB,
-  settled: { droppedId: string; canonicalId: string }[],
-  syncedAt: string,
-): Promise<void> {
-  if (settled.length === 0) return;
-  await db.transaction("rw", db.contexts, async () => {
-    for (const item of settled) {
-      if (item.droppedId === item.canonicalId) continue;
-      const dropped = await db.contexts.get(item.droppedId);
-      const canonical = await db.contexts.get(item.canonicalId);
-      if (dropped) await db.contexts.delete(item.droppedId);
-      if (canonical) {
-        await db.contexts.put({
-          ...withoutSyncError(canonical),
-          synced_at: syncedAt,
-        });
-      } else if (dropped) {
-        await db.contexts.put({
-          ...withoutSyncError(dropped),
-          id: item.canonicalId,
-          synced_at: syncedAt,
-        });
-      }
-    }
-  });
-}
-
 export async function markDeletionsSynced(
   db: GlossamerDB,
-  rows: { kind: DeletionRow["kind"]; id: string }[],
+  rows: readonly { kind: DeletionRow["kind"]; id: string }[],
   syncedAt: string,
 ): Promise<void> {
   if (rows.length === 0) return;
@@ -295,8 +354,8 @@ export async function markDeletionsSynced(
 }
 
 /**
- * The server already has a tombstone for these ids. Drop the local row and
- * record a synced tombstone so it is not pushed again.
+ * The server already has a tombstone for these unedited creates. Drop the local
+ * row and record a synced tombstone so it is not pushed again.
  */
 export async function suppressTombstonedIds(
   db: GlossamerDB,
@@ -307,13 +366,16 @@ export async function suppressTombstonedIds(
   },
   syncedAt: string,
 ): Promise<void> {
+  const total =
+    suppressed.texts.length +
+    suppressed.lookups.length +
+    suppressed.contexts.length;
+  if (total === 0) return;
+
   const now = Date.now();
   await db.transaction(
     "rw",
-    db.texts,
-    db.lookups,
-    db.contexts,
-    db.deletions,
+    [db.texts, db.lookups, db.contexts, db.deletions],
     async () => {
       for (const id of suppressed.texts) {
         await db.texts.delete(id);
@@ -346,130 +408,155 @@ export async function suppressTombstonedIds(
   );
 }
 
-export async function applyRemoteDeletions(
-  db: GlossamerDB,
-  rows: DeletionRow[],
-  stillCurrent: () => boolean = () => true,
-): Promise<void> {
-  await db.transaction(
-    "rw",
-    db.texts,
-    db.lookups,
-    db.contexts,
-    db.deletions,
-    async () => {
-      for (const row of rows) {
-        if (!stillCurrent()) throw new SyncAborted();
-        if (row.kind === "text") await db.texts.delete(row.id);
-        else if (row.kind === "lookup") await db.lookups.delete(row.id);
-        else await db.contexts.delete(row.id);
-        await db.deletions.put(row);
-      }
-    },
-  );
-}
-
-/** Copy server titles onto local rows that are not title_dirty. */
-export async function applyServerTitles(
-  db: GlossamerDB,
-  remote: { id: string; title: string }[],
-  stillCurrent: () => boolean = () => true,
-): Promise<void> {
-  await db.transaction("rw", db.texts, async () => {
-    for (const row of remote) {
-      if (!stillCurrent()) throw new SyncAborted();
-      const local = await db.texts.get(row.id);
-      if (!local || local.title_dirty) continue;
-      if (local.title === row.title) continue;
-      await db.texts.put({ ...local, title: row.title, title_dirty: false });
-    }
-  });
-}
-
-export async function markTitleUpdatesSynced(
-  db: GlossamerDB,
-  sent: { id: string; title: string }[],
-  acceptedIds: string[],
-  syncedAt: string,
-): Promise<void> {
-  const accepted = new Set(acceptedIds);
-  const sentTitle = new Map(sent.map((row) => [row.id, row.title]));
-  await db.transaction("rw", db.texts, async () => {
-    for (const id of accepted) {
-      const row = await db.texts.get(id);
-      if (!row) continue;
-      const pushed = sentTitle.get(id);
-      await db.texts.put({
-        ...row,
-        synced_at: syncedAt,
-        title_dirty: pushed !== undefined && row.title !== pushed,
-      });
-    }
-  });
-}
-
-/** Insert remote rows that are missing locally and not tombstoned. */
-export async function putMissingRows(
+/**
+ * Apply one delta pull slice and advance `last_pulled_rev` in a single
+ * IndexedDB transaction.
+ *
+ * - Clean local rows are overwritten on matching `id` or inserted when new.
+ * - Locally dirty rows (`!synced_at`) are left untouched so push resolves them.
+ * - Remote tombstones remove clean local rows (and unedited creates), while
+ *   preserving dirty texts with `base_rev > 0` so push can fork them.
+ * - Re-created context sentences remove any older local tombstone.
+ */
+export async function applyDeltaPullSlice(
   db: GlossamerDB,
   input: {
-    texts: TextRow[];
-    lookups: LookupRow[];
-    contexts: ContextRow[];
+    accountEpoch: number;
+    cursor: number;
+    syncedAt: string;
+    texts: readonly SyncPullTextPayload[];
+    lookups: readonly SyncPullLookupPayload[];
+    contexts: readonly SyncPullContextPayload[];
+    deletions: readonly SyncPullDeletionPayload[];
   },
   stillCurrent: () => boolean = () => true,
 ): Promise<{ texts: number; lookups: number; contexts: number }> {
-  let texts = 0;
-  let lookups = 0;
-  let contexts = 0;
+  let pulledTexts = 0;
+  let pulledLookups = 0;
+  let pulledContexts = 0;
 
   await db.transaction(
     "rw",
-    db.texts,
-    db.lookups,
-    db.contexts,
-    db.deletions,
+    [db.texts, db.lookups, db.contexts, db.deletions, db.meta],
     async () => {
-      const dead = await db.deletions.toArray();
-      const deadTexts = tombstoneIdSet(dead, "text");
-      const deadLookups = tombstoneIdSet(dead, "lookup");
-      const deadContexts = tombstoneIdSet(dead, "context");
-      const localTextIds = new Set((await db.texts.toArray()).map((row) => row.id));
-      const localLookupIds = new Set(
-        (await db.lookups.toArray()).map((row) => row.id),
+      const localDead = await db.deletions.toArray();
+      const unsyncedDeadTexts = tombstoneIdSet(
+        localDead.filter((row) => !row.synced_at),
+        "text",
       );
-      const localContexts = await db.contexts.toArray();
-      const localContextIds = new Set(localContexts.map((row) => row.id));
-      const localByTriple = new Map(
-        localContexts.map((row) => [contextKey(row), row.id]),
+      const unsyncedDeadLookups = tombstoneIdSet(
+        localDead.filter((row) => !row.synced_at),
+        "lookup",
       );
-      for (const row of rowsMissingLocally(input.texts, localTextIds, deadTexts)) {
+      const unsyncedDeadContexts = tombstoneIdSet(
+        localDead.filter((row) => !row.synced_at),
+        "context",
+      );
+
+      for (const del of input.deletions) {
         if (!stillCurrent()) throw new SyncAborted();
-        await db.texts.put(row);
-        texts += 1;
+        if (del.kind === "text") {
+          const local = await db.texts.get(del.id);
+          // Preserve offline edits to an already-synced text so push can fork it.
+          if (local && !local.synced_at && (local.base_rev ?? 0) > 0) {
+            continue;
+          }
+          if (local) await db.texts.delete(del.id);
+        } else if (del.kind === "lookup") {
+          await db.lookups.delete(del.id);
+        } else {
+          await db.contexts.delete(del.id);
+        }
+        await db.deletions.put({
+          kind: del.kind,
+          id: del.id,
+          deleted_at: fromIso(del.deletedAt),
+          synced_at: input.syncedAt,
+        });
       }
-      for (const row of rowsMissingLocally(
-        input.lookups,
-        localLookupIds,
-        deadLookups,
-      )) {
+
+      const sliceDeadTexts = tombstoneIdSet(input.deletions, "text");
+      const sliceDeadLookups = tombstoneIdSet(input.deletions, "lookup");
+      const sliceDeadContexts = tombstoneIdSet(input.deletions, "context");
+
+      for (const remote of input.texts) {
         if (!stillCurrent()) throw new SyncAborted();
+        if (unsyncedDeadTexts.has(remote.id) || sliceDeadTexts.has(remote.id)) {
+          continue;
+        }
+        const local = await db.texts.get(remote.id);
+        if (local && !local.synced_at) continue;
+        await db.texts.put(toTextRow(remote, input.syncedAt));
+        if (!local) pulledTexts += 1;
+      }
+
+      for (const remote of input.lookups) {
+        if (!stillCurrent()) throw new SyncAborted();
+        if (
+          unsyncedDeadLookups.has(remote.id) ||
+          sliceDeadLookups.has(remote.id)
+        ) {
+          continue;
+        }
+        const local = await db.lookups.get(remote.id);
+        if (local && !local.synced_at) continue;
+        const row: LookupRow = {
+          id: remote.id,
+          language: remote.language,
+          edition: remote.edition,
+          surface: remote.surface,
+          sentence: remote.sentence,
+          lemma: remote.lemma,
+          status: remote.status,
+          looked_up_at: fromIso(remote.lookedUpAt),
+          synced_at: input.syncedAt,
+          base_rev: remote.rev,
+          ...(remote.chain && remote.chain.length > 0
+            ? { chain: remote.chain }
+            : {}),
+        };
         await db.lookups.put(row);
-        lookups += 1;
+        if (!local) pulledLookups += 1;
       }
-      for (const row of rowsMissingLocally(
-        input.contexts,
-        localContextIds,
-        deadContexts,
-      )) {
+
+      for (const remote of input.contexts) {
         if (!stillCurrent()) throw new SyncAborted();
-        const otherId = localByTriple.get(contextKey(row));
-        if (otherId && otherId !== row.id) await db.contexts.delete(otherId);
+        if (unsyncedDeadContexts.has(remote.id)) continue;
+        // If a context was re-created at a higher rev than a tombstone in the same slice,
+        // find whether the slice tombstone is newer.
+        const sliceTombstone = input.deletions.find(
+          (d) => d.kind === "context" && d.id === remote.id,
+        );
+        if (sliceTombstone && sliceTombstone.rev > remote.rev) continue;
+        if (sliceDeadContexts.has(remote.id) && !sliceTombstone) continue;
+
+        await db.deletions.delete(["context", remote.id]);
+        const local = await db.contexts.get(remote.id);
+        if (local && !local.synced_at) continue;
+        const row: ContextRow = {
+          id: remote.id,
+          language: remote.language,
+          lemma: remote.lemma,
+          sentence: remote.sentence,
+          created_at: fromIso(remote.createdAt),
+          synced_at: input.syncedAt,
+          base_rev: remote.rev,
+        };
         await db.contexts.put(row);
-        localByTriple.set(contextKey(row), row.id);
-        contexts += 1;
+        if (!local) pulledContexts += 1;
       }
+
+      await db.meta.put({
+        key: "state",
+        account_epoch: input.accountEpoch,
+        last_pulled_rev: input.cursor,
+      });
     },
   );
 
-  return { texts, lookups, contexts };
+  return {
+    texts: pulledTexts,
+    lookups: pulledLookups,
+    contexts: pulledContexts,
+  };
 }

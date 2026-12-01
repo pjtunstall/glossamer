@@ -13,8 +13,11 @@ import {
 } from "@/lib/config";
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
+  index,
+  integer,
   pgTable,
   primaryKey,
   text,
@@ -27,6 +30,20 @@ import { user } from "./auth";
 function lim(n: number) {
   return sql.raw(String(n));
 }
+
+/**
+ * Per-user sync state: generation epoch (incremented on Clear Data and
+ * Signed-In Import) and monotonic revision watermark (`last_rev`).
+ * Locking this row with `FOR UPDATE` serializes sync writes for one user
+ * so `rev` values commit in contiguous order without cross-user contention.
+ */
+export const accountSync = pgTable("account_sync", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  accountEpoch: integer("account_epoch").notNull().default(1),
+  lastRev: bigint("last_rev", { mode: "number" }).notNull().default(0),
+});
 
 /**
  * Per-user preferences (last language + highlighting). Synced while signed in.
@@ -58,15 +75,10 @@ export const preferences = pgTable(
 );
 
 /**
- * Source texts. Content length must be ≤ {@link MAX_TEXT_CHARS}
- * (same as the paste limit). The quota trigger takes a per-user advisory
- * lock, then sums. An id that already exists skips that check.
- */
-/**
- * Ids the user has deleted. Kept so a later insert of the same id cannot
- * restore the row, and so other devices can delete it. Absence from a pull
- * is not a delete. At most 30,000 rows per user (`MAX_DELETIONS`). A further
- * insert drops the oldest tombstone first (`drizzle/0007_deletion_cap.sql`).
+ * Ids the user has deleted. Kept so a delayed create of the same id cannot
+ * restore the row, and so other devices receive the deletion in delta pulls.
+ * At most 30,000 rows per user (`MAX_DELETIONS`). A further insert drops the
+ * oldest tombstone first (`drizzle/0007_deletion_cap.sql`).
  */
 export const deletions = pgTable(
   "deletions",
@@ -79,9 +91,11 @@ export const deletions = pgTable(
     deletedAt: timestamp("deleted_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    rev: bigint("rev", { mode: "number" }).notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.kind, table.id] }),
+    index("deletions_user_rev_idx").on(table.userId, table.rev),
     check(
       "deletions_kind",
       sql`${table.kind} in ('text', 'lookup', 'context')`,
@@ -93,6 +107,11 @@ export const deletions = pgTable(
   ],
 );
 
+/**
+ * Source texts. Content length must be ≤ {@link MAX_TEXT_CHARS}
+ * (same as the paste limit). The quota trigger takes a per-user advisory
+ * lock before insert or size-changing update, then sums all other rows.
+ */
 export const texts = pgTable(
   "texts",
   {
@@ -107,10 +126,15 @@ export const texts = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
     syncedAt: timestamp("synced_at", { withTimezone: true }),
+    rev: bigint("rev", { mode: "number" }).notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.id] }),
+    index("texts_user_rev_idx").on(table.userId, table.rev),
     check("texts_id_len", sql`char_length(${table.id}) <= ${lim(MAX_ID_CHARS)}`),
     check(
       "texts_title_len",
@@ -151,9 +175,11 @@ export const lookups = pgTable(
       .notNull()
       .defaultNow(),
     syncedAt: timestamp("synced_at", { withTimezone: true }),
+    rev: bigint("rev", { mode: "number" }).notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.id] }),
+    index("lookups_user_rev_idx").on(table.userId, table.rev),
     check(
       "lookups_id_len",
       sql`char_length(${table.id}) <= ${lim(MAX_ID_CHARS)}`,
@@ -200,9 +226,11 @@ export const contexts = pgTable(
       .notNull()
       .defaultNow(),
     syncedAt: timestamp("synced_at", { withTimezone: true }),
+    rev: bigint("rev", { mode: "number" }).notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.id] }),
+    index("contexts_user_rev_idx").on(table.userId, table.rev),
     uniqueIndex("contexts_user_lang_lemma_sentence").on(
       table.userId,
       table.language,

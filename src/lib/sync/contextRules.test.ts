@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyContextSettlement,
   canonicalContexts,
   guestContextAction,
   idsToPush,
@@ -30,7 +29,7 @@ function context(
   };
 }
 
-describe("canonical context id", () => {
+describe("canonical context deduplication", () => {
   it("keeps the oldest row for the same sentence, whichever device listed it first", () => {
     const older = context("device-a", 10);
     const newer = context("device-b", 20);
@@ -46,31 +45,6 @@ describe("canonical context id", () => {
     expect(
       canonicalContexts([context("b", 10), context("a", 10)]).map((row) => row.id),
     ).toEqual(["a"]);
-  });
-
-  it("replaces the losing id with the server id and marks that row synced", () => {
-    const local = [{ ...context("device-b", 20), synced: false }];
-    const settled = applyContextSettlement(local, {
-      droppedId: "device-b",
-      canonicalId: "device-a",
-    });
-    expect(settled.dropIds).toEqual(["device-b"]);
-    expect(settled.rows).toEqual([
-      { ...context("device-a", 20), synced: true },
-    ]);
-  });
-
-  it("drops the duplicate when the canonical id is already local", () => {
-    const local = [
-      { ...context("device-a", 10), synced: true },
-      { ...context("device-b", 20), synced: false },
-    ];
-    const settled = applyContextSettlement(local, {
-      droppedId: "device-b",
-      canonicalId: "device-a",
-    });
-    expect(settled.rows.map((row) => row.id)).toEqual(["device-a"]);
-    expect(settled.rows[0]?.synced).toBe(true);
   });
 });
 

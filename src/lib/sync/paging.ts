@@ -1,181 +1,192 @@
-/** A pull page is ordered by id. `next` is the last id returned, exclusive. */
-export type IdCursorPage = {
-  done: boolean;
-  next: string | null;
-};
+/**
+ * Single-cursor revision paging for `GET /api/sync?since=<rev>`.
+ *
+ * Every row and tombstone for a user receives a strictly increasing `rev`.
+ * Each pull slice returns the lowest-`rev` changes after `since` across
+ * texts, lookups, contexts, and deletions, advancing a single integer `cursor`.
+ */
 
-export type DeletionCursor = {
-  kind: "text" | "lookup" | "context";
-  id: string;
-};
-
-export type DeletionCursorPage = {
-  done: boolean;
-  next: DeletionCursor | null;
-};
-
-export type PullCursors = {
-  texts: string | null;
-  lookups: string | null;
-  contexts: string | null;
-  deletions: DeletionCursor | null;
-};
-
-export type PullProgress = {
-  cursors: PullCursors;
-  done: {
-    texts: boolean;
-    lookups: boolean;
-    contexts: boolean;
-    deletions: boolean;
-  };
-};
-
-export type PullPageCursors = {
-  texts: IdCursorPage;
-  lookups: IdCursorPage;
-  contexts: IdCursorPage;
-  deletions: DeletionCursorPage;
-};
-
-export function initialPullProgress(): PullProgress {
-  return {
-    cursors: { texts: null, lookups: null, contexts: null, deletions: null },
-    done: { texts: false, lookups: false, contexts: false, deletions: false },
-  };
+export function parseSinceParam(raw: string | null): number {
+  if (!raw) return 0;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return 0;
+  const n = Number(trimmed);
+  if (!Number.isSafeInteger(n) || n < 0) return 0;
+  return n;
 }
 
-export function pullIsComplete(progress: PullProgress): boolean {
-  return (
-    progress.done.texts &&
-    progress.done.lookups &&
-    progress.done.contexts &&
-    progress.done.deletions
-  );
+export function syncSliceQuery(since: number): string {
+  if (since <= 0) return "";
+  return `since=${encodeURIComponent(String(Math.floor(since)))}`;
+}
+
+export function advanceRevCursor(
+  before: number,
+  sliceCursor: number,
+  done: boolean,
+): { status: "done" | "advanced"; cursor: number } | { status: "stuck" } {
+  if (!Number.isSafeInteger(sliceCursor) || sliceCursor < 0) {
+    return { status: "stuck" };
+  }
+  if (done) {
+    return { status: "done", cursor: Math.max(before, sliceCursor) };
+  }
+  if (sliceCursor > before) {
+    return { status: "advanced", cursor: sliceCursor };
+  }
+  return { status: "stuck" };
+}
+
+type RevTagged<T> = T & { rev: number; id: string };
+type DeletionRevTagged<T> = T & { rev: number; kind: string; id: string };
+
+/**
+ * Merge up to `limit` lowest-`rev` changes across all four tables.
+ * Any items sharing the exact boundary `rev` are included together so
+ * `rev > cursor` on the next request never skips a tied row.
+ */
+export function sliceDeltaByRev<
+  TText extends RevTagged<object>,
+  TLookup extends RevTagged<object>,
+  TContext extends RevTagged<object>,
+  TDeletion extends DeletionRevTagged<object>,
+>(input: {
+  since: number;
+  limit: number;
+  serverLastRev: number;
+  texts: readonly TText[];
+  lookups: readonly TLookup[];
+  contexts: readonly TContext[];
+  deletions: readonly TDeletion[];
+}): {
+  texts: TText[];
+  lookups: TLookup[];
+  contexts: TContext[];
+  deletions: TDeletion[];
+  cursor: number;
+  done: boolean;
+} {
+  type Entry =
+    | { tag: "text"; rev: number; tie: string; row: TText }
+    | { tag: "lookup"; rev: number; tie: string; row: TLookup }
+    | { tag: "context"; rev: number; tie: string; row: TContext }
+    | { tag: "deletion"; rev: number; tie: string; row: TDeletion };
+
+  const all: Entry[] = [
+    ...input.texts.map(
+      (row): Entry => ({ tag: "text", rev: row.rev, tie: `1:${row.id}`, row }),
+    ),
+    ...input.lookups.map(
+      (row): Entry => ({ tag: "lookup", rev: row.rev, tie: `2:${row.id}`, row }),
+    ),
+    ...input.contexts.map(
+      (row): Entry => ({
+        tag: "context",
+        rev: row.rev,
+        tie: `3:${row.id}`,
+        row,
+      }),
+    ),
+    ...input.deletions.map(
+      (row): Entry => ({
+        tag: "deletion",
+        rev: row.rev,
+        tie: `4:${row.kind}:${row.id}`,
+        row,
+      }),
+    ),
+  ];
+
+  all.sort((a, b) => {
+    if (a.rev !== b.rev) return a.rev - b.rev;
+    return a.tie < b.tie ? -1 : a.tie > b.tie ? 1 : 0;
+  });
+
+  if (all.length <= input.limit) {
+    const maxItemRev = all.length > 0 ? all[all.length - 1]!.rev : input.since;
+    return {
+      texts: [...input.texts],
+      lookups: [...input.lookups],
+      contexts: [...input.contexts],
+      deletions: [...input.deletions],
+      cursor: Math.max(input.since, input.serverLastRev, maxItemRev),
+      done: true,
+    };
+  }
+
+  const boundaryRev = all[input.limit - 1]!.rev;
+  let end = input.limit;
+  while (end < all.length && all[end]!.rev === boundaryRev) {
+    end += 1;
+  }
+
+  const kept = all.slice(0, end);
+  const done = end === all.length;
+  const texts: TText[] = [];
+  const lookups: TLookup[] = [];
+  const contexts: TContext[] = [];
+  const deletions: TDeletion[] = [];
+  for (const entry of kept) {
+    if (entry.tag === "text") texts.push(entry.row);
+    else if (entry.tag === "lookup") lookups.push(entry.row);
+    else if (entry.tag === "context") contexts.push(entry.row);
+    else deletions.push(entry.row);
+  }
+
+  return {
+    texts,
+    lookups,
+    contexts,
+    deletions,
+    cursor: done
+      ? Math.max(input.since, input.serverLastRev, boundaryRev)
+      : boundaryRev,
+    done,
+  };
 }
 
 /**
- * Rows the local store should hold after one page.
- * A page adds the rows it carries. It never removes a local row just
- * because that row was left off the page, including when the page
- * finishes its kind. Tombstone ids are the only removals.
+ * Pure helper for applying a pulled delta slice to local rows of one kind:
+ * - Dirty local rows (`!row.synced`) stay untouched so push resolves them.
+ * - Clean local rows are overwritten on matching `id`, or deleted on tombstone.
+ * - Dirty texts with `baseRev > 0` survive a tombstone so push can fork them.
  */
-export function rowsAfterPullPage<T extends { id: string }>(input: {
+export function applyDeltaToRows<
+  T extends { id: string; synced: boolean; baseRev?: number },
+>(input: {
   local: readonly T[];
-  page: readonly T[];
-  tombstoneIds: readonly string[];
-  kindComplete: boolean;
+  incoming: readonly T[];
+  tombstoneIds: ReadonlySet<string>;
+  preserveDirtyEditsOnTombstone?: boolean;
 }): T[] {
-  void input.kindComplete;
-  const drop = new Set(input.tombstoneIds);
-  const kept: T[] = [];
+  const incomingById = new Map(input.incoming.map((row) => [row.id, row]));
+  const result: T[] = [];
   const seen = new Set<string>();
+
   for (const row of input.local) {
-    if (drop.has(row.id)) continue;
-    kept.push(row);
     seen.add(row.id);
+    if (input.tombstoneIds.has(row.id)) {
+      if (
+        input.preserveDirtyEditsOnTombstone &&
+        !row.synced &&
+        (row.baseRev ?? 0) > 0
+      ) {
+        result.push(row);
+      }
+      continue;
+    }
+    if (!row.synced) {
+      result.push(row);
+      continue;
+    }
+    const updated = incomingById.get(row.id);
+    result.push(updated ?? row);
   }
-  for (const row of input.page) {
-    if (drop.has(row.id) || seen.has(row.id)) continue;
-    kept.push(row);
-    seen.add(row.id);
-  }
-  return kept;
-}
 
-/** `fetched` is the ordered query with one extra row past `limit`, when one exists. */
-export function sliceIdPage<T extends { id: string }>(
-  fetched: readonly T[],
-  limit: number,
-): { rows: T[]; done: boolean; next: string | null } {
-  const done = fetched.length <= limit;
-  const rows = done ? [...fetched] : fetched.slice(0, limit);
-  const last = rows[rows.length - 1];
-  return { rows, done, next: done || !last ? null : last.id };
-}
+  for (const row of input.incoming) {
+    if (seen.has(row.id) || input.tombstoneIds.has(row.id)) continue;
+    result.push(row);
+  }
 
-export function sliceDeletionPage<T extends { kind: string; id: string }>(
-  fetched: readonly T[],
-  limit: number,
-): { rows: T[]; done: boolean; next: DeletionCursor | null } {
-  const done = fetched.length <= limit;
-  const rows = done ? [...fetched] : fetched.slice(0, limit);
-  const last = rows[rows.length - 1];
-  if (done || !last) return { rows, done: true, next: null };
-  if (last.kind !== "text" && last.kind !== "lookup" && last.kind !== "context") {
-    return { rows, done: false, next: null };
-  }
-  return { rows, done: false, next: { kind: last.kind, id: last.id } };
-}
-
-function stepId(
-  before: string | null,
-  page: IdCursorPage,
-): "done" | "advanced" | "stuck" {
-  if (page.done) return "done";
-  // Ids are ASCII (`isValidId`), so this matches Postgres `COLLATE "C"`.
-  if (page.next && (before === null || page.next > before)) return "advanced";
-  return "stuck";
-}
-
-function deletionRank(cursor: DeletionCursor): string {
-  return `${cursor.kind}\0${cursor.id}`;
-}
-
-function stepDeletion(
-  before: DeletionCursor | null,
-  page: DeletionCursorPage,
-): "done" | "advanced" | "stuck" {
-  if (page.done) return "done";
-  if (!page.next) return "stuck";
-  if (before === null || deletionRank(page.next) > deletionRank(before)) {
-    return "advanced";
-  }
-  return "stuck";
-}
-
-export function advancePull(
-  progress: PullProgress,
-  page: PullPageCursors,
-): { status: "ok"; progress: PullProgress } | { status: "stuck" } {
-  const next: PullProgress = {
-    cursors: { ...progress.cursors },
-    done: { ...progress.done },
-  };
-  const idKinds = ["texts", "lookups", "contexts"] as const;
-  for (const kind of idKinds) {
-    if (progress.done[kind]) continue;
-    const step = stepId(progress.cursors[kind], page[kind]);
-    if (step === "stuck") return { status: "stuck" };
-    if (step === "done") next.done[kind] = true;
-    else next.cursors[kind] = page[kind].next;
-  }
-  if (!progress.done.deletions) {
-    const step = stepDeletion(progress.cursors.deletions, page.deletions);
-    if (step === "stuck") return { status: "stuck" };
-    if (step === "done") next.done.deletions = true;
-    else next.cursors.deletions = page.deletions.next;
-  }
-  return { status: "ok", progress: next };
-}
-
-/** Query string for the next page. Finished kinds are not requested again. */
-export function syncPageQuery(progress: PullProgress): string {
-  const params = new URLSearchParams();
-  if (progress.done.texts) params.set("textsDone", "1");
-  else if (progress.cursors.texts) params.set("textsAfter", progress.cursors.texts);
-  if (progress.done.lookups) params.set("lookupsDone", "1");
-  else if (progress.cursors.lookups) {
-    params.set("lookupsAfter", progress.cursors.lookups);
-  }
-  if (progress.done.contexts) params.set("contextsDone", "1");
-  else if (progress.cursors.contexts) {
-    params.set("contextsAfter", progress.cursors.contexts);
-  }
-  if (progress.done.deletions) params.set("deletionsDone", "1");
-  else if (progress.cursors.deletions) {
-    params.set("deletionsAfterKind", progress.cursors.deletions.kind);
-    params.set("deletionsAfterId", progress.cursors.deletions.id);
-  }
-  return params.toString();
+  return result;
 }

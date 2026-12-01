@@ -59,15 +59,13 @@ function asTitleRow(row: TextRow): TitleRow {
     languageLabel: row.languageLabel,
     created_at: row.created_at,
     synced: Boolean(row.synced_at),
-    titleDirty: row.title_dirty === true,
   };
 }
 
 /**
  * Ensure every local text has a non-empty, unique title.
- * Synced rows are assigned first (so remotes keep their names when possible).
- * A rename sets `title_dirty` and leaves `synced_at` alone, so the next push
- * updates the server title without resending the body.
+ * Clean synced rows are assigned first (so remotes keep their names when possible).
+ * A rename clears `synced_at` and keeps `base_rev` so the next push updates the row.
  */
 export async function disambiguateTextTitles(
   db: GlossamerDB,
@@ -77,19 +75,23 @@ export async function disambiguateTextTitles(
   const planned = planTitleEdits(all.map(asTitleRow));
   const byId = new Map(all.map((row) => [row.id, row]));
   let updated = 0;
+  const now = Date.now();
 
   for (const next of planned) {
     if (!stillCurrent()) throw new SyncAborted();
     const prev = byId.get(next.id);
     if (!prev) continue;
-    if (prev.title === next.title && (prev.title_dirty === true) === next.titleDirty) {
+    if (prev.title === next.title && Boolean(prev.synced_at) === next.synced) {
       continue;
     }
-    await db.texts.put({
+    const row: TextRow = {
       ...prev,
       title: next.title,
-      title_dirty: next.titleDirty,
-    });
+      updated_at: now,
+      synced_at: next.synced ? prev.synced_at : "",
+    };
+    delete row.sync_error;
+    await db.texts.put(row);
     updated += 1;
   }
 

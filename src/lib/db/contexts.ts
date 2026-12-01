@@ -2,6 +2,7 @@ import Dexie from "dexie";
 import { MAX_CONTEXTS } from "@/lib/config";
 import { contextsCapMessage, type LimitFailure } from "@/lib/limitMessages";
 import { admitsRows } from "@/lib/rowCap";
+import { contextId } from "@/lib/sync/contextId";
 import {
   clampContextSentence,
   clampLanguage,
@@ -23,11 +24,10 @@ export async function addContextIfNew(
   const sentence = clampContextSentence(input.sentence);
   if (!sentence || !lemma || !language) return { ok: true };
 
-  return db.transaction("rw", db.contexts, async () => {
-    const existing = await db.contexts
-      .where("[language+lemma+sentence]")
-      .equals([language, lemma, sentence])
-      .first();
+  const id = contextId(language, lemma, sentence);
+
+  return db.transaction("rw", db.contexts, db.deletions, async () => {
+    const existing = await db.contexts.get(id);
     if (existing) return { ok: true as const };
 
     const count = await db.contexts.count();
@@ -38,13 +38,17 @@ export async function addContextIfNew(
       };
     }
 
+    // Clear any local tombstone from an earlier delete of this sentence.
+    await db.deletions.delete(["context", id]);
+
     const row: ContextRow = {
-      id: crypto.randomUUID(),
+      id,
       language,
       lemma,
       sentence,
       created_at: Date.now(),
       synced_at: "",
+      base_rev: 0,
     };
     try {
       await db.contexts.add(row);

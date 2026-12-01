@@ -1,45 +1,28 @@
 import { SYNC_FETCH_TIMEOUT_MS } from "@/lib/config";
 import type { GlossamerDB } from "@/lib/db/schema";
-import { fetchWithDeadline } from "@/lib/net/fetchWithDeadline";
 import { disambiguateTextTitles } from "@/lib/db/titles";
+import type { ContextRow, LookupRow, TextRow } from "@/lib/db/types";
 import {
-  applyRemoteDeletions,
-  applyServerTitles,
-  listLookupUpdates,
-  listTitleUpdates,
+  applyDeltaPullSlice,
+  applyForkedTexts,
   listUnsyncedContexts,
   listUnsyncedDeletions,
   listUnsyncedLookups,
-  listTextReplacements,
   listUnsyncedTexts,
   markContextsSynced,
   markDeletionsSynced,
-  markLookupUpdatesSynced,
   markLookupsSynced,
   markTextsSynced,
-  markTitleUpdatesSynced,
   parkSyncRejections,
-  putMissingRows,
-  settleContextDuplicates,
+  readSyncMeta,
+  resetForNewAccountEpoch,
   suppressTombstonedIds,
+  writeSyncMeta,
 } from "@/lib/db/unsynced";
-import type { ContextRow, LookupRow, TextRow } from "@/lib/db/types";
-import { SyncAborted } from "@/lib/sync/abort";
-import { syncGates } from "@/lib/sync/epoch";
-import {
-  rejectionNotice,
-  syncRoundContinues,
-} from "@/lib/sync/contextRules";
-import {
-  advancePull,
-  initialPullProgress,
-  pullIsComplete,
-  syncPageQuery,
-  type PullProgress,
-} from "@/lib/sync/paging";
-import { tombstoneIdSet, withoutTombstoned } from "@/lib/sync/protocol";
+import { fetchWithDeadline } from "@/lib/net/fetchWithDeadline";
 import {
   readPreferences,
+  resetPreferences,
   writePreferenceRecord,
   type LocalPreferences,
 } from "@/lib/preferences";
@@ -50,6 +33,14 @@ import {
   reconcileRejectedPush,
   type ServerPreferences,
 } from "@/lib/preferences/reconcile";
+import { SyncAborted } from "@/lib/sync/abort";
+import {
+  rejectionNotice,
+  syncRoundContinues,
+} from "@/lib/sync/contextRules";
+import { syncGates } from "@/lib/sync/epoch";
+import { advanceRevCursor, syncSliceQuery } from "@/lib/sync/paging";
+import { tombstoneIdSet, withoutTombstoned } from "@/lib/sync/protocol";
 import type {
   SyncPreferencesPayload,
   SyncPullResponse,
@@ -61,6 +52,8 @@ export type SyncResult = {
   ok: boolean;
   pulled: { texts: number; lookups: number; contexts: number };
   pushed: { texts: number; lookups: number; contexts: number };
+  /** Old text id -> forked text id when a concurrent offline edit forked. */
+  forkedIds?: Map<string, string>;
   error?: string;
   /** True when the failure is a quota or length limit the user can act on. */
   limitError?: boolean;
@@ -76,11 +69,6 @@ export type SyncResult = {
 
 function toIso(ms: number): string {
   return new Date(ms).toISOString();
-}
-
-function fromIso(value: string): number {
-  const ms = Date.parse(value);
-  return Number.isNaN(ms) ? Date.now() : ms;
 }
 
 async function rejectionLabel(
@@ -123,59 +111,80 @@ function serverPreferences(
 
 type PushBatchResult = {
   payload: SyncPushResponse;
-  sentTitles: { id: string; title: string }[];
-  sentLookupUpdates: { id: string; lemma: string | null; chain: string[] }[];
+  sentTexts: TextRow[];
+  sentLookups: LookupRow[];
+  sentContexts: ContextRow[];
 };
 
 async function pushBatch(
   db: GlossamerDB,
   prefs: LocalPreferences | null,
+  accountEpoch: number,
+  cursor: number,
 ): Promise<PushBatchResult | null> {
-  const [texts, lookups, contexts, replacements] = await Promise.all([
+  const [texts, lookups, contexts, deletionRows] = await Promise.all([
     listUnsyncedTexts(db),
     listUnsyncedLookups(db),
     listUnsyncedContexts(db),
-    listTextReplacements(db),
+    listUnsyncedDeletions(db),
   ]);
 
-  const [deletionRows, titleRows, lookupUpdateRows] = await Promise.all([
-    listUnsyncedDeletions(db),
-    listTitleUpdates(db),
-    listLookupUpdates(db),
-  ]);
   const deadTexts = tombstoneIdSet(deletionRows, "text");
   const deadLookups = tombstoneIdSet(deletionRows, "lookup");
   const deadContexts = tombstoneIdSet(deletionRows, "context");
-  const sentTitles = withoutTombstoned(titleRows, deadTexts).map((row) => ({
-    id: row.id,
-    title: row.title,
-  }));
-  const sentLookupUpdates = withoutTombstoned(lookupUpdateRows, deadLookups).map(
-    (row) => ({
-      id: row.id,
-      lemma: row.lemma,
-      chain: row.chain ?? [],
-    }),
-  );
+
+  const sentTexts = withoutTombstoned(texts, deadTexts);
+  const sentLookups = withoutTombstoned(lookups, deadLookups);
+  const sentContexts = withoutTombstoned(contexts, deadContexts);
   const preferenceBody = prefs ? preferencePushBody(prefs) : null;
+
+  const hasWork =
+    Boolean(preferenceBody) ||
+    deletionRows.length > 0 ||
+    sentTexts.length > 0 ||
+    sentLookups.length > 0 ||
+    sentContexts.length > 0;
+
+  if (!hasWork) {
+    return {
+      payload: {
+        accountEpoch,
+        preferences: null,
+        preferencesStatus: "unchanged",
+        accepted: { texts: [], lookups: [], contexts: [], deletions: [] },
+        suppressed: { texts: [], lookups: [], contexts: [] },
+        forked: [],
+        rejected: [],
+        cursor,
+        canAdvanceCursor: true,
+        syncedAt: new Date().toISOString(),
+      },
+      sentTexts: [],
+      sentLookups: [],
+      sentContexts: [],
+    };
+  }
+
   const body: SyncPushRequest = {
+    ...(accountEpoch > 0 ? { accountEpoch } : {}),
+    cursor,
     ...(preferenceBody ? { preferences: preferenceBody } : {}),
     deletions: deletionRows.map((row) => ({
       kind: row.kind,
       id: row.id,
       deletedAt: toIso(row.deleted_at),
     })),
-    titleUpdates: sentTitles,
-    lookupUpdates: sentLookupUpdates,
-    texts: withoutTombstoned(texts, deadTexts).map((row) => ({
+    texts: sentTexts.map((row) => ({
       id: row.id,
       title: row.title,
       language: row.language,
       languageLabel: row.languageLabel,
       content: row.content,
       createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at ?? row.created_at),
+      baseRev: row.base_rev ?? 0,
     })),
-    lookups: withoutTombstoned(lookups, deadLookups).map((row) => ({
+    lookups: sentLookups.map((row) => ({
       id: row.id,
       language: row.language,
       edition: row.edition,
@@ -184,31 +193,17 @@ async function pushBatch(
       lemma: row.lemma,
       status: row.status,
       lookedUpAt: toIso(row.looked_up_at),
+      baseRev: row.base_rev ?? 0,
       ...(row.chain && row.chain.length > 0 ? { chain: row.chain } : {}),
     })),
-    contexts: withoutTombstoned(contexts, deadContexts).map((row) => ({
+    contexts: sentContexts.map((row) => ({
       id: row.id,
       language: row.language,
       lemma: row.lemma,
       sentence: row.sentence,
       createdAt: toIso(row.created_at),
+      baseRev: row.base_rev ?? 0,
     })),
-    textReplacements: replacements.flatMap((row) => {
-      if (!row.replaces_id) return [];
-      return [
-        {
-          oldId: row.replaces_id,
-          text: {
-            id: row.id,
-            title: row.title,
-            language: row.language,
-            languageLabel: row.languageLabel,
-            content: row.content,
-            createdAt: toIso(row.created_at),
-          },
-        },
-      ];
-    }),
   };
 
   let response: Response;
@@ -228,20 +223,16 @@ async function pushBatch(
   if (!response.ok) return null;
   const payload = (await response.json()) as SyncPushResponse;
   if (!Array.isArray(payload.rejected)) payload.rejected = [];
+  if (!Array.isArray(payload.forked)) payload.forked = [];
   if (!payload.suppressed) {
     payload.suppressed = { texts: [], lookups: [], contexts: [] };
   }
   if (!payload.accepted.deletions) payload.accepted.deletions = [];
-  if (!payload.accepted.titleUpdates) payload.accepted.titleUpdates = [];
-  if (!payload.accepted.lookupUpdates) payload.accepted.lookupUpdates = [];
-  if (!payload.settled) payload.settled = { contexts: [] };
-  return { payload, sentTitles, sentLookupUpdates };
+  return { payload, sentTexts, sentLookups, sentContexts };
 }
 
-async function fetchSyncPage(
-  progress: PullProgress,
-): Promise<SyncPullResponse | null> {
-  const query = syncPageQuery(progress);
+async function fetchSyncSlice(since: number): Promise<SyncPullResponse | null> {
+  const query = syncSliceQuery(since);
   let response: Response;
   try {
     response = await fetchWithDeadline(
@@ -254,118 +245,107 @@ async function fetchSyncPage(
   }
   if (!response.ok) return null;
   const payload = (await response.json()) as SyncPullResponse;
-  if (!payload?.page || !Array.isArray(payload.texts)) return null;
-  if (!Array.isArray(payload.lookups) || !Array.isArray(payload.contexts)) {
+  if (
+    typeof payload?.cursor !== "number" ||
+    typeof payload?.done !== "boolean" ||
+    !Array.isArray(payload.texts) ||
+    !Array.isArray(payload.lookups) ||
+    !Array.isArray(payload.contexts)
+  ) {
     return null;
   }
   if (!Array.isArray(payload.deletions)) payload.deletions = [];
   return payload;
 }
 
-/** Every page of every kind. Null when a page fails or the cursor stalls. */
-export async function fetchAccountSnapshot(): Promise<SyncPullResponse | null> {
-  let progress = initialPullProgress();
-  const merged: SyncPullResponse = {
-    preferences: null,
-    texts: [],
-    lookups: [],
-    contexts: [],
-    deletions: [],
-    page: {
-      texts: { done: true, next: null },
-      lookups: { done: true, next: null },
-      contexts: { done: true, next: null },
-      deletions: { done: true, next: null },
-    },
-  };
-  for (let i = 0; i < 10_000 && !pullIsComplete(progress); i += 1) {
-    const page = await fetchSyncPage(progress);
-    if (!page) return null;
-    merged.preferences = page.preferences;
-    merged.texts.push(...page.texts);
-    merged.lookups.push(...page.lookups);
-    merged.contexts.push(...page.contexts);
-    merged.deletions.push(...page.deletions);
-    const step = advancePull(progress, page.page);
-    if (step.status === "stuck") return null;
-    progress = step.progress;
-  }
-  return pullIsComplete(progress) ? merged : null;
-}
-
-async function applyPullPage(
+async function pullDeltaUntilDone(
   db: GlossamerDB,
-  remote: SyncPullResponse,
   stillCurrent: () => boolean,
-): Promise<{ texts: number; lookups: number; contexts: number }> {
-  writePreferenceRecord(
-    reconcilePull(readPreferences(), serverPreferences(remote.preferences)),
-  );
+  onAccountTexts?: () => void,
+): Promise<{
+  ok: boolean;
+  accountEpoch: number;
+  cursor: number;
+  pulled: { texts: number; lookups: number; contexts: number };
+}> {
+  const meta = await readSyncMeta(db);
+  let since = meta.last_pulled_rev;
+  let accountEpoch = meta.account_epoch;
+  let pulled = { texts: 0, lookups: 0, contexts: 0 };
 
-  const nowIso = new Date().toISOString();
-  const textRows: TextRow[] = remote.texts.map((row) => ({
-    id: row.id,
-    title: row.title,
-    language: row.language,
-    languageLabel: row.languageLabel,
-    content: row.content,
-    created_at: fromIso(row.createdAt),
-    synced_at: nowIso,
-    title_dirty: false,
-  }));
-  const lookupRows: LookupRow[] = remote.lookups.map((row) => ({
-    id: row.id,
-    language: row.language,
-    edition: row.edition,
-    surface: row.surface,
-    sentence: row.sentence,
-    lemma: row.lemma,
-    status: row.status,
-    looked_up_at: fromIso(row.lookedUpAt),
-    synced_at: nowIso,
-    ...(row.chain && row.chain.length > 0 ? { chain: row.chain } : {}),
-  }));
-  const contextRows: ContextRow[] = remote.contexts.map((row) => ({
-    id: row.id,
-    language: row.language,
-    lemma: row.lemma,
-    sentence: row.sentence,
-    created_at: fromIso(row.createdAt),
-    synced_at: nowIso,
-  }));
+  for (let i = 0; i < 10_000; i += 1) {
+    if (!stillCurrent()) throw new SyncAborted();
+    const remote = await fetchSyncSlice(since);
+    if (!stillCurrent()) throw new SyncAborted();
+    if (!remote) {
+      return { ok: false, accountEpoch, cursor: since, pulled };
+    }
 
-  if (!stillCurrent()) throw new SyncAborted();
-  await applyRemoteDeletions(
-    db,
-    remote.deletions.map((row) => ({
-      kind: row.kind,
-      id: row.id,
-      deleted_at: fromIso(row.deletedAt),
-      synced_at: nowIso,
-    })),
-    stillCurrent,
-  );
+    if (accountEpoch > 0 && remote.accountEpoch !== accountEpoch) {
+      await resetForNewAccountEpoch(db, remote.accountEpoch, stillCurrent);
+      const localPrefs = readPreferences();
+      if (!localPrefs.dirty && !remote.preferences) {
+        resetPreferences();
+      }
+      accountEpoch = remote.accountEpoch;
+      if (since > 0) {
+        since = 0;
+        continue;
+      }
+    } else if (accountEpoch === 0) {
+      accountEpoch = remote.accountEpoch;
+    }
 
-  if (!stillCurrent()) throw new SyncAborted();
-  const pulled = await putMissingRows(
-    db,
-    { texts: textRows, lookups: lookupRows, contexts: contextRows },
-    stillCurrent,
-  );
+    const localPrefs = readPreferences();
+    if (!localPrefs.dirty && !remote.preferences && since === 0) {
+      resetPreferences();
+    } else {
+      writePreferenceRecord(
+        reconcilePull(localPrefs, serverPreferences(remote.preferences)),
+      );
+    }
 
-  if (!stillCurrent()) throw new SyncAborted();
-  await applyServerTitles(
-    db,
-    remote.texts.map((row) => ({ id: row.id, title: row.title })),
-    stillCurrent,
-  );
-  return pulled;
+    if (remote.texts.length > 0) onAccountTexts?.();
+
+    const step = advanceRevCursor(since, remote.cursor, remote.done);
+    if (step.status === "stuck") {
+      return { ok: false, accountEpoch, cursor: since, pulled };
+    }
+
+    const nowIso = new Date().toISOString();
+    const slicePulled = await applyDeltaPullSlice(
+      db,
+      {
+        accountEpoch,
+        cursor: step.cursor,
+        syncedAt: nowIso,
+        texts: remote.texts,
+        lookups: remote.lookups,
+        contexts: remote.contexts,
+        deletions: remote.deletions,
+      },
+      stillCurrent,
+    );
+    pulled = {
+      texts: pulled.texts + slicePulled.texts,
+      lookups: pulled.lookups + slicePulled.lookups,
+      contexts: pulled.contexts + slicePulled.contexts,
+    };
+    since = step.cursor;
+
+    if (step.status === "done") {
+      return { ok: true, accountEpoch, cursor: since, pulled };
+    }
+  }
+
+  return { ok: false, accountEpoch, cursor: since, pulled };
 }
 
 /**
- * Exchange rows with the server while signed in.
- * Pull missing remotes first, disambiguate local titles, then push unsynced.
- * `onAccountTexts` runs when a download page contains at least one text, before that page is applied.
+ * Exchange rows with the server while signed in:
+ * 1. Pull delta slices since `last_pulled_rev` (or reset if `accountEpoch` changed).
+ * 2. Disambiguate colliding local titles.
+ * 3. Push dirty rows, deletions, and preferences in batches.
  */
 export async function runAccountSync(
   db: GlossamerDB,
@@ -376,72 +356,79 @@ export async function runAccountSync(
   try {
     let pullFailed = false;
     let pulled = { texts: 0, lookups: 0, contexts: 0 };
-    let progress = initialPullProgress();
+    let accountEpoch = 0;
+    let cursor = 0;
+
     try {
-      for (let i = 0; i < 10_000 && !pullIsComplete(progress); i += 1) {
-        if (!stillCurrent()) return abortedResult();
-        const remote = await fetchSyncPage(progress);
-        if (!stillCurrent()) return abortedResult();
-        if (!remote) {
-          pullFailed = true;
-          break;
-        }
-        if (remote.texts.length > 0) onAccountTexts?.();
-        const pagePulled = await applyPullPage(db, remote, stillCurrent);
-        pulled = {
-          texts: pulled.texts + pagePulled.texts,
-          lookups: pulled.lookups + pagePulled.lookups,
-          contexts: pulled.contexts + pagePulled.contexts,
-        };
-        const step = advancePull(progress, remote.page);
-        if (step.status === "stuck") {
-          pullFailed = true;
-          break;
-        }
-        progress = step.progress;
-      }
-      if (!pullIsComplete(progress)) pullFailed = true;
+      const pullResult = await pullDeltaUntilDone(
+        db,
+        stillCurrent,
+        onAccountTexts,
+      );
+      pulled = pullResult.pulled;
+      accountEpoch = pullResult.accountEpoch;
+      cursor = pullResult.cursor;
+      if (!pullResult.ok) pullFailed = true;
     } catch (error) {
       if (error instanceof SyncAborted) throw error;
       pullFailed = true;
+      const meta = await readSyncMeta(db);
+      accountEpoch = meta.account_epoch;
+      cursor = meta.last_pulled_rev;
     }
 
     if (!stillCurrent()) return abortedResult();
-    // Empty titles → "Untitled {language}"; colliding locals get " 2", " 3", …
     await disambiguateTextTitles(db, stillCurrent);
 
     const pushed = { texts: 0, lookups: 0, contexts: 0 };
-
+    const forkedIds = new Map<string, string>();
     let limitMessage: string | undefined;
     let parkedMessage: string | undefined;
     let sentPreferences: LocalPreferences | null = null;
     let more = false;
+    let needsFollowUpPull = false;
 
     for (let round = 0; round < 20; round += 1) {
       if (!syncGates(epoch).push) return abortedResult();
       const prefsNow = readPreferences();
       const sendPreferences = prefsNow.dirty && !sentPreferences;
       if (sendPreferences) sentPreferences = prefsNow;
-      const batch = await pushBatch(db, sendPreferences ? prefsNow : null);
+
+      const batch = await pushBatch(
+        db,
+        sendPreferences ? prefsNow : null,
+        accountEpoch,
+        cursor,
+      );
       if (!syncGates(epoch).push) return abortedResult();
       if (!batch) {
         return {
           ok: false,
           pulled,
           pushed,
+          ...(forkedIds.size > 0 ? { forkedIds } : {}),
           pullFailed,
           error: "Could not upload local changes.",
         };
       }
 
       const pushResult = batch.payload;
+
+      // Another device cleared or imported into the account between pull and push.
+      if (pushResult.epochMismatch) {
+        needsFollowUpPull = true;
+        break;
+      }
+
       if (pushResult.rejected.length > 0 && (!limitMessage || !parkedMessage)) {
         const labels = new Map<string, string>();
         for (const item of pushResult.rejected) {
           labels.set(item.id, await rejectionLabel(db, item.kind, item.id));
         }
         const notice = rejectionNotice(pushResult.rejected, labels);
-        if (notice.limitMessage && !limitMessage) limitMessage = notice.limitMessage;
+        if (notice.limitMessage && !limitMessage) {
+          limitMessage = notice.limitMessage;
+        }
         if (notice.parkedMessage && !parkedMessage) {
           parkedMessage = notice.parkedMessage;
         }
@@ -471,34 +458,42 @@ export async function runAccountSync(
           ),
         );
       }
-      await Promise.all([
-        markTextsSynced(db, pushResult.accepted.texts, at),
-        markLookupsSynced(db, pushResult.accepted.lookups, at),
+
+      const [, , , roundForked] = await Promise.all([
+        markTextsSynced(db, batch.sentTexts, pushResult.accepted.texts, at),
+        markLookupsSynced(
+          db,
+          batch.sentLookups,
+          pushResult.accepted.lookups,
+          at,
+        ),
         markContextsSynced(db, pushResult.accepted.contexts, at),
+        applyForkedTexts(db, pushResult.forked, at),
         markDeletionsSynced(db, pushResult.accepted.deletions ?? [], at),
-        markTitleUpdatesSynced(
-          db,
-          batch.sentTitles,
-          pushResult.accepted.titleUpdates ?? [],
-          at,
-        ),
-        markLookupUpdatesSynced(
-          db,
-          batch.sentLookupUpdates,
-          pushResult.accepted.lookupUpdates ?? [],
-          at,
-        ),
         suppressTombstonedIds(
           db,
           pushResult.suppressed ?? { texts: [], lookups: [], contexts: [] },
           at,
         ),
-        settleContextDuplicates(db, pushResult.settled?.contexts ?? [], at),
         parkSyncRejections(db, pushResult.rejected),
       ]);
-      pushed.texts += pushResult.accepted.texts.length;
+
+      for (const [oldId, newId] of roundForked) {
+        forkedIds.set(oldId, newId);
+      }
+
+      pushed.texts +=
+        pushResult.accepted.texts.length + pushResult.forked.length;
       pushed.lookups += pushResult.accepted.lookups.length;
       pushed.contexts += pushResult.accepted.contexts.length;
+
+      if (!pullFailed && pushResult.canAdvanceCursor) {
+        accountEpoch = pushResult.accountEpoch;
+        cursor = pushResult.cursor;
+        await writeSyncMeta(db, accountEpoch, cursor);
+      } else if (!pullFailed && pushResult.cursor > cursor) {
+        needsFollowUpPull = true;
+      }
 
       const suppressed = pushResult.suppressed ?? {
         texts: [],
@@ -510,24 +505,41 @@ export async function runAccountSync(
         pushResult.accepted.lookups.length > 0 ||
         pushResult.accepted.contexts.length > 0 ||
         (pushResult.accepted.deletions ?? []).length > 0 ||
-        (pushResult.accepted.titleUpdates ?? []).length > 0 ||
-        (pushResult.accepted.lookupUpdates ?? []).length > 0 ||
+        pushResult.forked.length > 0 ||
         suppressed.texts.length +
           suppressed.lookups.length +
           suppressed.contexts.length >
           0 ||
-        (pushResult.settled?.contexts.length ?? 0) > 0 ||
         pushResult.rejected.length > 0;
+
       const stillPending =
         (await listUnsyncedTexts(db, 1)).length +
         (await listUnsyncedLookups(db, 1)).length +
         (await listUnsyncedContexts(db, 1)).length +
-        (await listUnsyncedDeletions(db, 1)).length +
-        (await listTitleUpdates(db, 1)).length +
-        (await listLookupUpdates(db, 1)).length +
-        (await listTextReplacements(db, 1)).length;
+        (await listUnsyncedDeletions(db, 1)).length;
+
       if (!syncRoundContinues(progressed, stillPending)) break;
       more = round === 19;
+    }
+
+    if (needsFollowUpPull && stillCurrent()) {
+      try {
+        const extraPull = await pullDeltaUntilDone(
+          db,
+          stillCurrent,
+          onAccountTexts,
+        );
+        pulled = {
+          texts: pulled.texts + extraPull.pulled.texts,
+          lookups: pulled.lookups + extraPull.pulled.lookups,
+          contexts: pulled.contexts + extraPull.pulled.contexts,
+        };
+        if (!extraPull.ok) pullFailed = true;
+        else await disambiguateTextTitles(db, stillCurrent);
+      } catch (error) {
+        if (error instanceof SyncAborted) throw error;
+        pullFailed = true;
+      }
     }
 
     if (limitMessage) {
@@ -535,6 +547,7 @@ export async function runAccountSync(
         ok: false,
         pulled,
         pushed,
+        ...(forkedIds.size > 0 ? { forkedIds } : {}),
         pullFailed,
         error: parkedMessage ? `${limitMessage} ${parkedMessage}` : limitMessage,
         limitError: true,
@@ -547,6 +560,7 @@ export async function runAccountSync(
       ok: true,
       pulled,
       pushed,
+      ...(forkedIds.size > 0 ? { forkedIds } : {}),
       pullFailed,
       more,
       ...(parkedMessage ? { parkedNote: parkedMessage } : {}),
@@ -574,11 +588,26 @@ export async function runAccountSyncUntilQuiet(
   onAccountTexts?: () => void,
 ): Promise<SyncResult> {
   let result = await runAccountSync(db, epoch, onAccountTexts);
+  const allForked = new Map<string, string>(result.forkedIds ?? []);
   for (let pass = 1; pass < MAX_SYNC_PASSES; pass += 1) {
     if (!result.more || !result.ok || result.aborted) break;
-    if (!syncGates(epoch).push) return { ...result, aborted: true, more: false };
+    if (!syncGates(epoch).push) {
+      return {
+        ...result,
+        ...(allForked.size > 0 ? { forkedIds: allForked } : {}),
+        aborted: true,
+        more: false,
+      };
+    }
     result = await runAccountSync(db, epoch, onAccountTexts);
+    if (result.forkedIds) {
+      for (const [oldId, newId] of result.forkedIds) {
+        allForked.set(oldId, newId);
+      }
+    }
   }
-  return result;
+  return {
+    ...result,
+    ...(allForked.size > 0 ? { forkedIds: allForked } : {}),
+  };
 }
-

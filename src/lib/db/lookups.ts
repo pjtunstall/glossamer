@@ -15,13 +15,14 @@ import type { LookupRow } from "./types";
 export async function addLookup(
   db: GlossamerDB,
   input: {
-  language: string;
-  surface: string;
-  sentence: string;
-  lemma: string | null;
-  status: "found" | "not_found";
-  chain?: string[];
-}): Promise<{ ok: true; row: LookupRow } | { ok: false; error: LimitFailure }> {
+    language: string;
+    surface: string;
+    sentence: string;
+    lemma: string | null;
+    status: "found" | "not_found";
+    chain?: string[];
+  },
+): Promise<{ ok: true; row: LookupRow } | { ok: false; error: LimitFailure }> {
   return db.transaction("rw", db.lookups, async () => {
     const count = await db.lookups.count();
     if (!admitsRows(count, 1, MAX_LOOKUPS)) {
@@ -40,6 +41,7 @@ export async function addLookup(
       status: input.status,
       looked_up_at: Date.now(),
       synced_at: "",
+      base_rev: 0,
       ...(input.chain && input.chain.length > 0 ? { chain: input.chain } : {}),
     };
     await db.lookups.add(row);
@@ -70,9 +72,9 @@ export async function openedLemmasForLanguage(
 }
 
 /**
- * A stored miss was looked up again and found. The same id becomes found.
- * A row the server already has is marked for a lookup update. A row that
- * has never been synced stays a create, now with the found fields.
+ * A stored miss was looked up again and found. Updates the row in place to
+ * `found` and clears `synced_at` while keeping `base_rev`, so the next push
+ * upserts the lookup on the server.
  */
 export async function promoteNotFoundLookup(
   db: GlossamerDB,
@@ -82,16 +84,14 @@ export async function promoteNotFoundLookup(
   return db.transaction("rw", db.lookups, async () => {
     const row = await db.lookups.get(id);
     if (!row || row.status !== "not_found") return false;
-    const wasSynced = Boolean(row.synced_at);
     const updated: LookupRow = {
       ...row,
       status: "found",
       lemma: next.lemma ? clampLemma(next.lemma) : null,
       chain: next.chain,
-      synced_at: wasSynced ? "" : row.synced_at,
+      synced_at: "",
     };
-    if (wasSynced) updated.found_dirty = true;
-    else delete updated.found_dirty;
+    delete updated.sync_error;
     await db.lookups.put(updated);
     return true;
   });

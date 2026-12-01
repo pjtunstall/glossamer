@@ -15,6 +15,7 @@
 --   drizzle/0007_deletion_cap.sql
 --   drizzle/0008_null_oauth_tokens.sql
 --   drizzle/0009_lookup_chain_shape.sql
+--   drizzle/0010_sync_revisions.sql
 --
 -- 0008_null_oauth_tokens.sql only sets existing account token columns to
 -- null. It does not change the schema, so it has no statement here. The
@@ -38,9 +39,9 @@ AS $$
 $$;
 
 -- Texts quota: lock this user's check until the transaction ends, so two
--- inserts cannot both read the old sum. An id that already exists still
--- skips the check. Lock class 1 is texts; 2 is lookups; 3 is contexts.
--- MAX_TEXTS_MB = 20. Same estimate as the app:
+-- writes cannot both read the old sum. Enforced on both INSERT and size-changing
+-- UPDATE by summing all other rows (`id <> NEW.id`). Lock class 1 is texts;
+-- 2 is lookups; 3 is contexts. MAX_TEXTS_MB = 20. Same estimate as the app:
 -- (title + language + language_label + content) char lengths * 2.
 CREATE OR REPLACE FUNCTION texts_enforce_user_quota() RETURNS trigger AS $$
 DECLARE
@@ -48,12 +49,6 @@ DECLARE
   other_bytes bigint;
   new_bytes bigint;
 BEGIN
-  IF EXISTS (
-    SELECT 1 FROM texts WHERE user_id = NEW.user_id AND id = NEW.id
-  ) THEN
-    RETURN NEW;
-  END IF;
-
   PERFORM pg_advisory_xact_lock(1, hashtext(NEW.user_id));
 
   SELECT COALESCE(SUM(
@@ -61,7 +56,7 @@ BEGIN
   ), 0)
   INTO other_bytes
   FROM texts
-  WHERE user_id = NEW.user_id;
+  WHERE user_id = NEW.user_id AND id <> NEW.id;
 
   new_bytes := (
     char_length(NEW.title) + char_length(NEW.language) +
@@ -175,7 +170,7 @@ CREATE TABLE "user" (
 	"email_verified" boolean DEFAULT false NOT NULL,
 	"image" text,
 	"created_at" timestamp DEFAULT now() NOT NULL,
-	"updated_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp NOT NULL,
 	CONSTRAINT "user_email_unique" UNIQUE("email")
 );
 
@@ -224,6 +219,13 @@ CREATE TABLE "verification" (
 
 CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("identifier");
 
+CREATE TABLE "account_sync" (
+	"user_id" text PRIMARY KEY NOT NULL,
+	"account_epoch" integer DEFAULT 1 NOT NULL,
+	"last_rev" bigint DEFAULT 0 NOT NULL,
+	CONSTRAINT "account_sync_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action
+);
+
 CREATE TABLE "preferences" (
 	"user_id" text PRIMARY KEY NOT NULL,
 	"language" text DEFAULT '?' NOT NULL,
@@ -243,7 +245,9 @@ CREATE TABLE "texts" (
 	"language_label" text NOT NULL,
 	"content" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"synced_at" timestamp with time zone,
+	"rev" bigint DEFAULT 0 NOT NULL,
 	CONSTRAINT "texts_user_id_id_pk" PRIMARY KEY("user_id","id"),
 	CONSTRAINT "texts_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action,
 	CONSTRAINT "texts_id_len" CHECK (char_length("id") <= 64),
@@ -253,8 +257,10 @@ CREATE TABLE "texts" (
 	CONSTRAINT "texts_content_len" CHECK (char_length("content") <= 20000)
 );
 
+CREATE INDEX "texts_user_rev_idx" ON "texts" USING btree ("user_id", "rev");
+
 CREATE TRIGGER texts_enforce_user_quota_trg
-  BEFORE INSERT ON texts
+  BEFORE INSERT OR UPDATE OF title, language, language_label, content ON texts
   FOR EACH ROW
   EXECUTE PROCEDURE texts_enforce_user_quota();
 
@@ -270,6 +276,7 @@ CREATE TABLE "lookups" (
 	"status" text NOT NULL,
 	"looked_up_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"synced_at" timestamp with time zone,
+	"rev" bigint DEFAULT 0 NOT NULL,
 	CONSTRAINT "lookups_user_id_id_pk" PRIMARY KEY("user_id","id"),
 	CONSTRAINT "lookups_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action,
 	CONSTRAINT "lookups_id_len" CHECK (char_length("id") <= 64),
@@ -280,6 +287,8 @@ CREATE TABLE "lookups" (
 	CONSTRAINT "lookups_lemma_len" CHECK ("lemma" IS NULL OR char_length("lemma") <= 500),
 	CONSTRAINT "lookups_chain_shape" CHECK (glossamer_lookup_chain_ok("chain"))
 );
+
+CREATE INDEX "lookups_user_rev_idx" ON "lookups" USING btree ("user_id", "rev");
 
 CREATE TRIGGER lookups_enforce_user_cap_trg
   BEFORE INSERT ON lookups
@@ -294,6 +303,7 @@ CREATE TABLE "contexts" (
 	"sentence" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"synced_at" timestamp with time zone,
+	"rev" bigint DEFAULT 0 NOT NULL,
 	CONSTRAINT "contexts_user_id_id_pk" PRIMARY KEY("user_id","id"),
 	CONSTRAINT "contexts_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action,
 	CONSTRAINT "contexts_id_len" CHECK (char_length("id") <= 64),
@@ -301,6 +311,8 @@ CREATE TABLE "contexts" (
 	CONSTRAINT "contexts_lemma_len" CHECK (char_length("lemma") <= 500),
 	CONSTRAINT "contexts_sentence_len" CHECK (char_length("sentence") <= 300)
 );
+
+CREATE INDEX "contexts_user_rev_idx" ON "contexts" USING btree ("user_id", "rev");
 
 CREATE UNIQUE INDEX "contexts_user_lang_lemma_sentence" ON "contexts" USING btree ("user_id","language","lemma","sentence");
 
@@ -314,11 +326,14 @@ CREATE TABLE "deletions" (
 	"kind" text NOT NULL,
 	"id" text NOT NULL,
 	"deleted_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"rev" bigint DEFAULT 0 NOT NULL,
 	CONSTRAINT "deletions_pkey" PRIMARY KEY("user_id","kind","id"),
 	CONSTRAINT "deletions_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action,
 	CONSTRAINT "deletions_kind" CHECK ("kind" in ('text', 'lookup', 'context')),
 	CONSTRAINT "deletions_id_len" CHECK (char_length("id") <= 64)
 );
+
+CREATE INDEX "deletions_user_rev_idx" ON "deletions" USING btree ("user_id", "rev");
 
 CREATE TRIGGER deletions_enforce_user_cap_trg
   BEFORE INSERT ON deletions

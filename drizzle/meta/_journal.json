@@ -71,6 +71,13 @@
       "when": 1796080000000,
       "tag": "0009_lookup_chain_shape",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796160000000,
+      "tag": "0010_sync_revisions",
+      "breakpoints": true
     }
   ]
 }

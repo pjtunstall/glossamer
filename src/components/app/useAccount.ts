@@ -1,12 +1,13 @@
 "use client";
 
+import type { AccountImportResponse } from "@/app/api/account/import/route";
 import { deleteUser, signOut } from "@/lib/auth-client";
 import { SYNC_FETCH_TIMEOUT_MS } from "@/lib/config";
 import { clearActiveDatabase, clearGuestDatabase } from "@/lib/db/clearAll";
 import {
   exportGuestData,
   importGuestData,
-  writeImportTombstones,
+  parseExportPayload,
 } from "@/lib/db/exportImport";
 import {
   guestHasData,
@@ -16,8 +17,12 @@ import {
 import { captureScope, scopeWritable, type DbScope } from "@/lib/db/scope";
 import { announceLibraryChange } from "@/lib/db/tabSignal";
 import { listTexts } from "@/lib/db/texts";
-import type { TextRow } from "@/lib/db/types";
-import { hasParkedRows, hasUnsyncedRows } from "@/lib/db/unsynced";
+import type { ContextRow, LookupRow, TextRow } from "@/lib/db/types";
+import {
+  hasParkedRows,
+  hasUnsyncedRows,
+  writeSyncMeta,
+} from "@/lib/db/unsynced";
 import { fetchWithDeadline } from "@/lib/net/fetchWithDeadline";
 import {
   readPreferences,
@@ -33,11 +38,17 @@ import {
 } from "@/lib/sync/epoch";
 import { enqueueAccountWork } from "@/lib/sync/queue";
 import {
-  fetchAccountSnapshot,
   runAccountSyncUntilQuiet,
   type SyncResult,
 } from "@/lib/sync/runSync";
-import { useRef, useState, type ChangeEvent, type Dispatch, type RefObject, type SetStateAction } from "react";
+import {
+  useRef,
+  useState,
+  type ChangeEvent,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from "react";
 import { importNote } from "./importNote";
 
 export type AccountDeps = {
@@ -245,12 +256,24 @@ export function useAccount(deps: AccountDeps) {
           deps.setStorageNote("Could not clear account data on the server.");
           return;
         }
+        const payload = (await response.json()) as {
+          accountEpoch?: number;
+          cursor?: number;
+        };
         await clearActiveDatabase(scope.db);
+        if (
+          typeof payload.accountEpoch === "number" &&
+          typeof payload.cursor === "number"
+        ) {
+          await writeSyncMeta(scope.db, payload.accountEpoch, payload.cursor);
+        }
         announceLibraryChange(scope.userId);
         deps.applyPreferencesToUi(resetPreferences(), true);
         await deps.reloadTextsFromDb(scope.db, scope.userId);
         reopenHoldIf("teardown");
-        deps.setStorageNote("Cleared account data from this browser and the server.");
+        deps.setStorageNote(
+          "Cleared account data from this browser and the server.",
+        );
       } catch {
         reopenHoldIf("teardown");
         deps.setStorageNote("Could not clear account data.");
@@ -305,37 +328,153 @@ export function useAccount(deps: AccountDeps) {
     }
   }
 
-  async function applyImport(parsed: unknown, signedIn: boolean): Promise<void> {
+  async function applyImport(raw: unknown, signedIn: boolean): Promise<void> {
     const scope = captureScope();
     if (!scopeWritable(scope)) {
       deps.setStorageNote("Could not import because the account changed.");
       return;
     }
-    let remote: Awaited<ReturnType<typeof fetchAccountSnapshot>> = null;
-    if (signedIn) {
-      remote = await fetchAccountSnapshot();
-      if (!remote) {
-        deps.setStorageNote("Could not import because the account could not be read.");
+
+    if (!signedIn) {
+      const result = await importGuestData(scope.db, raw);
+      if (!result.ok) {
+        deps.setStorageNote(result.error);
         return;
       }
-      if (!scopeWritable(scope)) {
-        deps.setStorageNote("Could not import because the account changed.");
-        return;
+      announceLibraryChange(scope.userId);
+      const rows = await listTexts(scope.db);
+      deps.setTexts(rows);
+      deps.applyPreferencesToUi(readPreferences(), true);
+      if (rows.length > 0) {
+        deps.setActiveId(rows[rows.length - 1]!.id);
+        deps.setShowForm(false);
+      } else {
+        deps.setActiveId(null);
+        deps.setShowForm(true);
       }
-    }
-    const result = await importGuestData(scope.db, parsed);
-    if (!result.ok) {
-      deps.setStorageNote(result.error);
+      deps.clearLookup();
+      deps.setStorageNote(importNote(result));
       return;
     }
-    announceLibraryChange(scope.userId);
-    if (signedIn && remote) {
-      await writeImportTombstones(scope.db, remote, {
-        texts: result.textIds,
-        lookups: result.lookupIds,
-        contexts: result.contextIds,
+
+    // Signed-in import: validate locally first so oversized/invalid files fail
+    // immediately without leaving the server or local database half-replaced.
+    const parsed = parseExportPayload(raw);
+    if (!parsed.ok) {
+      deps.setStorageNote(parsed.error);
+      return;
+    }
+
+    let response: Response;
+    try {
+      response = await fetchWithDeadline(
+        "/api/account/import",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(raw),
+        },
+        SYNC_FETCH_TIMEOUT_MS,
+      );
+    } catch {
+      deps.setStorageNote(
+        "Could not import because the server could not be reached. Existing passages stay.",
+      );
+      return;
+    }
+
+    let payload: AccountImportResponse;
+    try {
+      payload = (await response.json()) as AccountImportResponse;
+    } catch {
+      deps.setStorageNote("Could not import that file into your account.");
+      return;
+    }
+
+    if (!response.ok || !payload.ok) {
+      deps.setStorageNote(
+        !payload.ok ? payload.error : "Could not import that file into your account.",
+      );
+      return;
+    }
+
+    if (!scopeWritable(scope)) {
+      deps.setStorageNote("Could not finish local update because the account changed.");
+      return;
+    }
+
+    const textRevMap = new Map(
+      payload.revs.texts.map((item) => [item.id, item.rev]),
+    );
+    const lookupRevMap = new Map(
+      payload.revs.lookups.map((item) => [item.id, item.rev]),
+    );
+    const contextRevMap = new Map(
+      payload.revs.contexts.map((item) => [item.id, item.rev]),
+    );
+
+    const syncedTexts: TextRow[] = parsed.value.texts.map((row) => ({
+      ...row,
+      synced_at: payload.syncedAt,
+      base_rev: textRevMap.get(row.id) ?? 0,
+    }));
+    const syncedLookups: LookupRow[] = parsed.value.lookups.map((row) => ({
+      ...row,
+      synced_at: payload.syncedAt,
+      base_rev: lookupRevMap.get(row.id) ?? 0,
+    }));
+    const syncedContexts: ContextRow[] = parsed.value.contexts.map((row) => ({
+      ...row,
+      synced_at: payload.syncedAt,
+      base_rev: contextRevMap.get(row.id) ?? 0,
+    }));
+
+    await scope.db.transaction(
+      "rw",
+      [
+        scope.db.texts,
+        scope.db.lookups,
+        scope.db.contexts,
+        scope.db.deletions,
+        scope.db.meta,
+      ],
+      async () => {
+        await Promise.all([
+          scope.db.texts.clear(),
+          scope.db.lookups.clear(),
+          scope.db.contexts.clear(),
+          scope.db.deletions.clear(),
+          scope.db.meta.clear(),
+        ]);
+        if (syncedTexts.length > 0) await scope.db.texts.bulkPut(syncedTexts);
+        if (syncedLookups.length > 0) {
+          await scope.db.lookups.bulkPut(syncedLookups);
+        }
+        if (syncedContexts.length > 0) {
+          await scope.db.contexts.bulkPut(syncedContexts);
+        }
+        await scope.db.meta.put({
+          key: "state",
+          account_epoch: payload.accountEpoch,
+          last_pulled_rev: payload.cursor,
+        });
+      },
+    );
+
+    if (payload.preferences) {
+      const current = readPreferences();
+      writePreferenceRecord({
+        ...current,
+        language: payload.preferences.language,
+        languageLabel:
+          payload.preferences.languageLabel || payload.preferences.language,
+        highlighting: payload.preferences.highlighting,
+        updatedAt: payload.preferences.updatedAt,
+        dirty: false,
       });
     }
+
+    announceLibraryChange(scope.userId);
     const rows = await listTexts(scope.db);
     deps.setTexts(rows);
     deps.applyPreferencesToUi(readPreferences(), true);
@@ -348,28 +487,13 @@ export function useAccount(deps: AccountDeps) {
     }
     deps.clearLookup();
 
-    let note = importNote(result);
-    let retry = false;
-    if (signedIn) {
-      try {
-        const synced = await deps.syncNow(true, captureScope());
-        if (!synced || synced.aborted || !synced.ok) {
-          note = `${note} ${synced?.error ?? "Could not sync to your account."}`;
-          retry = Boolean(synced?.limitError || synced?.parkedNote);
-        } else if (synced.pullFailed) {
-          note = `${note} Uploaded this file, but the account could not be fully downloaded.`;
-        } else if (synced.parkedNote) {
-          note = `${note} ${synced.parkedNote}`;
-          retry = true;
-        } else {
-          note = `${note} Replaced the account with this file.`;
-        }
-      } catch {
-        note = `${note} Could not sync to your account.`;
-      }
-    }
-    if (retry) deps.showParkedNote(note);
-    else deps.setStorageNote(note);
+    const summary = importNote({
+      texts: syncedTexts.length,
+      lookups: syncedLookups.length,
+      contexts: syncedContexts.length,
+      skipped: payload.skipped,
+    });
+    deps.setStorageNote(`${summary} Replaced the account with this file.`);
   }
 
   async function handleImportFile(event: ChangeEvent<HTMLInputElement>) {
@@ -397,17 +521,19 @@ export function useAccount(deps: AccountDeps) {
     setShowImportPrompt(false);
     if (!parsed) return;
     const scope = captureScope();
-    await enqueueAccountWork(async () => {
-      if (!scopeWritable(scope)) {
-        deps.setStorageNote("Could not import because the account changed.");
-        return;
-      }
-      try {
-        await applyImport(parsed, true);
-      } catch {
-        deps.setStorageNote("Could not import that file.");
-      }
-    });
+    await whileAccountBusy(() =>
+      enqueueAccountWork(async () => {
+        if (!scopeWritable(scope)) {
+          deps.setStorageNote("Could not import because the account changed.");
+          return;
+        }
+        try {
+          await applyImport(parsed, true);
+        } catch {
+          deps.setStorageNote("Could not import that file.");
+        }
+      }),
+    );
   }
 
   function cancelImport() {

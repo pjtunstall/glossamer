@@ -1,61 +1,167 @@
 import { describe, expect, it } from "vitest";
+import { parseExportPayload } from "@/lib/db/exportImport";
+import { contextId } from "./contextId";
 import {
   decideGuestRow,
-  insertAgainstTombstone,
+  decideTextPush,
   planTitleEdits,
-  rowsMissingLocally,
-  sameLookupInsert,
+  sameLookupBody,
   sameTextBody,
-  sameTextInsert,
-  titleAfterPull,
-  titleUpdatesToPush,
   tombstoneIdSet,
   tombstoneIdsForPush,
-  tombstonesForImport,
-  syncDeleteRequest,
   withoutTombstoned,
   type TitleRow,
   type TombstoneRef,
 } from "./protocol";
 
 describe("create then delete", () => {
-  it("ends with the row absent locally and not recreated from a later snapshot", () => {
+  it("omits a locally tombstoned id from live row pushes", () => {
     const tombstones: TombstoneRef[] = [{ kind: "text", id: "a" }];
     const dead = tombstoneIdSet(tombstones, "text");
-    const live = new Set<string>();
-
     expect(withoutTombstoned([{ id: "a" }], dead)).toEqual([]);
-    expect(insertAgainstTombstone("a", dead)).toBe("suppress");
-    expect(rowsMissingLocally([{ id: "a" }], live, dead)).toEqual([]);
-    expect(live.has("a")).toBe(false);
   });
 });
 
-describe("delete during a pull", () => {
-  it("does not put back a row the snapshot still contains", () => {
-    const snapshot = [{ id: "a", title: "Note" }];
-    const tombstones: TombstoneRef[] = [{ kind: "text", id: "a" }];
-    const dead = tombstoneIdSet(tombstones, "text");
-    const live = new Set<string>();
+describe("decideTextPush", () => {
+  const stored = {
+    title: "Passage",
+    language: "la",
+    languageLabel: "Latin",
+    content: "rosa",
+    rev: 5,
+  };
 
-    expect(rowsMissingLocally(snapshot, live, dead)).toEqual([]);
-    expect(insertAgainstTombstone("a", new Set(["a"]))).toBe("suppress");
+  it("inserts a new id when not stored and not tombstoned", () => {
+    expect(
+      decideTextPush(
+        {
+          title: "Passage",
+          language: "la",
+          languageLabel: "Latin",
+          content: "rosa",
+          baseRev: 0,
+        },
+        undefined,
+        false,
+      ),
+    ).toEqual({ action: "insert" });
+  });
+
+  it("treats an identical retry as an idempotent noop", () => {
+    expect(
+      decideTextPush({ ...stored, baseRev: 0 }, stored, false),
+    ).toEqual({ action: "noop" });
+  });
+
+  it("updates body or language in place when baseRev matches stored.rev", () => {
+    expect(
+      decideTextPush(
+        {
+          title: "Passage",
+          language: "la",
+          languageLabel: "Latin",
+          content: "rosa alba",
+          baseRev: 5,
+        },
+        stored,
+        false,
+      ),
+    ).toEqual({ action: "update" });
+
+    expect(
+      decideTextPush(
+        {
+          title: "Passage",
+          language: "it",
+          languageLabel: "Italian",
+          content: "rosa",
+          baseRev: 5,
+        },
+        stored,
+        false,
+      ),
+    ).toEqual({ action: "update" });
+  });
+
+  it("updates title in place without forking even when baseRev is stale", () => {
+    expect(
+      decideTextPush(
+        {
+          title: "Passage 2",
+          language: "la",
+          languageLabel: "Latin",
+          content: "rosa",
+          baseRev: 3,
+        },
+        stored,
+        false,
+      ),
+    ).toEqual({ action: "update" });
+  });
+
+  it("forks under a new id when baseRev is stale and body or language changed", () => {
+    expect(
+      decideTextPush(
+        {
+          title: "Passage",
+          language: "la",
+          languageLabel: "Latin",
+          content: "rosa rubra",
+          baseRev: 3,
+        },
+        stored,
+        false,
+      ),
+    ).toEqual({ action: "fork" });
+
+    expect(
+      decideTextPush(
+        {
+          title: "Passage",
+          language: "la",
+          languageLabel: "Latin",
+          content: "rosa rubra",
+          baseRev: 0,
+        },
+        stored,
+        false,
+      ),
+    ).toEqual({ action: "fork" });
+  });
+
+  it("suppresses an unedited create against a tombstone, and forks an offline edit", () => {
+    expect(
+      decideTextPush(
+        {
+          title: "Passage",
+          language: "la",
+          languageLabel: "Latin",
+          content: "rosa",
+          baseRev: 0,
+        },
+        undefined,
+        true,
+      ),
+    ).toEqual({ action: "suppress" });
+
+    expect(
+      decideTextPush(
+        {
+          title: "Passage",
+          language: "la",
+          languageLabel: "Latin",
+          content: "rosa rubra",
+          baseRev: 5,
+        },
+        undefined,
+        true,
+      ),
+    ).toEqual({ action: "fork" });
   });
 });
 
 describe("titles", () => {
-  it("keeps a dirty local title and copies the server title when clean", () => {
-    expect(titleAfterPull("Note 2", true, "Note")).toEqual({
-      title: "Note 2",
-      titleDirty: true,
-    });
-    expect(titleAfterPull("Note", false, "Note 2")).toEqual({
-      title: "Note 2",
-      titleDirty: false,
-    });
-  });
-
-  it("pushes a title update only, and two devices rename the same row", () => {
+  it("disambiguates deterministically across devices and marks only the renamed row unsynced", () => {
     const pair: TitleRow[] = [
       {
         id: "b",
@@ -63,7 +169,6 @@ describe("titles", () => {
         languageLabel: "Latin",
         created_at: 2,
         synced: true,
-        titleDirty: false,
       },
       {
         id: "a",
@@ -71,52 +176,62 @@ describe("titles", () => {
         languageLabel: "Latin",
         created_at: 1,
         synced: true,
-        titleDirty: false,
       },
     ];
     const deviceA = planTitleEdits(pair);
     const deviceB = planTitleEdits([...pair].reverse());
-    expect(deviceA.map((row) => [row.id, row.title])).toEqual(
-      deviceB.map((row) => [row.id, row.title]),
+    expect(deviceA.map((row) => [row.id, row.title, row.synced])).toEqual(
+      deviceB.map((row) => [row.id, row.title, row.synced]),
     );
-    expect(titleUpdatesToPush(deviceA)).toEqual([
-      { id: "b", title: "Note 2" },
-    ]);
-
-    const serverTitle = "Note 2";
-    const otherDevice = titleAfterPull("Note", false, serverTitle);
-    expect(otherDevice).toEqual({ title: "Note 2", titleDirty: false });
-    expect(deviceA.find((row) => row.id === "b")?.title).toBe(otherDevice.title);
-  });
-});
-
-describe("import tombstones", () => {
-  it("tombstones every server id the file does not keep", () => {
-    expect(tombstonesForImport("text", ["a", "b"], ["a"])).toEqual([
-      { kind: "text", id: "b" },
-    ]);
+    expect(deviceA.find((row) => row.id === "a")).toMatchObject({
+      title: "Note",
+      synced: true,
+    });
+    expect(deviceA.find((row) => row.id === "b")).toMatchObject({
+      title: "Note 2",
+      synced: false,
+    });
   });
 });
 
 describe("guest id collision", () => {
-  it("saves a different body under a new id and skips the same body", () => {
+  it("saves a different body or different language under a new id and skips an identical body+language", () => {
     const taken = new Set(["a"]);
-    const ids = ["new-1"];
-    const different = decideGuestRow(
-      { id: "a", content: "guest" },
-      { id: "a", content: "account" },
+    const ids = ["new-1", "new-2"];
+    const base = {
+      id: "a",
+      language: "la",
+      languageLabel: "Latin",
+      content: "rosa",
+    };
+
+    const differentContent = decideGuestRow(
+      { ...base, content: "regina" },
+      base,
       sameTextBody,
       taken,
-      () => ids.shift() ?? "new-2",
+      () => ids.shift() ?? "fallback",
     );
-    expect(different).toEqual({
+    expect(differentContent).toEqual({
       action: "reassign",
-      row: { id: "new-1", content: "guest" },
+      row: { ...base, id: "new-1", content: "regina" },
+    });
+
+    const differentLanguage = decideGuestRow(
+      { ...base, language: "it", languageLabel: "Italian" },
+      base,
+      sameTextBody,
+      taken,
+      () => ids.shift() ?? "fallback",
+    );
+    expect(differentLanguage).toEqual({
+      action: "reassign",
+      row: { ...base, id: "new-2", language: "it", languageLabel: "Italian" },
     });
 
     const same = decideGuestRow(
-      { id: "a", content: "account" },
-      { id: "a", content: "account" },
+      { ...base },
+      base,
       sameTextBody,
       taken,
       () => "unused",
@@ -130,60 +245,21 @@ describe("tombstones in one push", () => {
     expect(
       tombstoneIdsForPush({
         deletions: [{ id: "del" }],
-        texts: [{ id: "text" }, { id: "x".repeat(65) }, { id: "bad id" }, { id: "é" }],
-        lookups: [{ id: "text" }],
+        texts: [
+          { id: "text" },
+          { id: "x".repeat(65) },
+          { id: "bad id" },
+          { id: "é" },
+        ],
+        lookups: [{ id: "look" }],
         contexts: [{ id: "" }],
-        lookupUpdates: [{ id: "look" }],
-        titleUpdates: [{ id: "title" }],
-        textReplacements: [{ oldId: "old-text", text: { id: "new-text" } }],
       }),
-    ).toEqual(["del", "text", "look", "title", "old-text", "new-text"]);
+    ).toEqual(["del", "text", "look"]);
   });
 });
 
-describe("delete one row", () => {
-  it("rejects a missing or overlong id and a kind that is not text or lookup", () => {
-    expect(syncDeleteRequest("text", null)).toEqual({
-      ok: false,
-      status: 400,
-      error: "Missing id",
-    });
-    expect(syncDeleteRequest("text", "x".repeat(65))).toEqual({
-      ok: false,
-      status: 400,
-      error: "Missing id",
-    });
-    expect(syncDeleteRequest("context", "ok-id")).toEqual({
-      ok: false,
-      status: 400,
-      error: "Invalid kind",
-    });
-    expect(syncDeleteRequest(null, "ok-id")).toEqual({
-      ok: true,
-      kind: "text",
-      id: "ok-id",
-    });
-    expect(syncDeleteRequest("text", "bad id").ok).toBe(false);
-  });
-});
-
-describe("insert agrees with the stored body", () => {
-  it("ignores a title difference and rejects different content", () => {
-    expect(
-      sameTextInsert(
-        { language: "la", languageLabel: "Latin", content: "rex" },
-        { language: "la", languageLabel: "Latin", content: "rex" },
-      ),
-    ).toBe(true);
-    expect(
-      sameTextInsert(
-        { language: "la", languageLabel: "Latin", content: "rex" },
-        { language: "la", languageLabel: "Latin", content: "regina" },
-      ),
-    ).toBe(false);
-  });
-
-  it("treats a missing chain as empty", () => {
+describe("lookup comparison and export parsing", () => {
+  it("treats a missing chain as empty in sameLookupBody", () => {
     const body = {
       language: "la",
       edition: "en",
@@ -192,9 +268,43 @@ describe("insert agrees with the stored body", () => {
       lemma: "rex",
       status: "found",
     };
-    expect(sameLookupInsert(body, { ...body, chain: [] })).toBe(true);
-    expect(sameLookupInsert({ ...body, chain: ["rex"] }, { ...body, chain: ["regina"] })).toBe(
-      false,
-    );
+    expect(sameLookupBody(body, { ...body, chain: [] })).toBe(true);
+    expect(
+      sameLookupBody({ ...body, chain: ["rex"] }, { ...body, chain: ["regina"] }),
+    ).toBe(false);
+  });
+
+  it("normalizes imported contexts to deterministic ids and deduplicates triples", () => {
+    const parsed = parseExportPayload({
+      version: 1,
+      texts: [],
+      lookups: [],
+      contexts: [
+        {
+          id: "legacy-uuid-1",
+          language: "la",
+          lemma: "rosa",
+          sentence: "Rosa est.",
+          created_at: 20,
+        },
+        {
+          id: "legacy-uuid-2",
+          language: "la",
+          lemma: "rosa",
+          sentence: "Rosa est.",
+          created_at: 10,
+        },
+      ],
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.contexts).toHaveLength(1);
+    expect(parsed.value.contexts[0]).toMatchObject({
+      id: contextId("la", "rosa", "Rosa est."),
+      created_at: 10,
+    });
+    expect(parsed.value.skipped).toEqual([
+      { kind: "context", id: "legacy-uuid-1", reason: "duplicate sentence" },
+    ]);
   });
 });

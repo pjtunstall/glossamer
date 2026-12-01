@@ -19,16 +19,18 @@ export type SyncPreferencePush = {
 
 export type PreferencePushStatus = "updated" | "unchanged" | "rejected";
 
-export type SyncTextPayload = {
+export type SyncPullTextPayload = {
   id: string;
   title: string;
   language: string;
   languageLabel: string;
   content: string;
   createdAt: string;
+  updatedAt: string;
+  rev: number;
 };
 
-export type SyncLookupPayload = {
+export type SyncPullLookupPayload = {
   id: string;
   language: string;
   edition: string;
@@ -37,83 +39,90 @@ export type SyncLookupPayload = {
   lemma: string | null;
   status: "found" | "not_found";
   lookedUpAt: string;
-  /** Page titles shown, oldest rows omit this. */
+  /** Page titles shown; oldest rows omit this. */
   chain?: string[];
+  rev: number;
 };
 
-/** A stored miss that is now a hit. Other lookup fields are not updated. */
-export type SyncLookupUpdate = {
-  id: string;
-  lemma: string | null;
-  chain: string[];
-};
-
-export type SyncContextPayload = {
+export type SyncPullContextPayload = {
   id: string;
   language: string;
   lemma: string;
   sentence: string;
   createdAt: string;
+  rev: number;
 };
 
-export type SyncDeletionPayload = {
+export type SyncPullDeletionPayload = {
+  kind: "text" | "lookup" | "context";
+  id: string;
+  deletedAt: string;
+  rev: number;
+};
+
+export type SyncPullResponse = {
+  accountEpoch: number;
+  preferences: SyncPreferencesPayload | null;
+  texts: SyncPullTextPayload[];
+  lookups: SyncPullLookupPayload[];
+  contexts: SyncPullContextPayload[];
+  deletions: SyncPullDeletionPayload[];
+  /** Highest `rev` covered by this slice. Pass as `since` on the next pull. */
+  cursor: number;
+  /** True when all server changes through `cursor` have been returned. */
+  done: boolean;
+};
+
+export type SyncTextPush = {
+  id: string;
+  title: string;
+  language: string;
+  languageLabel: string;
+  content: string;
+  createdAt: string;
+  updatedAt?: string;
+  /** Server `rev` this local edit was based on (`0` when never synced). */
+  baseRev?: number;
+};
+
+export type SyncLookupPush = {
+  id: string;
+  language: string;
+  edition: string;
+  surface: string;
+  sentence: string;
+  lemma: string | null;
+  status: "found" | "not_found";
+  lookedUpAt: string;
+  chain?: string[];
+  baseRev?: number;
+};
+
+export type SyncContextPush = {
+  id: string;
+  language: string;
+  lemma: string;
+  sentence: string;
+  createdAt: string;
+  baseRev?: number;
+};
+
+export type SyncDeletionPush = {
   kind: "text" | "lookup" | "context";
   id: string;
   deletedAt: string;
 };
 
-export type SyncTitleUpdate = {
-  id: string;
-  title: string;
-};
-
-/** Delete `oldId` and insert `text` in one server transaction. */
-export type SyncTextReplacement = {
-  oldId: string;
-  text: SyncTextPayload;
-};
-
-export type SyncIdPage = {
-  done: boolean;
-  /** Last id on this page. The next request asks for ids after it. */
-  next: string | null;
-};
-
-export type SyncDeletionPage = {
-  done: boolean;
-  next: { kind: "text" | "lookup" | "context"; id: string } | null;
-};
-
-export type SyncPullResponse = {
-  preferences: SyncPreferencesPayload | null;
-  texts: SyncTextPayload[];
-  lookups: SyncLookupPayload[];
-  contexts: SyncContextPayload[];
-  deletions: SyncDeletionPayload[];
-  /** Each kind is finished only when `done` is true. Omitted ids are not deletes. */
-  page: {
-    texts: SyncIdPage;
-    lookups: SyncIdPage;
-    contexts: SyncIdPage;
-    deletions: SyncDeletionPage;
-  };
-};
-
 export type SyncPushRequest = {
+  /** Generation epoch the client last pulled; mismatched epochs abort before writing. */
+  accountEpoch?: number;
+  /** Client's `lastPulledRev`; lets server report whether `cursor` can advance directly. */
+  cursor?: number;
   preferences?: SyncPreferencePush;
-  texts?: SyncTextPayload[];
-  lookups?: SyncLookupPayload[];
-  contexts?: SyncContextPayload[];
-  deletions?: SyncDeletionPayload[];
-  /** Title only. Content is not updated. */
-  titleUpdates?: SyncTitleUpdate[];
-  /** `not_found` → `found` for an id the server already has. */
-  lookupUpdates?: SyncLookupUpdate[];
-  /**
-   * Synced body/language edit. The old id is tombstoned and the new text is
-   * inserted in one transaction.
-   */
-  textReplacements?: SyncTextReplacement[];
+  texts?: SyncTextPush[];
+  lookups?: SyncLookupPush[];
+  contexts?: SyncContextPush[];
+  deletions?: SyncDeletionPush[];
 };
 
 export type SyncRejection = {
@@ -123,34 +132,44 @@ export type SyncRejection = {
   message: string;
 };
 
+export type SyncAcceptedItem = {
+  id: string;
+  rev: number;
+};
+
+export type SyncForkedText = {
+  oldId: string;
+  /** Current server row at `oldId`, or null if `oldId` was deleted on the server. */
+  canonical: SyncPullTextPayload | null;
+  /** Newly minted passage preserving this device's concurrent offline edit. */
+  forked: SyncPullTextPayload;
+};
+
 export type SyncPushResponse = {
+  accountEpoch: number;
+  /** True when `request.accountEpoch` did not match the server's `account_epoch`. */
+  epochMismatch?: boolean;
   preferences: SyncPreferencesPayload | null;
   preferencesStatus: PreferencePushStatus;
   accepted: {
-    texts: string[];
-    lookups: string[];
-    contexts: string[];
-    deletions: { kind: "text" | "lookup" | "context"; id: string }[];
-    titleUpdates: string[];
-    lookupUpdates: string[];
+    texts: SyncAcceptedItem[];
+    lookups: SyncAcceptedItem[];
+    contexts: SyncAcceptedItem[];
+    deletions: { kind: "text" | "lookup" | "context"; id: string; rev: number }[];
   };
-  /**
-   * Creates the server refused because a tombstone already exists.
-   * The client drops the local row.
-   */
+  /** Unedited creates refused because a tombstone already exists on the server. */
   suppressed: {
     texts: string[];
     lookups: string[];
     contexts: string[];
   };
-  /**
-   * A context whose sentence was already stored under another id.
-   * The client drops `droppedId` and keeps `canonicalId`.
-   */
-  settled: {
-    contexts: { droppedId: string; canonicalId: string }[];
-  };
+  /** Offline passage edits preserved under a fresh id because `oldId` moved on the server. */
+  forked: SyncForkedText[];
   /** Items that could not be stored (limits / validation). */
   rejected: SyncRejection[];
+  /** Server's `last_rev` after this batch. */
+  cursor: number;
+  /** True when no other device wrote between the client's `cursor` and this batch. */
+  canAdvanceCursor: boolean;
   syncedAt: string;
 };

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Glossamer API
-  version: 0.1.0
+  version: 0.2.0
   description: |
     HTTP API for Glossamer, a reading app that looks up English Wiktionary
     definitions and, when the user is signed in, stores texts, lookups, and
@@ -13,15 +13,17 @@ info:
     by the signed-in user.
 
     Every response sends `Content-Security-Policy: frame-ancestors 'none'`,
-    `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and
-    `Referrer-Policy: no-referrer`. Production responses also send
+    `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+    `Referrer-Policy: no-referrer`, and
+    `Permissions-Policy: camera=(), microphone=(), geolocation=()`.
+    Production responses also send
     `Strict-Transport-Security: max-age=63072000; includeSubDomains`.
 
     Length limits count Unicode code points. A session is the Better Auth
     cookie (`better-auth.session_token`, or
     `__Secure-better-auth.session_token` in production). State-changing
-    requests are same-origin and send that cookie. This app does not add a
-    separate CSRF token.
+    requests check same-origin when `Origin` is present and send that
+    cookie. This app does not add a separate CSRF token.
 
     `/api/auth/*` is Better Auth. Email and password sign-in is not
     configured. GitHub and Google are registered only when that provider's
@@ -35,9 +37,9 @@ tags:
   - name: Dictionary
     description: Public proxies of the English Wiktionary edition (`en`).
   - name: Sync
-    description: Account storage for the signed-in user. One page per pull; one batch per push.
+    description: Revision-based account sync for the signed-in user. One delta slice per pull; one batch per push.
   - name: Account
-    description: Account data that is not the auth user.
+    description: Whole-account clear and import operations for the signed-in user.
   - name: Auth
     description: Better Auth session, OAuth, and account deletion.
 
@@ -314,38 +316,27 @@ paths:
     get:
       tags: [Sync]
       operationId: pullSync
-      summary: Pull one page of account data
+      summary: Pull one delta slice of account changes
       description: |
-        Returns this user's preferences and one page of texts, lookups,
-        contexts, and tombstones. Each kind is ordered by id (tombstones by
-        kind, then id) and capped at 500 rows. Ask again with the `next`
-        cursor until `page.<kind>.done` is true. A kind left off a page is
-        not a deletion. Tombstones are the deletions.
+        Returns this user's `accountEpoch`, `preferences`, and one delta
+        slice of texts, lookups, contexts, and tombstones whose monotonic
+        revision (`rev`) is strictly greater than `since`.
 
-        Pass `textsDone=1` (and the same for `lookups`, `contexts`,
-        `deletions`) to skip a kind that is already finished. That kind
-        comes back empty with `done: true`.
-
-        `deletionsAfterKind` is applied only when it is `text`, `lookup`,
-        or `context` and `deletionsAfterId` is non-empty. Otherwise the
-        tombstone page starts at the beginning.
+        Across all four tables combined, the lowest ~500 changed items by
+        `rev` are returned, along with `cursor` (the new high-water `rev`)
+        and `done`. When `done` is false, ask again with `since=<cursor>`.
+        When `accountEpoch` differs from the client's stored epoch (after
+        Clear Account Data or a signed-in Import on another device), the
+        client drops its clean synced rows and pulls from `since=0`.
 
         `Cache-Control` is `private, no-store`.
       security:
         - sessionCookie: []
       parameters:
-        - $ref: "#/components/parameters/textsAfter"
-        - $ref: "#/components/parameters/lookupsAfter"
-        - $ref: "#/components/parameters/contextsAfter"
-        - $ref: "#/components/parameters/deletionsAfterKind"
-        - $ref: "#/components/parameters/deletionsAfterId"
-        - $ref: "#/components/parameters/textsDone"
-        - $ref: "#/components/parameters/lookupsDone"
-        - $ref: "#/components/parameters/contextsDone"
-        - $ref: "#/components/parameters/deletionsDone"
+        - $ref: "#/components/parameters/since"
       responses:
         "200":
-          description: One page. Preferences are the full row, or null when this user has none.
+          description: One delta slice. Preferences are the full row, or null when this user has none.
           headers:
             Cache-Control:
               schema:
@@ -357,46 +348,49 @@ paths:
                 $ref: "#/components/schemas/SyncPull"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/SyncRateLimited"
     post:
       tags: [Sync]
       operationId: pushSync
       summary: Push a batch of account changes
       description: |
-        Upserts preferences when the client's `updatedAt` is not older than
-        the server row. Inserts texts, lookups, and contexts. Applies
-        deletions, title edits, and lookup upgrades from `not_found` to
-        `found`.
+        Locks this user's `account_sync` row (`FOR UPDATE`) and assigns
+        contiguous monotonic `rev` values to accepted mutations.
 
-        Each array is read only up to 500 items. Further items are ignored.
-        A row that fails validation or a quota is listed in `rejected` and
-        the rest of the batch is still applied. The response is `200` unless
-        the body is not JSON or there is no session.
+        If `accountEpoch` is provided and does not match the server's
+        `account_epoch`, nothing is written and the response returns
+        `{ epochMismatch: true, accountEpoch }` so the client resets and
+        pulls the new epoch first.
 
-        Preferences: a missing server row is inserted. A client `updatedAt`
-        that is missing, unparseable, or older than the server row is
-        rejected (`preferencesStatus: rejected`) and the server row is
-        returned. On accept, `updatedAt` becomes this request's server time.
-        Omitted preferences leave the row unchanged. Missing preference
-        fields are coerced: language `?`, highlighting `false`.
+        Each array (`texts`, `lookups`, `contexts`, `deletions`) is read up
+        to 500 items; further items are ignored. A row that fails validation
+        or a quota rolls back its own savepoint and is listed in `rejected`
+        while the rest of the batch still commits.
 
-        Texts, lookups, and contexts are inserted with
-        `ON CONFLICT DO NOTHING`. An id that already exists is accepted and
-        not overwritten. An id that already has a tombstone is suppressed;
-        the client should drop that local row. A context whose sentence is
-        already stored under another id is settled: drop `droppedId` and
-        keep `canonicalId`.
+        - **Texts:** New ids insert at `nextRev()`. Existing ids update in
+          place at `nextRev()` when `baseRev === stored.rev` or when only
+          `title` changed while `(language, languageLabel, content)` match.
+          When `baseRev !== stored.rev` (or `baseRev > 0` against a
+          tombstone) and body or language changed, the server preserves
+          `stored` and inserts the incoming edit under a new UUID (`forked`).
+          Unedited creates (`baseRev === 0`) against a tombstone are listed
+          in `suppressed`.
+        - **Lookups:** Tombstoned ids are suppressed. New ids insert at
+          `nextRev()`. A stored `not_found` lookup pushed as `found` updates
+          in place at `nextRev()`. Other existing ids are accepted at
+          `stored.rev`.
+        - **Contexts:** Deterministic ids (`ctx_<base64url-sha256>`). If
+          tombstoned with `deleted_at > createdAt`, suppressed; if
+          `createdAt >= deleted_at`, the tombstone is cleared and the
+          context is inserted at `nextRev()`.
+        - **Preferences:** Upserted when `updatedAt` is not older than the
+          stored server row.
 
-        Over-long titles, language codes, labels, surfaces, lemmas,
-        sentences, editions, and chain entries are truncated to the schema
-        maxima. Content over 20,000 code points is rejected. Empty required
-        fields are rejected. Title updates and lookup updates with an
-        invalid id are skipped and do not appear in `rejected`.
-
-        Per user: about 20 MB of texts (estimated as the sum of title,
-        language, label, and content code points, times 2), 10,000 lookups,
-        and 10,000 contexts. A new row past a cap is rejected. Older rows
-        stay. Tombstones are capped at 30,000; a further delete drops the
-        oldest tombstone.
+        When `canAdvanceCursor` is true (`cursor === revBefore`), no other
+        client committed between this client's pull cursor and this push, so
+        the client can advance `lastPulledRev` directly to the returned
+        `cursor`.
 
         `Cache-Control` is `private, no-store`.
       security:
@@ -409,7 +403,7 @@ paths:
               $ref: "#/components/schemas/SyncPush"
       responses:
         "200":
-          description: The batch was processed. Inspect `rejected`, `suppressed`, and `settled`.
+          description: The batch was processed, or `epochMismatch` asked the client to pull first.
           headers:
             Cache-Control:
               schema:
@@ -418,14 +412,16 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SyncPushResult"
+                oneOf:
+                  - $ref: "#/components/schemas/SyncPushResult"
+                  - $ref: "#/components/schemas/SyncEpochMismatch"
         "400":
           description: The body is not JSON.
           headers:
             Cache-Control:
               schema:
                 type: string
-                const: private, no-store
+                const: no-store
           content:
             application/json:
               schema:
@@ -434,42 +430,32 @@ paths:
                 error: Invalid JSON
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenOrigin"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/SyncRateLimited"
+
+  /api/account/data:
     delete:
-      tags: [Sync]
-      operationId: deleteSyncRow
-      summary: Delete one text or lookup
+      tags: [Account]
+      operationId: deleteAccountData
+      summary: Delete this user's app data
       description: |
-        Deletes one text or one lookup for this user and writes a tombstone.
-        `kind` defaults to `text` when it is omitted or blank. `context` is
-        not accepted here; context deletions go through `POST /api/sync`.
+        Increments `account_epoch` on `account_sync` and deletes this user's
+        preferences, texts, lookups, contexts, and tombstones in one
+        transaction. Other signed-in devices detect the new `accountEpoch`
+        on their next sync and clear their previously synced copies. Does
+        not delete the Better Auth user; the session stays.
 
-        A missing, blank, or over-long id is `400` and writes nothing. A
-        kind other than `text` or `lookup` is `400` and writes nothing.
-        Deleting an id that is already gone still records the tombstone.
-
+        Requires a fresh session (`SESSION_FRESH_AGE_SECONDS`, 10 minutes).
         `Cache-Control` is `private, no-store`.
       security:
         - sessionCookie: []
-      parameters:
-        - name: kind
-          in: query
-          required: false
-          description: "`text` (default) or `lookup`."
-          schema:
-            type: string
-            enum: [text, lookup]
-            default: text
-        - name: id
-          in: query
-          required: true
-          description: Client-generated row id. Trimmed. 1 to 64 code points.
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 64
       responses:
         "200":
-          description: The row was deleted, or was already absent, and the tombstone was stored.
+          description: App rows for this user were deleted and `accountEpoch` was incremented.
           headers:
             Cache-Control:
               schema:
@@ -478,9 +464,11 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Ok"
-        "400":
-          description: The id is missing or too long, or `kind` is not `text` or `lookup`.
+                $ref: "#/components/schemas/AccountClearResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Cross-origin request, or session is older than 10 minutes.
           headers:
             Cache-Control:
               schema:
@@ -490,31 +478,37 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-              examples:
-                id:
-                  value:
-                    error: Missing id
-                kind:
-                  value:
-                    error: Invalid kind
-        "401":
-          $ref: "#/components/responses/Unauthorized"
 
-  /api/account/data:
-    delete:
+  /api/account/import:
+    post:
       tags: [Account]
-      operationId: deleteAccountData
-      summary: Delete this user's app data
+      operationId: importAccountData
+      summary: Replace this user's account data from an export file
       description: |
-        Deletes this user's preferences, texts, lookups, contexts, and
-        tombstones. Does not delete the Better Auth user. The session stays.
+        Validates a version 1 Glossamer export payload against all per-field,
+        row-cap, and 20 MB text-quota limits before touching stored data. In
+        one Postgres transaction, locks `account_sync`, increments
+        `account_epoch`, deletes existing texts, lookups, contexts, and
+        tombstones (plus preferences when omitted from the file), inserts
+        the imported rows with fresh contiguous `rev` values, and upserts
+        preferences when present.
+
+        Other signed-in devices detect the new `accountEpoch` on their next
+        sync, clear their previously synced rows, and pull the imported
+        snapshot from `since=0`.
 
         `Cache-Control` is `private, no-store`.
       security:
         - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccountImportRequest"
       responses:
         "200":
-          description: App rows for this user were deleted.
+          description: The account was atomically replaced with the imported file.
           headers:
             Cache-Control:
               schema:
@@ -523,9 +517,26 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Ok"
+                $ref: "#/components/schemas/AccountImportResult"
+        "400":
+          description: Invalid JSON, unsupported export version, or a cap/quota limit was exceeded.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportError"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/ForbiddenOrigin"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/SyncRateLimited"
 
   /api/auth/sign-in/social:
     post:
@@ -723,9 +734,9 @@ paths:
       operationId: deleteUser
       summary: Delete the auth user
       description: |
-        Deletes the Better Auth user. Preferences, texts, lookups, contexts,
-        and tombstones cascade with the user. This app enables deletion and
-        does not send a verification email.
+        Deletes the Better Auth user. Account sync state, preferences, texts,
+        lookups, contexts, and tombstones cascade with the user. This app
+        enables deletion and does not send a verification email.
 
         There is no password account. The call succeeds only while the
         session is younger than 10 minutes (`SESSION_FRESH_AGE_SECONDS`).
@@ -833,69 +844,17 @@ components:
         `__Secure-better-auth.session_token`.
 
   parameters:
-    textsAfter:
-      name: textsAfter
+    since:
+      name: since
       in: query
-      description: Return text ids strictly after this id.
+      required: false
+      description: |
+        Return changes with `rev > since`. Non-negative safe integer;
+        omitted or invalid values default to `0`.
       schema:
-        type: string
-        maxLength: 64
-    lookupsAfter:
-      name: lookupsAfter
-      in: query
-      description: Return lookup ids strictly after this id.
-      schema:
-        type: string
-        maxLength: 64
-    contextsAfter:
-      name: contextsAfter
-      in: query
-      description: Return context ids strictly after this id.
-      schema:
-        type: string
-        maxLength: 64
-    deletionsAfterKind:
-      name: deletionsAfterKind
-      in: query
-      description: Tombstone cursor kind. Applied only with `deletionsAfterId`.
-      schema:
-        type: string
-        enum: [text, lookup, context]
-    deletionsAfterId:
-      name: deletionsAfterId
-      in: query
-      description: Tombstone cursor id. Applied only with a valid `deletionsAfterKind`.
-      schema:
-        type: string
-        maxLength: 64
-    textsDone:
-      name: textsDone
-      in: query
-      description: "`1` skips texts and marks that page done."
-      schema:
-        type: string
-        const: "1"
-    lookupsDone:
-      name: lookupsDone
-      in: query
-      description: "`1` skips lookups and marks that page done."
-      schema:
-        type: string
-        const: "1"
-    contextsDone:
-      name: contextsDone
-      in: query
-      description: "`1` skips contexts and marks that page done."
-      schema:
-        type: string
-        const: "1"
-    deletionsDone:
-      name: deletionsDone
-      in: query
-      description: "`1` skips tombstones and marks that page done."
-      schema:
-        type: string
-        const: "1"
+        type: integer
+        minimum: 0
+        default: 0
 
   responses:
     Unauthorized:
@@ -912,6 +871,44 @@ components:
           example:
             error: Unauthorized
 
+    ForbiddenOrigin:
+      description: The `Origin` header was present and did not match this origin or `BETTER_AUTH_URL`.
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: private, no-store
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: Forbidden
+
+    PayloadTooLarge:
+      description: Request body exceeded `SYNC_MAX_BODY_BYTES` (48 MiB).
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: private, no-store
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+    SyncRateLimited:
+      description: Per-user sync inbound rate limit exceeded on this isolate.
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: private, no-store
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
   schemas:
     Error:
       type: object
@@ -919,6 +916,16 @@ components:
       required: [error]
       properties:
         error:
+          type: string
+
+    ImportError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+        code:
           type: string
 
     AuthError:
@@ -930,14 +937,20 @@ components:
         code:
           type: string
 
-    Ok:
+    AccountClearResult:
       type: object
       additionalProperties: false
-      required: [ok]
+      required: [ok, accountEpoch, cursor]
       properties:
         ok:
           type: boolean
           const: true
+        accountEpoch:
+          type: integer
+          minimum: 1
+        cursor:
+          type: integer
+          minimum: 0
 
     TrimmedWord:
       type: object
@@ -1092,7 +1105,13 @@ components:
       type: string
       minLength: 1
       maxLength: 64
-      description: Client-generated id. UUIDs are 36 characters.
+      pattern: "^[A-Za-z0-9_-]+$"
+      description: Client-generated or deterministic id (`[A-Za-z0-9_-]`, 1–64 chars).
+
+    Revision:
+      type: integer
+      minimum: 0
+      description: Per-user monotonic revision watermark.
 
     SyncPreferences:
       type: object
@@ -1134,9 +1153,39 @@ components:
           format: date-time
           description: |
             Server `updatedAt` this edit was based on. Null, or a time older
-            than the stored row, rejects the push.
+            than the stored row, rejects the push when a server row already exists.
 
     SyncText:
+      type: object
+      additionalProperties: false
+      required: [id, title, language, languageLabel, content, createdAt, updatedAt, rev]
+      properties:
+        id:
+          $ref: "#/components/schemas/RowId"
+        title:
+          type: string
+          minLength: 1
+          maxLength: 48
+        language:
+          type: string
+          minLength: 1
+          maxLength: 32
+        languageLabel:
+          type: string
+          maxLength: 120
+        content:
+          type: string
+          maxLength: 20000
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        rev:
+          $ref: "#/components/schemas/Revision"
+
+    SyncTextPush:
       type: object
       additionalProperties: false
       required: [id, title, language, languageLabel, content, createdAt]
@@ -1163,8 +1212,53 @@ components:
         createdAt:
           type: string
           format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        baseRev:
+          $ref: "#/components/schemas/Revision"
 
     SyncLookup:
+      type: object
+      additionalProperties: false
+      required: [id, language, surface, status, lookedUpAt, rev]
+      properties:
+        id:
+          $ref: "#/components/schemas/RowId"
+        language:
+          type: string
+          minLength: 1
+          maxLength: 32
+        edition:
+          type: string
+          maxLength: 16
+          default: en
+        surface:
+          type: string
+          minLength: 1
+          maxLength: 500
+        sentence:
+          type: string
+          maxLength: 600
+        lemma:
+          type: ["string", "null"]
+          maxLength: 500
+        status:
+          type: string
+          enum: [found, not_found]
+        lookedUpAt:
+          type: string
+          format: date-time
+        chain:
+          type: array
+          maxItems: 12
+          items:
+            type: string
+            maxLength: 500
+        rev:
+          $ref: "#/components/schemas/Revision"
+
+    SyncLookupPush:
       type: object
       additionalProperties: false
       required: [id, language, surface, status, lookedUpAt]
@@ -1179,7 +1273,6 @@ components:
           type: string
           maxLength: 16
           default: en
-          description: Omitted or empty becomes `en`.
         surface:
           type: string
           minLength: 1
@@ -1187,11 +1280,9 @@ components:
         sentence:
           type: string
           maxLength: 600
-          description: Omitted becomes empty. Longer values are truncated.
         lemma:
           type: ["string", "null"]
           maxLength: 500
-          description: Empty becomes null. Longer values are truncated.
         status:
           type: string
           enum: [found, not_found]
@@ -1201,35 +1292,38 @@ components:
         chain:
           type: array
           maxItems: 12
-          description: |
-            Page titles shown, oldest first. On pull, omitted when empty.
-            Non-strings are dropped. Entries are truncated to 500 code points.
           items:
             type: string
             maxLength: 500
+        baseRev:
+          $ref: "#/components/schemas/Revision"
 
-    SyncLookupUpdate:
+    SyncContext:
       type: object
       additionalProperties: false
-      required: [id, lemma, chain]
-      description: |
-        Upgrades a stored `not_found` lookup to `found`. Other lookup fields
-        are left as they are. An id that is already `found` is accepted. A
-        missing id is not accepted and not rejected.
+      required: [id, language, lemma, sentence, createdAt, rev]
       properties:
         id:
           $ref: "#/components/schemas/RowId"
+        language:
+          type: string
+          minLength: 1
+          maxLength: 32
         lemma:
-          type: ["string", "null"]
+          type: string
+          minLength: 1
           maxLength: 500
-        chain:
-          type: array
-          maxItems: 12
-          items:
-            type: string
-            maxLength: 500
+        sentence:
+          type: string
+          minLength: 1
+          maxLength: 300
+        createdAt:
+          type: string
+          format: date-time
+        rev:
+          $ref: "#/components/schemas/Revision"
 
-    SyncContext:
+    SyncContextPush:
       type: object
       additionalProperties: false
       required: [id, language, lemma, sentence, createdAt]
@@ -1251,8 +1345,26 @@ components:
         createdAt:
           type: string
           format: date-time
+        baseRev:
+          $ref: "#/components/schemas/Revision"
 
     SyncDeletion:
+      type: object
+      additionalProperties: false
+      required: [kind, id, deletedAt, rev]
+      properties:
+        kind:
+          type: string
+          enum: [text, lookup, context]
+        id:
+          $ref: "#/components/schemas/RowId"
+        deletedAt:
+          type: string
+          format: date-time
+        rev:
+          $ref: "#/components/schemas/Revision"
+
+    SyncDeletionPush:
       type: object
       additionalProperties: false
       required: [kind, id, deletedAt]
@@ -1267,93 +1379,46 @@ components:
           format: date-time
           description: Unparseable values are stored as this request's server time.
 
-    SyncTitleUpdate:
-      type: object
-      additionalProperties: false
-      required: [id, title]
-      description: Title only. Content is not updated. An empty title after trim is skipped.
-      properties:
-        id:
-          $ref: "#/components/schemas/RowId"
-        title:
-          type: string
-          minLength: 1
-          maxLength: 48
-
-    SyncIdPage:
-      type: object
-      additionalProperties: false
-      required: [done, next]
-      properties:
-        done:
-          type: boolean
-          description: True when this page held fewer than 500 rows, or the client skipped this kind.
-        next:
-          type: ["string", "null"]
-          description: Last id on this page. The next request passes it as the `*After` cursor. Null when `done` is true.
-
-    SyncDeletionPage:
-      type: object
-      additionalProperties: false
-      required: [done, next]
-      properties:
-        done:
-          type: boolean
-        next:
-          oneOf:
-            - type: "null"
-            - type: object
-              additionalProperties: false
-              required: [kind, id]
-              properties:
-                kind:
-                  type: string
-                  enum: [text, lookup, context]
-                id:
-                  type: string
-
     SyncPull:
       type: object
       additionalProperties: false
-      required: [preferences, texts, lookups, contexts, deletions, page]
+      required:
+        - accountEpoch
+        - preferences
+        - texts
+        - lookups
+        - contexts
+        - deletions
+        - cursor
+        - done
       properties:
+        accountEpoch:
+          type: integer
+          minimum: 1
         preferences:
           oneOf:
             - $ref: "#/components/schemas/SyncPreferences"
             - type: "null"
         texts:
           type: array
-          maxItems: 500
           items:
             $ref: "#/components/schemas/SyncText"
         lookups:
           type: array
-          maxItems: 500
           items:
             $ref: "#/components/schemas/SyncLookup"
         contexts:
           type: array
-          maxItems: 500
           items:
             $ref: "#/components/schemas/SyncContext"
         deletions:
           type: array
-          maxItems: 500
           items:
             $ref: "#/components/schemas/SyncDeletion"
-        page:
-          type: object
-          additionalProperties: false
-          required: [texts, lookups, contexts, deletions]
-          properties:
-            texts:
-              $ref: "#/components/schemas/SyncIdPage"
-            lookups:
-              $ref: "#/components/schemas/SyncIdPage"
-            contexts:
-              $ref: "#/components/schemas/SyncIdPage"
-            deletions:
-              $ref: "#/components/schemas/SyncDeletionPage"
+        cursor:
+          $ref: "#/components/schemas/Revision"
+        done:
+          type: boolean
 
     SyncPush:
       type: object
@@ -1361,41 +1426,72 @@ components:
         Every field is optional. Each array is applied only up to 500 items.
         Unknown fields are ignored.
       properties:
+        accountEpoch:
+          type: integer
+          minimum: 1
+        cursor:
+          $ref: "#/components/schemas/Revision"
         preferences:
           $ref: "#/components/schemas/SyncPreferencePush"
         texts:
           type: array
           maxItems: 500
           items:
-            $ref: "#/components/schemas/SyncText"
+            $ref: "#/components/schemas/SyncTextPush"
         lookups:
           type: array
           maxItems: 500
           items:
-            $ref: "#/components/schemas/SyncLookup"
+            $ref: "#/components/schemas/SyncLookupPush"
         contexts:
           type: array
           maxItems: 500
           items:
-            $ref: "#/components/schemas/SyncContext"
+            $ref: "#/components/schemas/SyncContextPush"
         deletions:
           type: array
           maxItems: 500
-          description: |
-            Invalid kind or id entries are skipped. A deletion removes the
-            row and writes a tombstone.
           items:
-            $ref: "#/components/schemas/SyncDeletion"
-        titleUpdates:
-          type: array
-          maxItems: 500
-          items:
-            $ref: "#/components/schemas/SyncTitleUpdate"
-        lookupUpdates:
-          type: array
-          maxItems: 500
-          items:
-            $ref: "#/components/schemas/SyncLookupUpdate"
+            $ref: "#/components/schemas/SyncDeletionPush"
+
+    SyncAcceptedItem:
+      type: object
+      additionalProperties: false
+      required: [id, rev]
+      properties:
+        id:
+          $ref: "#/components/schemas/RowId"
+        rev:
+          $ref: "#/components/schemas/Revision"
+
+    SyncAcceptedDeletion:
+      type: object
+      additionalProperties: false
+      required: [kind, id, rev]
+      properties:
+        kind:
+          type: string
+          enum: [text, lookup, context]
+        id:
+          $ref: "#/components/schemas/RowId"
+        rev:
+          $ref: "#/components/schemas/Revision"
+
+    SyncForkedText:
+      type: object
+      additionalProperties: false
+      required: [oldId, canonical, forked]
+      properties:
+        oldId:
+          $ref: "#/components/schemas/RowId"
+        canonical:
+          oneOf:
+            - $ref: "#/components/schemas/SyncText"
+            - type: "null"
+          description: The server's stored version of `oldId`, or `null` when `oldId` was tombstoned.
+        forked:
+          $ref: "#/components/schemas/SyncText"
+          description: The incoming edit saved alongside `canonical` under a new UUID.
 
     SyncRejection:
       type: object
@@ -1407,7 +1503,6 @@ components:
           enum: [text, lookup, context]
         id:
           type: string
-          description: Empty when the request id was not a string.
         code:
           type: string
           enum:
@@ -1421,74 +1516,75 @@ components:
             - invalid_context
             - batch_too_large
             - db_constraint
-          description: |
-            `batch_too_large` is part of the client's limit codes. This
-            route does not emit it; items past 500 are ignored.
         message:
           type: string
+
+    SyncEpochMismatch:
+      type: object
+      additionalProperties: false
+      required: [epochMismatch, accountEpoch]
+      properties:
+        epochMismatch:
+          type: boolean
+          const: true
+        accountEpoch:
+          type: integer
+          minimum: 1
 
     SyncPushResult:
       type: object
       additionalProperties: false
       required:
+        - accountEpoch
         - preferences
         - preferencesStatus
         - accepted
         - suppressed
-        - settled
+        - forked
         - rejected
+        - cursor
+        - canAdvanceCursor
         - syncedAt
       properties:
+        epochMismatch:
+          type: boolean
+          const: false
+        accountEpoch:
+          type: integer
+          minimum: 1
         preferences:
           oneOf:
             - $ref: "#/components/schemas/SyncPreferences"
             - type: "null"
-          description: The stored row after this request, or null when the user has none.
         preferencesStatus:
           type: string
           enum: [updated, unchanged, rejected]
         accepted:
           type: object
           additionalProperties: false
-          required: [texts, lookups, contexts, deletions, titleUpdates, lookupUpdates]
+          required: [texts, lookups, contexts, deletions]
           properties:
             texts:
               type: array
               items:
-                type: string
+                $ref: "#/components/schemas/SyncAcceptedItem"
             lookups:
               type: array
               items:
-                type: string
+                $ref: "#/components/schemas/SyncAcceptedItem"
             contexts:
               type: array
               items:
-                type: string
+                $ref: "#/components/schemas/SyncAcceptedItem"
             deletions:
               type: array
               items:
-                type: object
-                additionalProperties: false
-                required: [kind, id]
-                properties:
-                  kind:
-                    type: string
-                    enum: [text, lookup, context]
-                  id:
-                    type: string
-            titleUpdates:
-              type: array
-              items:
-                type: string
-            lookupUpdates:
-              type: array
-              items:
-                type: string
+                $ref: "#/components/schemas/SyncAcceptedDeletion"
         suppressed:
           type: object
           additionalProperties: false
           required: [texts, lookups, contexts]
-          description: Ids the server refused because a tombstone already exists. The client drops the local row.
+          description: Ids refused because a tombstone (newer than the row, for contexts) already exists.
           properties:
             texts:
               type: array
@@ -1502,34 +1598,112 @@ components:
               type: array
               items:
                 type: string
-        settled:
-          type: object
-          additionalProperties: false
-          required: [contexts]
-          description: A context sentence already stored under another id.
-          properties:
-            contexts:
-              type: array
-              items:
-                type: object
-                additionalProperties: false
-                required: [droppedId, canonicalId]
-                properties:
-                  droppedId:
-                    type: string
-                    description: The id the client sent. Drop it.
-                  canonicalId:
-                    type: string
-                    description: The id already stored. Keep it.
+        forked:
+          type: array
+          items:
+            $ref: "#/components/schemas/SyncForkedText"
         rejected:
           type: array
-          description: Items that could not be stored. The rest of the batch still applies.
           items:
             $ref: "#/components/schemas/SyncRejection"
+        cursor:
+          $ref: "#/components/schemas/Revision"
+        canAdvanceCursor:
+          type: boolean
+          description: True when no other mutation occurred between the client's `cursor` and this push.
         syncedAt:
           type: string
           format: date-time
-          description: Server time of this request.
+
+    AccountImportRequest:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: integer
+          const: 1
+        exportedAt:
+          type: string
+          format: date-time
+        preferences:
+          type: object
+          properties:
+            language:
+              type: string
+            languageLabel:
+              type: string
+            highlighting:
+              type: boolean
+        texts:
+          type: array
+          items:
+            type: object
+        lookups:
+          type: array
+          items:
+            type: object
+        contexts:
+          type: array
+          items:
+            type: object
+
+    AccountImportResult:
+      type: object
+      additionalProperties: false
+      required:
+        - ok
+        - accountEpoch
+        - cursor
+        - syncedAt
+        - preferences
+        - revs
+        - skipped
+      properties:
+        ok:
+          type: boolean
+          const: true
+        accountEpoch:
+          type: integer
+          minimum: 1
+        cursor:
+          $ref: "#/components/schemas/Revision"
+        syncedAt:
+          type: string
+          format: date-time
+        preferences:
+          oneOf:
+            - $ref: "#/components/schemas/SyncPreferences"
+            - type: "null"
+        revs:
+          type: object
+          additionalProperties: false
+          required: [texts, lookups, contexts]
+          properties:
+            texts:
+              type: array
+              items:
+                $ref: "#/components/schemas/SyncAcceptedItem"
+            lookups:
+              type: array
+              items:
+                $ref: "#/components/schemas/SyncAcceptedItem"
+            contexts:
+              type: array
+              items:
+                $ref: "#/components/schemas/SyncAcceptedItem"
+        skipped:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind, id, reason]
+            properties:
+              kind:
+                type: string
+              id:
+                type: string
+              reason:
+                type: string
 
     SocialSignIn:
       type: object

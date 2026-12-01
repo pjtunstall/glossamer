@@ -19,7 +19,6 @@ import { textEditKind } from "@/lib/db/textEdit";
 import {
   deleteText,
   listTexts,
-  replaceText,
   saveText,
   truncateTitle,
 } from "@/lib/db/texts";
@@ -73,6 +72,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const activeIdRef = useRef<string | null>(null);
   const showFormRef = useRef(true);
   const signInPrefSnapshotRef = useRef<LocalPreferences | null>(null);
+  const lastFocusSyncAtRef = useRef(0);
 
   const initialPrefs = useMemo(() => readPreferences(), []);
 
@@ -137,9 +137,31 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
       setLoadNote("loading");
     });
     if (result.aborted || getActiveUserId() !== scope.userId) return result;
+    if (result.forkedIds && result.forkedIds.size > 0) {
+      const remapped = activeIdRef.current
+        ? result.forkedIds.get(activeIdRef.current)
+        : undefined;
+      if (remapped) {
+        activeIdRef.current = remapped;
+        setActiveId(remapped);
+      }
+    }
     announceLibraryChange(scope.userId);
     applyPreferencesToUi(readPreferences());
     await reloadTextsFromDb(scope.db, scope.userId);
+    if (getActiveUserId() === scope.userId) {
+      const rows = await listTexts(scope.db);
+      const open = rows.find((row) => row.id === activeIdRef.current);
+      const sink = remoteLibrary.current;
+      if (!open) {
+        sink?.onTextMissing();
+      } else {
+        const historyRows = await listLookupsForLanguage(scope.db, open.language);
+        if (getActiveUserId() === scope.userId) {
+          sink?.onHistory(historyRows);
+        }
+      }
+    }
     if (result.limitError && result.error) {
       note.showParkedNote(result.error);
       return result;
@@ -233,10 +255,8 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
       languageLabel: stored.languageLabel,
     });
     setTexts((current) => {
-      const without = current.filter(
-        (row) => row.id !== stored.id && row.id !== stored.replaces_id,
-      );
-      return [...without, stored];
+      const without = current.filter((row) => row.id !== stored.id);
+      return [...without, stored].sort((a, b) => a.created_at - b.created_at);
     });
     setActiveId(stored.id);
     setPageIndex(0);
@@ -290,36 +310,16 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
         return;
       }
 
-      if (kind === "replace") {
-        try {
-          const result = await replaceText(scope.db, original.id, {
-            title,
-            language: draft.draftLanguage,
-            languageLabel: draft.draftLanguageLabel,
-            content,
-          });
-          if (!result.ok) {
-            draft.setFormError(result.error.message);
-            return;
-          }
-          announceLibraryChange(scope.userId);
-          await finishSavedText(result.text, scope.userId);
-        } catch {
-          draft.setFormError("Could not save the text in this browser.");
-        }
-        return;
-      }
-
       const next: TextRow = {
         ...original,
         title,
         language: draft.draftLanguage,
         languageLabel: draft.draftLanguageLabel,
         content,
-        synced_at: kind === "title" ? original.synced_at : "",
-        title_dirty: kind === "title" && Boolean(original.synced_at),
+        updated_at: Date.now(),
+        synced_at: "",
       };
-      if (kind === "inplace" || !original.synced_at) delete next.sync_error;
+      delete next.sync_error;
       try {
         const result = await saveText(scope.db, next);
         if (!result.ok) {
@@ -334,14 +334,17 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
       return;
     }
 
+    const now = Date.now();
     const saved: TextRow = {
       id: crypto.randomUUID(),
       title,
       language: draft.draftLanguage,
       languageLabel: draft.draftLanguageLabel,
       content,
-      created_at: Date.now(),
+      created_at: now,
+      updated_at: now,
       synced_at: "",
+      base_rev: 0,
     };
 
     try {
@@ -489,11 +492,31 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   }, [sessionPending, session?.user?.id]);
 
   useEffect(() => {
+    const FOCUS_SYNC_INTERVAL_MS = 10_000;
+    function maybeSync() {
+      if (!session?.user || !syncAcceptsNewWork()) return;
+      const now = Date.now();
+      if (now - lastFocusSyncAtRef.current < FOCUS_SYNC_INTERVAL_MS) return;
+      lastFocusSyncAtRef.current = now;
+      void performSync(true);
+    }
     function onOnline() {
-      if (session?.user && syncAcceptsNewWork()) void performSync(true);
+      if (session?.user && syncAcceptsNewWork()) {
+        lastFocusSyncAtRef.current = Date.now();
+        void performSync(true);
+      }
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") maybeSync();
     }
     window.addEventListener("online", onOnline);
-    return () => window.removeEventListener("online", onOnline);
+    window.addEventListener("focus", maybeSync);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("focus", maybeSync);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.user?.id]);
 

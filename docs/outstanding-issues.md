@@ -4,7 +4,7 @@ What [description.md](description.md), [reviews/fable/progress.md](reviews/fable
 
 Priority is how soon the item is worth changing.
 
-- **High.** Critical bugs; anything that leave data in an inconsistent state; terminology or documentation so confusing that it blocks progress.
+- **High.** Critical bugs; anything that leaves data in an inconsistent state; terminology or documentation so confusing that it blocks progress.
 - **Medium.** A reader can be left with a stale library, a parked edit, a missed lookup, or a deployment that can be driven past its stated limits.
 - **Low.** A documented bound, a cache, or a choice that leaves saved texts in place.
 
@@ -12,11 +12,9 @@ Priority is how soon the item is worth changing.
 
 - [Clarify terminology](#clarify-terminology) — high
 - [Clarify documentation](#clarify-documentation) — high
-- [Two open devices meet on the next sync](#two-open-devices-meet-on-the-next-sync) — medium
-- [A text body is written once](#a-text-body-is-written-once) — medium
+- [Two open devices meet on the next sync](#two-open-devices-meet-on-the-next-sync) — low
 - [Removing a text leaves that language’s history](#removing-a-text-leaves-that-languages-history) — low
 - [The tombstone cap drops the oldest](#the-tombstone-cap-drops-the-oldest) — low
-- [Clear data leaves copies on other devices](#clear-data-leaves-copies-on-other-devices) — low
 - [The text cap is a shared estimate](#the-text-cap-is-a-shared-estimate) — low
 - [Rate limits are per isolate](#rate-limits-are-per-isolate) — medium
 - [Definitions stay in this browser](#definitions-stay-in-this-browser) — low
@@ -42,19 +40,11 @@ Overhaul documentation to make it readable.
 
 ## Two open devices meet on the next sync
 
-**Priority: medium.** An already-open device stays stale until something on that device syncs. The rows are still saved.
+**Priority: low.** There is no live WebSocket/SSE push between devices, though returning focus or visibility to an open tab triggers a throttled delta sync (at most once every 10 seconds). Two idle screens sitting open side-by-side stay as they are until one gains focus, reconnects, or performs a local action.
 
-Two devices that are both open learn about each other on the next sync. A tab in this browser reloads texts and history after a sync, import, save, deletion, or clear in another tab of the same browser.
+A tab in this browser reloads texts and history immediately after a sync, import, save, deletion, or clear in another tab of the same browser (`BroadcastChannel` / `storage` event). Across separate devices, changes arrive on load, `online`, window `focus` / `visibilitychange`, or the next local write.
 
 [description.md](description.md) (sync rules).
-
-## A text body is written once
-
-**Priority: medium.** A normal edit of a synced passage already stores a new id. The open case is a same-id conflict, which parks the row and can block sign-out.
-
-A second push does not change a text body, a lookup’s surface or sentence, or a context sentence. The same id with a different body is a conflict and stays parked. Titles do update. A stored miss can become a hit on the same history row. Editing a synced passage or its language stores a new id and tombstones the old one in one transaction. Two devices converge on tombstones and on titles. Content of an existing id is still not merged.
-
-[description.md](description.md) (sync rules, reviewer notes).
 
 ## Removing a text leaves that language’s history
 
@@ -66,21 +56,13 @@ Removing a text deletes that text and writes a tombstone. Lookup history and con
 
 ## The tombstone cap drops the oldest
 
-**Priority: low.** Resurrection needs more than 30,000 deletions and a client that still holds the old create. The one-pull race removes the row again on the next sync.
+**Priority: low.** Resurrection needs more than 30,000 deletions and a client that still holds an unedited `base_rev = 0` create for that evicted id.
 
 Past 30,000 tombstones for one user, the oldest is dropped and that id can be inserted again. The deletion just made is the one that is kept. Fable’s S9 is unchanged: the cap is the documented bound.
 
-A pull that has already passed its epoch check can still insert a row once. The tombstone stops the pull after that, and the push removes the row on the server.
+A pull slice that has already passed its client epoch check can still apply once before a concurrent local teardown; the tombstone stops later pulls and removes the row on the server.
 
 [description.md](description.md) (configuration, sync rules, reviewer notes). [reviews/fable/progress.md](reviews/fable/progress.md) (S9).
-
-## Clear data leaves copies on other devices
-
-**Priority: low.** The confirm dialog already says those copies stay. This is disclosed privacy residue, not a silent wipe.
-
-Clear data while signed in deletes this user’s app rows on the server and wipes this browser. Other devices that already downloaded those rows are not told to delete them, because the tombstones go with the wipe. The dialog says those copies stay. The progress note records that dialog as done (S8).
-
-[description.md](description.md) (account, auth lifecycle).
 
 ## The text cap is a shared estimate
 
@@ -118,9 +100,9 @@ Highlighting marks every case-insensitive match of the last clicked surface on t
 
 ## A timed-out request is not retried
 
-**Priority: medium.** Define already offers Try again. A sync page, upload, or account-data deletion that hits 30 seconds waits for the next sync, sign-out, or clear. The personal note still asks for a fitting message and a fitting retry on each resource.
+**Priority: medium.** Define already offers Try again. A pull slice, push batch, account import, or account-data deletion that hits 30 seconds waits for the next sync, focus, sign-out, or clear. The personal note still asks for a fitting message and a fitting retry on each resource.
 
-A define request that hits its 20 second deadline fails once, shows the error and Try again, and does not call Wiktapi again until the user retries. A sync page, sync upload, or account-data deletion that hits its 30 second deadline is not sent again until the next sync, sign-out, or clear. The Wiktapi token bucket may wait up to 5 seconds from the call, then return 429. That wait is one delay.
+A define request that hits its 20 second deadline fails once, shows the error and Try again, and does not call Wiktapi again until the user retries. A pull slice, push batch, account import, or account-data deletion that hits its 30 second deadline is not sent again until the next sync, sign-out, or clear. The Wiktapi token bucket may wait up to 5 seconds from the call, then return 429. That wait is one delay.
 
 The notes ask for a check that each resource has a fitting console message, a fitting message on screen, and a fitting retry policy when it is not immediately available.
 

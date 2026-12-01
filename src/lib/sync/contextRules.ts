@@ -15,11 +15,6 @@ export type LookupSentence = {
   sentence: string;
 };
 
-export type SettledContext = {
-  droppedId: string;
-  canonicalId: string;
-};
-
 export function contextKey(row: {
   language: string;
   lemma: string;
@@ -73,37 +68,6 @@ export function orphanedContextIds(
         row.sentence === removed.sentence,
     )
     .map((row) => row.id);
-}
-
-/**
- * The server already stored this sentence under another id. Drop the local
- * duplicate and keep the server id, marked synced.
- */
-export function applyContextSettlement<
-  T extends ContextIdentity & { synced?: boolean },
->(
-  local: readonly T[],
-  settlement: SettledContext,
-): { rows: T[]; dropIds: string[] } {
-  if (settlement.droppedId === settlement.canonicalId) {
-    return { rows: [...local], dropIds: [] };
-  }
-  const dropped = local.find((row) => row.id === settlement.droppedId);
-  if (!dropped) return { rows: [...local], dropIds: [] };
-  const rest = local.filter((row) => row.id !== settlement.droppedId);
-  const canonical = rest.find((row) => row.id === settlement.canonicalId);
-  if (canonical) {
-    return {
-      rows: rest.map((row) =>
-        row.id === settlement.canonicalId ? { ...row, synced: true } : row,
-      ),
-      dropIds: [settlement.droppedId],
-    };
-  }
-  return {
-    rows: [...rest, { ...dropped, id: settlement.canonicalId, synced: true }],
-    dropIds: [settlement.droppedId],
-  };
 }
 
 /** A guest sentence that is already stored is not copied again. */

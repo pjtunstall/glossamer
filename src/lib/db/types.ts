@@ -9,18 +9,12 @@ export type TextRow = {
   languageLabel: string;
   content: string;
   created_at: number;
-  /** Empty until synced to the server (accounts). */
+  /** Last local edit timestamp (ms). Defaults to `created_at` on older rows. */
+  updated_at?: number;
+  /** Empty while dirty / pending upload; ISO string once acknowledged by server. */
   synced_at: string;
-  /**
-   * Local title differs from the server. Absent on old rows, which means false.
-   * A synced body is not edited in place.
-   */
-  title_dirty?: boolean;
-  /**
-   * This unsynced row replaces a synced text. The old id's tombstone is pushed
-   * with this row in one server transaction, not as a separate delete.
-   */
-  replaces_id?: string;
+  /** Server `rev` this row was last synced against (`0` or absent when never synced). */
+  base_rev?: number;
   /** Server refused this row. It stays out of later sync batches. */
   sync_error?: LimitCode;
 };
@@ -35,15 +29,12 @@ export type LookupRow = {
   lemma: string | null;
   status: "found" | "not_found";
   looked_up_at: number;
-  /** Empty until synced to the server (accounts). */
+  /** Empty while dirty / pending upload; ISO string once acknowledged by server. */
   synced_at: string;
   /** Page titles actually shown, in order. Absent on rows saved before chains. */
   chain?: string[];
-  /**
-   * A synced miss became a hit. Pushed as a lookup update, not a new insert.
-   * Absent means false.
-   */
-  found_dirty?: boolean;
+  /** Server `rev` this row was last synced against (`0` or absent when never synced). */
+  base_rev?: number;
   /** Server refused this row. It stays out of later sync batches. */
   sync_error?: LimitCode;
 };
@@ -55,6 +46,8 @@ export type ContextRow = {
   sentence: string;
   created_at: number;
   synced_at: string;
+  /** Server `rev` this row was last synced against (`0` or absent when never synced). */
+  base_rev?: number;
   /** Server refused this row. It stays out of later sync batches. */
   sync_error?: LimitCode;
 };
@@ -67,6 +60,12 @@ export type DeletionRow = {
   deleted_at: number;
   /** Empty until the server has stored this tombstone. */
   synced_at: string;
+};
+
+export type SyncMetaRow = {
+  key: "state";
+  account_epoch: number;
+  last_pulled_rev: number;
 };
 
 export type DefinitionRow = {

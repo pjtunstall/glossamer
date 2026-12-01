@@ -1,103 +1,125 @@
 import { describe, expect, it } from "vitest";
 import {
-  advancePull,
-  initialPullProgress,
-  pullIsComplete,
-  rowsAfterPullPage,
-  sliceIdPage,
-  syncPageQuery,
+  advanceRevCursor,
+  applyDeltaToRows,
+  parseSinceParam,
+  sliceDeltaByRev,
+  syncSliceQuery,
 } from "./paging";
 
-const row = (id: string) => ({ id });
-
-describe("rowsAfterPullPage", () => {
-  it("keeps local rows an intermediate page left out", () => {
-    const next = rowsAfterPullPage({
-      local: [row("a"), row("b"), row("c")],
-      page: [row("d")],
-      tombstoneIds: [],
-      kindComplete: false,
-    });
-    expect(next.map((item) => item.id)).toEqual(["a", "b", "c", "d"]);
-  });
-
-  it("still keeps omitted local rows when the page finishes the kind", () => {
-    const next = rowsAfterPullPage({
-      local: [row("a"), row("b"), row("c")],
-      page: [row("a")],
-      tombstoneIds: [],
-      kindComplete: true,
-    });
-    expect(next.map((item) => item.id)).toEqual(["a", "b", "c"]);
-  });
-
-  it("removes only ids a tombstone names", () => {
-    const next = rowsAfterPullPage({
-      local: [row("a"), row("b"), row("c")],
-      page: [row("d")],
-      tombstoneIds: ["b"],
-      kindComplete: false,
-    });
-    expect(next.map((item) => item.id)).toEqual(["a", "c", "d"]);
+describe("parseSinceParam and syncSliceQuery", () => {
+  it("parses non-negative safe integers and defaults invalid values to 0", () => {
+    expect(parseSinceParam(null)).toBe(0);
+    expect(parseSinceParam("")).toBe(0);
+    expect(parseSinceParam("-5")).toBe(0);
+    expect(parseSinceParam("12.3")).toBe(0);
+    expect(parseSinceParam("abc")).toBe(0);
+    expect(parseSinceParam("42")).toBe(42);
+    expect(syncSliceQuery(0)).toBe("");
+    expect(syncSliceQuery(42)).toBe("since=42");
   });
 });
 
-describe("pull pages", () => {
-  it("stops only after every kind, including deletions, is done", () => {
-    let progress = initialPullProgress();
-    expect(pullIsComplete(progress)).toBe(false);
-    const first = advancePull(progress, {
-      texts: { done: true, next: null },
-      lookups: { done: false, next: "m" },
-      contexts: { done: true, next: null },
-      deletions: { done: true, next: null },
-    });
-    expect(first.status).toBe("ok");
-    if (first.status !== "ok") return;
-    progress = first.progress;
-    expect(pullIsComplete(progress)).toBe(false);
-    expect(syncPageQuery(progress)).toContain("lookupsAfter=m");
-    expect(syncPageQuery(progress)).toContain("textsDone=1");
-    expect(syncPageQuery(progress)).toContain("deletionsDone=1");
-    expect(syncPageQuery(progress)).not.toContain("textsAfter");
+describe("advanceRevCursor", () => {
+  it("advances across unfinished slices and catches a stuck cursor", () => {
+    const first = advanceRevCursor(0, 500, false);
+    expect(first).toEqual({ status: "advanced", cursor: 500 });
 
-    const second = advancePull(progress, {
-      texts: { done: true, next: null },
-      lookups: { done: true, next: null },
-      contexts: { done: true, next: null },
-      deletions: { done: true, next: null },
+    const stuck = advanceRevCursor(500, 500, false);
+    expect(stuck).toEqual({ status: "stuck" });
+
+    const backward = advanceRevCursor(500, 400, false);
+    expect(backward).toEqual({ status: "stuck" });
+
+    const finished = advanceRevCursor(500, 500, true);
+    expect(finished).toEqual({ status: "done", cursor: 500 });
+  });
+});
+
+describe("sliceDeltaByRev", () => {
+  it("merges the lowest-rev changes across all four tables and reports cursor", () => {
+    const firstSlice = sliceDeltaByRev({
+      since: 0,
+      limit: 3,
+      serverLastRev: 5,
+      texts: [
+        { id: "t1", rev: 1 },
+        { id: "t2", rev: 5 },
+      ],
+      lookups: [{ id: "l1", rev: 2 }],
+      contexts: [{ id: "c1", rev: 4 }],
+      deletions: [{ kind: "text", id: "t0", rev: 3 }],
     });
-    expect(second.status).toBe("ok");
-    if (second.status !== "ok") return;
-    expect(pullIsComplete(second.progress)).toBe(true);
+
+    expect(firstSlice.done).toBe(false);
+    expect(firstSlice.cursor).toBe(3);
+    expect(firstSlice.texts.map((r) => r.id)).toEqual(["t1"]);
+    expect(firstSlice.lookups.map((r) => r.id)).toEqual(["l1"]);
+    expect(firstSlice.deletions.map((r) => r.id)).toEqual(["t0"]);
+    expect(firstSlice.contexts).toEqual([]);
+
+    const secondSlice = sliceDeltaByRev({
+      since: 3,
+      limit: 3,
+      serverLastRev: 5,
+      texts: [{ id: "t2", rev: 5 }],
+      lookups: [],
+      contexts: [{ id: "c1", rev: 4 }],
+      deletions: [],
+    });
+
+    expect(secondSlice.done).toBe(true);
+    expect(secondSlice.cursor).toBe(5);
+    expect(secondSlice.contexts.map((r) => r.id)).toEqual(["c1"]);
+    expect(secondSlice.texts.map((r) => r.id)).toEqual(["t2"]);
   });
 
-  it("treats a cursor that does not move forward as an unfinished pull", () => {
-    const progress = initialPullProgress();
-    const started = advancePull(progress, {
-      texts: { done: true, next: null },
-      lookups: { done: false, next: "m" },
-      contexts: { done: true, next: null },
-      deletions: { done: true, next: null },
+  it("returns serverLastRev and done=true when no rows changed since cursor", () => {
+    const empty = sliceDeltaByRev({
+      since: 12,
+      limit: 500,
+      serverLastRev: 12,
+      texts: [],
+      lookups: [],
+      contexts: [],
+      deletions: [],
     });
-    expect(started.status).toBe("ok");
-    if (started.status !== "ok") return;
-    const stuck = advancePull(started.progress, {
-      texts: { done: true, next: null },
-      lookups: { done: false, next: "m" },
-      contexts: { done: true, next: null },
-      deletions: { done: true, next: null },
+    expect(empty).toEqual({
+      texts: [],
+      lookups: [],
+      contexts: [],
+      deletions: [],
+      cursor: 12,
+      done: true,
     });
-    expect(stuck.status).toBe("stuck");
   });
+});
 
-  it("ends a page on the last id and marks an exact page done", () => {
-    const partial = sliceIdPage([row("a"), row("b"), row("c")], 2);
-    expect(partial.rows.map((item) => item.id)).toEqual(["a", "b"]);
-    expect(partial.done).toBe(false);
-    expect(partial.next).toBe("b");
-    const exact = sliceIdPage([row("a"), row("b")], 2);
-    expect(exact.done).toBe(true);
-    expect(exact.next).toBeNull();
+describe("applyDeltaToRows", () => {
+  it("overwrites clean local rows, leaves dirty local edits untouched, and applies tombstones", () => {
+    const next = applyDeltaToRows({
+      local: [
+        { id: "clean-unchanged", synced: true, body: "v1", baseRev: 1 },
+        { id: "clean-updated", synced: true, body: "v1", baseRev: 2 },
+        { id: "dirty-edit", synced: false, body: "local-v2", baseRev: 3 },
+        { id: "clean-deleted", synced: true, body: "gone", baseRev: 4 },
+        { id: "dirty-deleted", synced: false, body: "keep-to-fork", baseRev: 5 },
+      ],
+      incoming: [
+        { id: "clean-updated", synced: true, body: "server-v2", baseRev: 8 },
+        { id: "dirty-edit", synced: true, body: "server-v2", baseRev: 9 },
+        { id: "brand-new", synced: true, body: "fresh", baseRev: 10 },
+      ],
+      tombstoneIds: new Set(["clean-deleted", "dirty-deleted"]),
+      preserveDirtyEditsOnTombstone: true,
+    });
+
+    expect(next).toEqual([
+      { id: "clean-unchanged", synced: true, body: "v1", baseRev: 1 },
+      { id: "clean-updated", synced: true, body: "server-v2", baseRev: 8 },
+      { id: "dirty-edit", synced: false, body: "local-v2", baseRev: 3 },
+      { id: "dirty-deleted", synced: false, body: "keep-to-fork", baseRev: 5 },
+      { id: "brand-new", synced: true, body: "fresh", baseRev: 10 },
+    ]);
   });
 });
