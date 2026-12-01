@@ -14,13 +14,13 @@ Everything else — a passage's body and language, a lookup's [surface](glossary
 
 ## How normal edits work
 
-Because a synced passage is not rewritten in place, Glossamer handles edits in three different ways depending on what changed and whether the passage has reached the server yet:
+Because a synced passage's body and language are not rewritten in place, Glossamer handles edits in three different ways depending on what changed and whether the passage has reached the server yet:
 
 - **Before the passage has ever synced:** Editing anything (title, language, or text) updates the local row in [IndexedDB](glossary.md#indexeddb) under the same ID. The server has never seen that ID yet, so there is nothing to conflict with.
 - **After it has synced, if you change only the title:** The row keeps its ID and is marked [dirty](glossary.md#dirty). On the next [push](glossary.md#push), Glossamer sends a dedicated title update, and the server updates only the title.
 - **After it has synced, if you change the passage text or language:** Glossamer does not rewrite the old ID. Instead, in one local transaction, it deletes the old row, records a [tombstone](glossary.md#tombstone) for the old ID, and saves your edited passage under a brand-new ID. On the next push, the browser sends that pair together as a replacement. The server runs one Postgres transaction that deletes the old passage, records its tombstone, and inserts the new passage. If anything fails (such as a storage quota limit), the transaction rolls back so the server keeps the old passage and your browser keeps the edit to try again.
 
-Because normal edits create a new ID, editing a passage in everyday use does **not** cause a same-ID conflict.
+Because editing the text or language of a synced passage creates a new ID, and a title-only edit updates the same ID on purpose, everyday editing does **not** cause a same-ID conflict.
 
 ### Why titles update in place, while language and body do not
 
