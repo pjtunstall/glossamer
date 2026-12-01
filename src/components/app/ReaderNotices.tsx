@@ -25,26 +25,26 @@ export function InfoNotice() {
         When not signed in, everything is stored only in this browser. A text
         may be up to {limitLabel}. After you sign in, changes are saved to your
         account. If this browser still has data from before sign-in, you can
-        bring it into the account once or discard it. Signing out clears
-        account data from this browser; it stays on the server. The language
-        you last used stays on this browser.
+        bring it into the account once or discard it. Signing out clears account
+        data from this browser; it stays on the server. The language you last
+        used stays on this browser.
       </p>
       <p>
         From the menu, <strong>Clear data</strong> wipes browser storage when
         signed out, or account data when signed in, and returns language and
-        highlighting to the defaults. Close account deletes the account and
-        does the same. Each asks for confirmation first. Sign out does not reset
-        the language.
+        highlighting to the defaults. Close account deletes the account and does
+        the same. Each asks for confirmation first. Sign out does not reset the
+        language.
       </p>
       <p>
         If you prefer not to sign in, be aware that browsers may clear local
         storage after a while without visits (e.g. Safari after about seven
         days), so you might want to keep a backup: <strong>Export</strong>{" "}
         downloads a JSON file with your saved texts, lookup history, context
-        sentences, and preferences. <strong>Import</strong> replaces the data
-        in this browser with a previously exported file. When signed in, it
-        asks first, then replaces the account: rows that are not in the file
-        are deleted.
+        sentences, and preferences. <strong>Import</strong> replaces the data in
+        this browser with a previously exported file. When signed in, it asks
+        first, then replaces the account: rows that are not in the file are
+        deleted.
       </p>
       <p>
         Definitions are fetched from{" "}
@@ -69,11 +69,7 @@ export function LegalNotice() {
       <h3 className="info-panel__subtitle">Definitions</h3>
       <p>
         Dictionary definitions shown in Glossamer come from{" "}
-        <a
-          href="https://en.wiktionary.org/"
-          target="_blank"
-          rel="noreferrer"
-        >
+        <a href="https://en.wiktionary.org/" target="_blank" rel="noreferrer">
           Wiktionary
         </a>
         , and are available under the{" "}
@@ -118,7 +114,11 @@ export function LegalNotice() {
           Literata
         </a>{" "}
         for Latin, Cyrillic, Greek, and Vietnamese text, and{" "}
-        <a href="https://fonts.google.com/noto" target="_blank" rel="noreferrer">
+        <a
+          href="https://fonts.google.com/noto"
+          target="_blank"
+          rel="noreferrer"
+        >
           Noto
         </a>{" "}
         families for Arabic (Noto Naskh Arabic), Hebrew (Noto Serif Hebrew),
@@ -129,11 +129,7 @@ export function LegalNotice() {
       </p>
       <p>
         Literata and Noto are licensed under the{" "}
-        <a
-          href="https://openfontlicense.org/"
-          target="_blank"
-          rel="noreferrer"
-        >
+        <a href="https://openfontlicense.org/" target="_blank" rel="noreferrer">
           SIL Open Font License 1.1
         </a>
         . Copyright notices are retained in the font files, and a copy of the

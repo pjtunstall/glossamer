@@ -13,11 +13,18 @@ import {
 import { useLayoutEffect, useState } from "react";
 
 /** Remembered panel shares for compact (height) and wide (width) layouts. */
-export function usePanelSplit() {
+export function usePanelSplit(formOpen: boolean) {
   const [readerShare, setReaderShareState] = useState(
     DEFAULT_COMPACT_READER_SHARE,
   );
   const [defsShare, setDefsShareState] = useState(DEFAULT_WIDE_DEFS_SHARE);
+  const [formDefsPx, setFormDefsPx] = useState<number | null>(null);
+  const [prevFormOpen, setPrevFormOpen] = useState(formOpen);
+
+  if (formOpen !== prevFormOpen) {
+    setPrevFormOpen(formOpen);
+    setFormDefsPx(null);
+  }
 
   useLayoutEffect(() => {
     setReaderShareState(readStoredReaderShare());
@@ -52,6 +59,7 @@ export function usePanelSplit() {
   return {
     readerShare,
     defsShare,
+    formDefsPx,
     compactReaderFr,
     compactDefsFr,
     wideDefsFr,
@@ -60,6 +68,7 @@ export function usePanelSplit() {
     commitReaderShare,
     setDefsShare,
     commitDefsShare,
+    setFormDefsPx,
   };
 }
 

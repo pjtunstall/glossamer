@@ -1,5 +1,6 @@
 "use client";
 
+import { AnimatedEllipsis } from "@/components/AnimatedEllipsis";
 import type { LookupRow } from "@/lib/db/types";
 import { isAnyLanguage } from "@/lib/languages/types";
 import { isFormOfSense } from "@/lib/lookup/lemmas";
@@ -569,7 +570,9 @@ export function DefinitionPanel({
   if (loading) {
     return (
       <div className="definition-empty">
-        <p className="wait-note">Looking up…</p>
+        <p className="wait-note">
+          <AnimatedEllipsis text="Looking up…" />
+        </p>
       </div>
     );
   }

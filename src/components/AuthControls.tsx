@@ -1,5 +1,6 @@
 "use client";
 
+import { AnimatedEllipsis } from "@/components/AnimatedEllipsis";
 import { signIn, signOut, useSession } from "@/lib/auth-client";
 import {
   useEffect,
@@ -171,7 +172,7 @@ export function AuthControls({
     return (
       <div className="auth-controls">
         <button type="button" className="btn btn--ghost" disabled>
-          …
+          <AnimatedEllipsis text="…" />
         </button>
         {signInDialog}
       </div>

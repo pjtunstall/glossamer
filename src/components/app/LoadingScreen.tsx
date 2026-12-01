@@ -1,5 +1,6 @@
 "use client";
 
+import { AnimatedEllipsis } from "@/components/AnimatedEllipsis";
 import { BrandMark } from "@/components/BrandMark";
 import { useEffect, useState } from "react";
 
@@ -41,7 +42,7 @@ export function LoadingScreen({ note }: { note: LoadNote | null }) {
       </header>
       {showNote && note ? (
         <p className="field__hint loading-note wait-note" role="status">
-          {LOAD_NOTE[note]}
+          <AnimatedEllipsis text={LOAD_NOTE[note]} />
         </p>
       ) : null}
     </div>

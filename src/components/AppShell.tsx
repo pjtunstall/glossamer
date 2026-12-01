@@ -22,10 +22,10 @@ type AppShellProps = {
 export function AppShell({ oauth }: AppShellProps) {
   const note = useStorageNote();
   const chrome = useChrome();
-  const panelSplit = usePanelSplit();
   const panelsRef = useRef<HTMLDivElement>(null);
   const remoteLibrary = useRef<RemoteLibrarySink | null>(null);
   const library = useLibrary({ note, chrome, remoteLibrary });
+  const panelSplit = usePanelSplit(library.showForm);
   const lookup = useLookup({
     activeText: library.activeText,
     activeId: library.activeId,
@@ -64,6 +64,13 @@ export function AppShell({ oauth }: AppShellProps) {
   const choosingLanguage = library.showForm;
   const defsVisible = chrome.defsOpen || choosingLanguage;
   const reading = Boolean(library.activeText && !library.showForm);
+  const panelClass = [
+    "panels",
+    defsVisible ? null : "panels--defs-closed",
+    choosingLanguage ? "panels--form-aside" : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <div className="app">
@@ -89,7 +96,7 @@ export function AppShell({ oauth }: AppShellProps) {
       ) : null}
       <div
         ref={panelsRef}
-        className={defsVisible ? "panels" : "panels panels--defs-closed"}
+        className={panelClass}
         style={
           {
             // Unit must live in the custom property; `var(--n)fr` is invalid CSS.
@@ -97,6 +104,9 @@ export function AppShell({ oauth }: AppShellProps) {
             "--panels-defs-row-fr": `${panelSplit.compactDefsFr}fr`,
             "--panels-defs-col-fr": `${panelSplit.wideDefsFr}fr`,
             "--panels-reader-col-fr": `${panelSplit.wideReaderFr}fr`,
+            ...(panelSplit.formDefsPx != null
+              ? { "--panels-form-defs": `${panelSplit.formDefsPx}px` }
+              : null),
           } as CSSProperties
         }
       >
@@ -107,7 +117,11 @@ export function AppShell({ oauth }: AppShellProps) {
           chrome={chrome}
           lookup={lookup}
         />
-        <PanelSplitter panelsRef={panelsRef} split={panelSplit} />
+        <PanelSplitter
+          panelsRef={panelsRef}
+          split={panelSplit}
+          formAside={choosingLanguage}
+        />
         <ReaderColumn
           reading={reading}
           library={library}

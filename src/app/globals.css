@@ -123,6 +123,7 @@ body {
 
 .app {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--header-height) minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
@@ -625,6 +626,52 @@ html.is-panel-splitting-col * {
 
   .header-defs-toggle {
     display: grid;
+  }
+
+  /*
+   * Text form: definitions sit on the left, as in the wide layout, so the
+   * language list stays on screen when the keyboard covers the bottom.
+   * 13rem fits names such as "Ancient Greek" with their codes. Keep the
+   * rem values in sync with panelSplit.ts.
+   */
+  .panels.panels--form-aside {
+    /* Shrink inside the app shell so a 320px screen does not clip the form. */
+    min-inline-size: 0;
+    grid-template-columns:
+      minmax(8.5rem, var(--panels-form-defs, 13rem))
+      auto
+      minmax(7.5rem, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "definition splitter reader";
+  }
+
+  .panels.panels--form-aside .panel--definition,
+  .panels.panels--form-aside .panel--reader {
+    min-inline-size: 0;
+  }
+
+  .panels.panels--form-aside .panel-splitter {
+    inline-size: 0.75rem;
+    block-size: auto;
+    border-inline-start: 1px solid var(--color-border);
+    border-block-start: none;
+    cursor: col-resize;
+  }
+
+  .panels.panels--form-aside .panel-splitter__grip {
+    inline-size: 0.2rem;
+    block-size: 2.25rem;
+  }
+
+  .panels.panels--form-aside .language-list__option {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  /* Keep the name intact; the code wraps under it when the column is tight. */
+  .panels.panels--form-aside .language-list__label {
+    flex: 0 1 auto;
+    min-width: min(100%, max-content);
   }
 }
 
@@ -1377,6 +1424,30 @@ html.is-panel-splitting-col * {
   line-height: 1.45;
 }
 
+/* Keep the last word and its dots on one line. */
+.wait-phrase__tail {
+  white-space: nowrap;
+}
+
+.wait-ellipsis {
+  display: inline-block;
+
+  @media (prefers-reduced-motion: no-preference) {
+    /* 1 dot, then 2, then 3, then back. Never a gap in the middle. */
+    animation: wait-ellipsis 1.35s steps(3, jump-start) infinite;
+  }
+}
+
+@keyframes wait-ellipsis {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
 .field input,
 .field select,
 .field textarea {
@@ -1435,6 +1506,10 @@ html.is-panel-splitting-col * {
   font-weight: 600;
 }
 
+.language-panel__selected .language-list__sep {
+  margin-inline: 0.35rem;
+}
+
 .language-list {
   margin: 0;
   padding: 0;
@@ -1465,6 +1540,13 @@ html.is-panel-splitting-col * {
 .language-list__label {
   font-weight: 500;
   min-width: 0;
+}
+
+.language-list__meta {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: 0.5rem;
 }
 
 .language-list__sep {

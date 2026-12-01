@@ -1,8 +1,11 @@
 /**
- * English labels for high-entry-count codes that Intl.DisplayNames misses
- * and whose Wiktapi `lang` string is not usable Latin-script English.
+ * English labels the picker shows instead of the derived name.
+ * Most are codes Intl.DisplayNames misses and whose Wiktapi name is not
+ * usable Latin-script English. `cmn` is the exception: DisplayNames folds
+ * it into Chinese (`zh`), while its English-edition entries are Hanyu Pinyin.
  */
 export const LANGUAGE_LABEL_OVERRIDES: Record<string, string> = {
+  cmn: "Mandarin (Pinyin)",
   "nan-hbl": "Hokkien",
   wym: "Vilamovian",
   nrf: "Norman",

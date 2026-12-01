@@ -1,5 +1,6 @@
 "use client";
 
+import { AnimatedEllipsis } from "@/components/AnimatedEllipsis";
 import type { LanguageOption } from "@/lib/languages/types";
 
 type LanguageListProps = {
@@ -25,7 +26,9 @@ export function LanguageList({
 }: LanguageListProps) {
   if (loading && matches.length === 0) {
     return (
-      <p className="language-list__status wait-note">Loading languages…</p>
+      <p className="language-list__status wait-note">
+        <AnimatedEllipsis text="Loading languages…" />
+      </p>
     );
   }
 
@@ -66,17 +69,21 @@ export function LanguageList({
                 onClick={() => onChoose(language)}
               >
                 <span className="language-list__label">{language.label}</span>
-                <span className="language-list__sep" aria-hidden="true">
-                  |
+                <span className="language-list__meta">
+                  <span className="language-list__sep" aria-hidden="true">
+                    |
+                  </span>
+                  <span className="language-list__code">{language.code}</span>
                 </span>
-                <span className="language-list__code">{language.code}</span>
               </button>
             </li>
           );
         })}
       </ul>
       {loading ? (
-        <p className="language-list__status wait-note">Loading languages…</p>
+        <p className="language-list__status wait-note">
+          <AnimatedEllipsis text="Loading languages…" />
+        </p>
       ) : null}
     </>
   );

@@ -13,6 +13,20 @@ export const DEFAULT_COMPACT_READER_SHARE = 0.6;
 /** Wide default matches the previous CSS `2fr` / `3fr` columns (defs on left). */
 export const DEFAULT_WIDE_DEFS_SHARE = 0.4;
 
+/**
+ * Definitions column while the text form is open in the compact layout.
+ * 13rem fits names such as "Ancient Greek" with their codes in the UI font,
+ * including the panel padding. Keep in sync with the `--panels-form-defs`
+ * fallback in globals.css.
+ */
+export const DEFAULT_FORM_ASIDE_DEFS_REM = 13;
+
+/** Narrowest the form-aside column can be dragged. Still fits "Portuguese". */
+export const MIN_FORM_ASIDE_DEFS_REM = 8.5;
+
+/** Reader column keeps at least this much while that column is dragged. */
+export const MIN_FORM_ASIDE_READER_REM = 7.5;
+
 export const MIN_PANEL_SHARE = 0.2;
 export const MAX_PANEL_SHARE = 0.8;
 
@@ -55,6 +69,39 @@ export function readerShareFromPointer(
     panelsHeight,
     splitterHeight,
     DEFAULT_COMPACT_READER_SHARE,
+  );
+}
+
+/** Clamp a form-aside definitions width to the column's min and the room left for the reader. */
+export function clampFormAsideDefsPx(
+  widthPx: number,
+  panelsWidth: number,
+  splitterWidth: number,
+  rootFontPx: number,
+): number {
+  const font = rootFontPx > 0 && Number.isFinite(rootFontPx) ? rootFontPx : 16;
+  const min = MIN_FORM_ASIDE_DEFS_REM * font;
+  const readerMin = MIN_FORM_ASIDE_READER_REM * font;
+  const max = Math.max(min, panelsWidth - splitterWidth - readerMin);
+  const raw = Number.isFinite(widthPx)
+    ? widthPx
+    : DEFAULT_FORM_ASIDE_DEFS_REM * font;
+  return Math.min(max, Math.max(min, raw));
+}
+
+/** Convert a pointer X into a form-aside definitions width, in CSS pixels. */
+export function formAsideDefsPxFromPointer(
+  clientX: number,
+  panelsLeft: number,
+  panelsWidth: number,
+  splitterWidth: number,
+  rootFontPx: number,
+): number {
+  return clampFormAsideDefsPx(
+    clientX - panelsLeft,
+    panelsWidth,
+    splitterWidth,
+    rootFontPx,
   );
 }
 
