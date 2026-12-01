@@ -4,13 +4,10 @@ This note explains the [outstanding issue](outstanding-issues.md#a-text-body-is-
 
 ## The rule in plain terms
 
-Every passage, lookup, and [context sentence](glossary.md#context-sentence) has a unique ID. Once the server ([Neon](glossary.md#neon)) stores a row under a given ID, it will never overwrite that row's core data with a later upload of the same ID.
+Every passage, lookup, and [context sentence](glossary.md#context-sentence) has a unique ID. Once the server ([Neon](glossary.md#neon)) stores a row under a given ID, it will never overwrite that row's data with a later upload of the same ID except in three cases:
 
-That rule is about **IDs**, not about the words in a passage. It does not mean you can never edit a passage, and it does not mean the server blocks duplicate passages. It only means that a single ID keeps whatever content first landed on the server under that ID.
-
-There are two exceptions where an existing ID *is* updated in place on the server:
-
-- **Passage titles.** Renaming a passage updates the `title` column on the same row.
+- **Preferences.** Language and highlighting.
+- **Passage titles.** Renaming a passage updates the title column on the same row.
 - **A lookup that missed and later succeeded.** If a history row was stored as `not_found` (for example, from an older version or an import) and clicking it again now finds a Wiktionary entry, that same ID is updated in place to `found`, with its [lemma](glossary.md#lemma) and definition chain filled in.
 
 Everything else — a passage's body and language, a lookup's [surface](glossary.md#surface) and sentence, and a context sentence — is written once per ID.
@@ -63,7 +60,7 @@ Next, the server reads the row already stored in Neon and compares its immutable
 
 One of two things happens next:
 
-- **The fields match.** The server lists the ID as "accepted" in its response. Nothing changed on Neon — the incoming insert was silently ignored because Neon already had that exact row. "Accepted" simply tells this browser: *the server already has this, so mark your local row as synced and stop sending it.* (Note that if only the passage's title differed on a re-insert, the incoming title is discarded along with the ignored insert; title changes only take effect when sent as title updates.)
+- **The fields match.** The server lists the ID as "accepted" in its response. Nothing changed on Neon — the incoming insert was silently ignored because Neon already had that exact row. "Accepted" simply tells this browser: _the server already has this, so mark your local row as synced and stop sending it._ (Note that if only the passage's title differed on a re-insert, the incoming title is discarded along with the ignored insert; title changes only take effect when sent as title updates.)
 - **The fields do not match.** The server leaves its stored row untouched and rejects the upload with a `conflict` error. This is a **same-ID conflict**.
 
 ### Same text uploaded under a different ID
@@ -81,17 +78,15 @@ Bringing guest rows into your account on sign-in avoids same-ID conflicts as wel
 - If the content matches, the guest copy is skipped and the account row stays as it is.
 - If the content differs, the guest copy is saved alongside the account row under a brand-new ID.
 
-(One small quirk: when merging passages, Glossamer checks only the passage words and ignores the title and language. So a guest passage with the same ID and identical words is skipped even if its language differed — unlike sync and editing, which treat language as part of the passage's identity. Lookups and context sentences *do* include language in the guest-merge check.)
+(One small quirk: when merging passages, Glossamer checks only the passage words and ignores the title and language. So a guest passage with the same ID and identical words is skipped even if its language differed — unlike sync and editing, which treat language as part of the passage's identity. Lookups and context sentences _do_ include language in the guest-merge check.)
 
 In practice, only two situations can produce a same-ID conflict:
 
-1. **Importing a backup file while signed in.**
-   A signed-in import replaces your account with the file's contents. For every server ID that is *missing* from the file, the browser writes a tombstone so the server deletes it. For every row *in* the file, the browser saves it locally as unsynced and pushes it on the next [sync](glossary.md#sync).
+1. **Importing a backup file while signed in.** A signed-in import replaces your account with the file's contents. For every server ID that is _missing_ from the file, the browser writes a tombstone so the server deletes it. For every row _in_ the file, the browser saves it locally as unsynced and pushes it on the next [sync](glossary.md#sync).
 
    If an ID exists in both the file and your account, no tombstone is written. When the browser pushes that row, Neon compares it against the copy it already holds. If the fields match, Neon accepts it and moves on. If any compared field differs, Neon rejects it as a conflict. This can happen if you edited the JSON file by hand, or if you import an older backup — for example, a backup where a lookup was still `not_found`, after your account had already re-looked it up and updated it to `found`. (A title-only difference in the file does not cause a conflict.)
 
-2. **A lost sync response followed by a local edit.**
-   Suppose you save a new passage and the browser pushes it to Neon. Neon stores the row, but the response never makes it back to your browser (because the connection dropped, timed out, or the tab closed). Your browser still believes the passage has never been synced.
+2. **A lost sync response followed by a local edit.** Suppose you save a new passage and the browser pushes it to Neon. Neon stores the row, but the response never makes it back to your browser (because the connection dropped, timed out, or the tab closed). Your browser still believes the passage has never been synced.
 
    If you then edit that passage's text or language before the next sync, the browser sees an unsynced row and overwrites it locally under the **same ID** instead of minting a replacement ID. On the next sync, the browser uploads the edited text under the original ID. Neon already holds the original text under that ID, so it rejects the upload as a conflict.
 
