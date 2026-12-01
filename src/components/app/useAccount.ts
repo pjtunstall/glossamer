@@ -1,7 +1,7 @@
 "use client";
 
 import type { AccountImportResponse } from "@/app/api/account/import/route";
-import { deleteUser, signOut } from "@/lib/auth-client";
+import { deleteUser, signOut, useSession } from "@/lib/auth-client";
 import { SYNC_FETCH_TIMEOUT_MS } from "@/lib/config";
 import { clearActiveDatabase, clearGuestDatabase } from "@/lib/db/clearAll";
 import {
@@ -25,11 +25,24 @@ import {
 } from "@/lib/db/unsynced";
 import { fetchWithDeadline } from "@/lib/net/fetchWithDeadline";
 import {
+  clearPendingFreshAction,
+  readPendingFreshAction,
+  writePendingFreshAction,
+  type PendingFreshAction,
+} from "@/lib/pendingFreshAction";
+import {
   readPreferences,
   resetPreferences,
   writePreferenceRecord,
   type LocalPreferences,
 } from "@/lib/preferences";
+import {
+  resolveReauthProviders,
+  startSocialSignIn,
+  type OAuthFlags,
+  type OAuthProviderId,
+} from "@/lib/reauthProviders";
+import { sessionIsFresh } from "@/lib/sessionFresh";
 import {
   currentEpoch,
   currentSyncHold,
@@ -42,6 +55,7 @@ import {
   type SyncResult,
 } from "@/lib/sync/runSync";
 import {
+  useEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -65,15 +79,24 @@ export type AccountDeps = {
   signInPrefSnapshotRef: RefObject<LocalPreferences | null>;
   clearLookup: () => void;
   isSignedIn: boolean;
+  libraryReady: boolean;
+  oauth: OAuthFlags;
 };
 
 export function useAccount(deps: AccountDeps) {
+  const { data: session, isPending: sessionPending } = useSession();
+  const sessionCreatedAt = session?.session.createdAt;
   const [showImportPrompt, setShowImportPrompt] = useState(false);
   const [showClearBrowserPrompt, setShowClearBrowserPrompt] = useState(false);
   const [showClearAccountPrompt, setShowClearAccountPrompt] = useState(false);
   const [showCloseAccountPrompt, setShowCloseAccountPrompt] = useState(false);
+  const [showReauthPrompt, setShowReauthPrompt] = useState(false);
+  const [reauthPurpose, setReauthPurpose] =
+    useState<PendingFreshAction>("close-account");
+  const [reauthProviders, setReauthProviders] = useState<OAuthProviderId[]>([]);
   const [accountBusy, setAccountBusy] = useState(false);
   const importPendingRef = useRef<unknown>(null);
+  const resumeHandledRef = useRef(false);
 
   function reopenHoldIf(expected: "sign-in-choice" | "flushing" | "teardown") {
     if (currentSyncHold() === expected) releaseSyncHold();
@@ -86,6 +109,62 @@ export function useAccount(deps: AccountDeps) {
     } finally {
       setAccountBusy(false);
     }
+  }
+
+  function failFreshAction(action: PendingFreshAction) {
+    deps.setStorageNote(
+      action === "close-account"
+        ? "Could not close the account. Try again."
+        : "Could not clear account data. Try again.",
+    );
+  }
+
+  async function startReauthForAction(action: PendingFreshAction) {
+    writePendingFreshAction(action);
+    setReauthPurpose(action);
+    setAccountBusy(true);
+    try {
+      const providers = await resolveReauthProviders(deps.oauth);
+      if (providers.length === 0) {
+        clearPendingFreshAction();
+        failFreshAction(action);
+        setAccountBusy(false);
+        return;
+      }
+      if (providers.length === 1) {
+        const started = await startSocialSignIn(providers[0]!);
+        if (!started) {
+          clearPendingFreshAction();
+          failFreshAction(action);
+          setAccountBusy(false);
+        }
+        return;
+      }
+      setReauthProviders(providers);
+      setShowReauthPrompt(true);
+      setAccountBusy(false);
+    } catch {
+      clearPendingFreshAction();
+      failFreshAction(action);
+      setAccountBusy(false);
+    }
+  }
+
+  async function confirmReauthProvider(provider: OAuthProviderId) {
+    setShowReauthPrompt(false);
+    setAccountBusy(true);
+    const started = await startSocialSignIn(provider);
+    if (!started) {
+      clearPendingFreshAction();
+      failFreshAction(reauthPurpose);
+      setAccountBusy(false);
+    }
+  }
+
+  function cancelReauth() {
+    clearPendingFreshAction();
+    setShowReauthPrompt(false);
+    setAccountBusy(false);
   }
 
   async function handleSignInBringGuest() {
@@ -233,9 +312,8 @@ export function useAccount(deps: AccountDeps) {
     }
   }
 
-  async function confirmClearAccountData() {
+  async function performClearAccountData() {
     const scope = captureScope();
-    setShowClearAccountPrompt(false);
     holdSync("teardown");
     await enqueueAccountWork(async () => {
       try {
@@ -246,9 +324,7 @@ export function useAccount(deps: AccountDeps) {
         );
         if (response.status === 403) {
           reopenHoldIf("teardown");
-          deps.setStorageNote(
-            "Could not clear account data. Sign in again, then retry.",
-          );
+          deps.setStorageNote("Could not clear account data. Try again.");
           return;
         }
         if (!response.ok) {
@@ -281,19 +357,24 @@ export function useAccount(deps: AccountDeps) {
     });
   }
 
-  async function confirmCloseAccount() {
+  async function confirmClearAccountData() {
+    setShowClearAccountPrompt(false);
+    if (!sessionCreatedAt || !sessionIsFresh(sessionCreatedAt)) {
+      await startReauthForAction("clear-account");
+      return;
+    }
+    await performClearAccountData();
+  }
+
+  async function performCloseAccount() {
     const scope = captureScope();
-    setShowCloseAccountPrompt(false);
     holdSync("teardown");
     await enqueueAccountWork(async () => {
       try {
         const result = await deleteUser();
         if (result.error) {
           reopenHoldIf("teardown");
-          deps.setStorageNote(
-            result.error.message ||
-              "Could not close the account. Try signing in again, then retry.",
-          );
+          deps.setStorageNote("Could not close the account. Try again.");
           return;
         }
         await clearActiveDatabase(scope.db);
@@ -302,12 +383,56 @@ export function useAccount(deps: AccountDeps) {
         deps.setStorageNote("Account closed and personal data removed.");
       } catch {
         reopenHoldIf("teardown");
-        deps.setStorageNote(
-          "Could not close the account. Try signing in again, then retry.",
-        );
+        deps.setStorageNote("Could not close the account. Try again.");
       }
     });
   }
+
+  async function confirmCloseAccount() {
+    setShowCloseAccountPrompt(false);
+    if (!sessionCreatedAt || !sessionIsFresh(sessionCreatedAt)) {
+      await startReauthForAction("close-account");
+      return;
+    }
+    await performCloseAccount();
+  }
+
+  useEffect(() => {
+    if (
+      resumeHandledRef.current ||
+      !deps.libraryReady ||
+      sessionPending ||
+      !deps.isSignedIn
+    ) {
+      return;
+    }
+    const pending = readPendingFreshAction();
+    if (!pending) return;
+    resumeHandledRef.current = true;
+    if (!sessionCreatedAt || !sessionIsFresh(sessionCreatedAt)) {
+      clearPendingFreshAction();
+      failFreshAction(pending);
+      return;
+    }
+    clearPendingFreshAction();
+    // A full reload after OAuth looks like a new sign-in; do not leave the
+    // guest-merge prompt on top of the action the user already confirmed.
+    deps.setShowSignInSyncPrompt(false);
+    deps.setSignInGuestCounts(null);
+    reopenHoldIf("sign-in-choice");
+    if (pending === "close-account") {
+      void performCloseAccount();
+    } else {
+      void performClearAccountData();
+    }
+    // Resume once after OAuth return when the library and session are ready.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    deps.libraryReady,
+    deps.isSignedIn,
+    sessionPending,
+    sessionCreatedAt,
+  ]);
 
   async function handleExport() {
     const scope = captureScope();
@@ -549,6 +674,11 @@ export function useAccount(deps: AccountDeps) {
     setShowClearAccountPrompt,
     showCloseAccountPrompt,
     setShowCloseAccountPrompt,
+    showReauthPrompt,
+    reauthPurpose,
+    reauthProviders,
+    confirmReauthProvider,
+    cancelReauth,
     handleSignInBringGuest,
     handleSignInDiscardGuest,
     handleSignInCancelGuest,

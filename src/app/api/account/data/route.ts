@@ -9,7 +9,7 @@ import {
   texts,
 } from "@/lib/server/schema";
 import { mutationOriginAllowed } from "@/lib/server/sameOrigin";
-import { sessionIsFresh } from "@/lib/server/sessionFresh";
+import { sessionIsFresh } from "@/lib/sessionFresh";
 import { eq, sql } from "drizzle-orm";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
@@ -36,7 +36,7 @@ export async function DELETE(request: Request): Promise<Response> {
     return accountJson({ error: "Unauthorized" }, 401);
   }
   if (!sessionIsFresh(session.session.createdAt)) {
-    return accountJson({ error: "Sign in again, then retry." }, 403);
+    return accountJson({ error: "Confirm with your sign-in provider, then retry." }, 403);
   }
   const userId = session.user.id;
 

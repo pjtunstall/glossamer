@@ -158,3 +158,97 @@ export function ConfirmDialog({
     </dialog>
   );
 }
+
+type ReauthDialogProps = {
+  open: boolean;
+  purpose: "close-account" | "clear-account";
+  github: boolean;
+  google: boolean;
+  busy: boolean;
+  onProvider: (provider: "github" | "google") => void;
+  onCancel: () => void;
+};
+
+/**
+ * Fresh-session gate for close account / clear data: confirm with a linked
+ * OAuth provider without signing out first.
+ */
+export function ReauthDialog({
+  open,
+  purpose,
+  github,
+  google,
+  busy,
+  onProvider,
+  onCancel,
+}: ReauthDialogProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const openRef = useRef(open);
+  const titleId = useId();
+  openRef.current = open;
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  const action =
+    purpose === "close-account" ? "Closing your account" : "Clearing account data";
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="sync-dialog sign-in-dialog"
+      aria-labelledby={titleId}
+      closedby="closerequest"
+      onClose={() => {
+        if (dialogRef.current) dialogRef.current.returnValue = "";
+        if (!openRef.current) return;
+        onCancel();
+      }}
+    >
+      <h2 id={titleId} className="sync-dialog__title">
+        Confirm it&apos;s you
+      </h2>
+      <p className="sync-dialog__body">
+        {action} needs a recent sign-in. Confirm with your provider to continue.
+      </p>
+      <div className="sign-in-dialog__actions">
+        {github ? (
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={busy}
+            autoFocus
+            onClick={() => onProvider("github")}
+          >
+            Continue with GitHub
+          </button>
+        ) : null}
+        {google ? (
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={busy}
+            autoFocus={!github}
+            onClick={() => onProvider("google")}
+          >
+            Continue with Google
+          </button>
+        ) : null}
+        <form method="dialog">
+          <button
+            type="submit"
+            value="cancel"
+            className="btn btn--ghost"
+            disabled={busy}
+          >
+            Cancel
+          </button>
+        </form>
+      </div>
+    </dialog>
+  );
+}

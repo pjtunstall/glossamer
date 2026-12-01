@@ -76,7 +76,7 @@ A Wiktionary link from an inflected word to the entry it belongs to, such as fro
 
 ### Fresh session
 
-A sign-in younger than ten minutes. Close account and clear data both require one.
+A sign-in younger than ten minutes. Close account and clear data both require one. When the window has passed, the app starts an OAuth confirm and finishes the action after a fresh session returns.
 
 ### Headword
 

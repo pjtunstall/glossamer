@@ -33,8 +33,10 @@ export function InfoNotice() {
         From the menu, <strong>Clear data</strong> wipes browser storage when
         signed out, or account data when signed in, and returns language and
         highlighting to the defaults. Close account deletes the account and does
-        the same. Each asks for confirmation first. Sign out does not reset the
-        language.
+        the same. Each asks for confirmation first. Clear data and close account
+        while signed in only work within ten minutes of signing in; otherwise
+        Glossamer asks you to confirm with your sign-in provider, then
+        continues. Sign out does not reset the language.
       </p>
       <p>
         If you prefer not to sign in, be aware that browsers may clear local

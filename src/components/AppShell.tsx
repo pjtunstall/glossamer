@@ -57,6 +57,8 @@ export function AppShell({ oauth }: AppShellProps) {
     signInPrefSnapshotRef: library.signInPrefSnapshotRef,
     clearLookup: lookup.clearLookup,
     isSignedIn: library.isSignedIn,
+    libraryReady: library.ready,
+    oauth,
   });
 
   if (!library.ready) return <LoadingScreen note={library.loadNote} />;

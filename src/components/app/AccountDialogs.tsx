@@ -1,6 +1,10 @@
 "use client";
 
-import { ConfirmDialog, SignInSyncDialog } from "@/components/SyncDialogs";
+import {
+  ConfirmDialog,
+  ReauthDialog,
+  SignInSyncDialog,
+} from "@/components/SyncDialogs";
 import { SESSION_FRESH_AGE_SECONDS } from "@/lib/config";
 import type { AccountModel } from "./useAccount";
 import type { LibraryModel } from "./useLibrary";
@@ -12,6 +16,7 @@ type AccountDialogsProps = {
 
 export function AccountDialogs({ library, account }: AccountDialogsProps) {
   const activeText = library.activeText;
+  const freshMinutes = SESSION_FRESH_AGE_SECONDS / 60;
 
   return (
     <>
@@ -55,7 +60,7 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
       <ConfirmDialog
         open={account.showClearAccountPrompt}
         title="Clear account data?"
-        body={`This removes texts, lookup history, and context sentences from your account and from this browser. Other signed-in devices remove their synced copies the next time they sync. It only works within ${SESSION_FRESH_AGE_SECONDS / 60} minutes of signing in; if it fails, sign in again and retry. Language and highlighting return to the defaults and are not uploaded again until you change them. Your sign-in stays open.`}
+        body={`This removes texts, lookup history, and context sentences from your account and from this browser. Other signed-in devices remove their synced copies the next time they sync. It only works within ${freshMinutes} minutes of signing in; if that window has passed, Glossamer asks you to confirm with your sign-in provider, then continues. Language and highlighting return to the defaults and are not uploaded again until you change them. Your sign-in stays open.`}
         confirmLabel="Clear account data"
         danger
         onConfirm={() => {
@@ -66,13 +71,24 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
       <ConfirmDialog
         open={account.showCloseAccountPrompt}
         title="Close account?"
-        body="This permanently deletes your Glossamer account and personal data on the server, and clears account data in this browser. Language and highlighting return to the defaults. You can sign in again later with the same provider, but it will be a new empty account."
+        body={`Permanently delete this Glossamer account?`}
         confirmLabel="Close account"
         danger
         onConfirm={() => {
           void account.confirmCloseAccount();
         }}
         onCancel={() => account.setShowCloseAccountPrompt(false)}
+      />
+      <ReauthDialog
+        open={account.showReauthPrompt}
+        purpose={account.reauthPurpose}
+        github={account.reauthProviders.includes("github")}
+        google={account.reauthProviders.includes("google")}
+        busy={account.accountBusy}
+        onProvider={(provider) => {
+          void account.confirmReauthProvider(provider);
+        }}
+        onCancel={account.cancelReauth}
       />
       <ConfirmDialog
         open={library.showRemoveTextPrompt}
