@@ -60,7 +60,7 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
       <ConfirmDialog
         open={account.showClearAccountPrompt}
         title="Clear account data?"
-        body={`This removes texts, lookup history, and context sentences from your account and from this browser. Other signed-in devices remove their synced copies the next time they sync. It only works within ${freshMinutes} minutes of signing in; if that window has passed, Glossamer asks you to confirm with your sign-in provider, then continues. Language and highlighting return to the defaults and are not uploaded again until you change them. Your sign-in stays open.`}
+        body={`This removes texts, lookup history, and context sentences from your account and from this browser, and returns preferences to their defaults. Other signed-in devices remove their synced copies the next time they sync. Your sign-in stays open.`}
         confirmLabel="Clear account data"
         danger
         onConfirm={() => {
@@ -71,7 +71,7 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
       <ConfirmDialog
         open={account.showCloseAccountPrompt}
         title="Close account?"
-        body={`Permanently delete this Glossamer account?`}
+        body={`This permanently deletes your Glossamer account and clears its data from the browser.`}
         confirmLabel="Close account"
         danger
         onConfirm={() => {
