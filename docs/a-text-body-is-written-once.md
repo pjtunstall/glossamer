@@ -10,7 +10,7 @@ Every passage, lookup, and [context sentence](glossary.md#context-sentence) has 
 - **Passage titles.** Renaming a passage updates the title column on the same row.
 - **A lookup that missed and later succeeded.** If a history row was stored as `not_found` (for example, from an older version or an import) and clicking it again now finds a Wiktionary entry, that same ID is updated in place to `found`, with its [lemma](glossary.md#lemma) and definition chain filled in.
 
-Everything else — a passage's body and language, a lookup's [surface](glossary.md#surface) and sentence, and a context sentence — is written once per ID.
+Everything else — a passage's body and language, a lookup's [surface](glossary.md#surface) and sentence, and every field of a context — is written once per ID.
 
 ## How normal edits work
 
