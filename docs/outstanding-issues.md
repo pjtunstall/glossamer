@@ -1,14 +1,17 @@
 # Outstanding issues
 
-What [description.md](description.md), [reviews/fable/progress.md](reviews/fable/progress.md), and [personal-notes.md](personal-notes.md) still leave open. Each item is listed once. The last line names the documents that state it.
+What [description.md](description.md), [reviews/fable/progress.md](reviews/fable/progress.md), [personal-notes.md](personal-notes.md), and [terminology.md](terminology.md) still leave open. Each item is listed once. The last line names the documents that state it.
 
 Priority is how soon the item is worth changing.
 
+- **High.** Critical bugs; anything that leave data in an inconsistent state; terminology or documentation so confusing that it blocks progress.
 - **Medium.** A reader can be left with a stale library, a parked edit, a missed lookup, or a deployment that can be driven past its stated limits.
 - **Low.** A documented bound, a cache, or a choice that leaves saved texts in place.
 
 ## Contents
 
+- [Clarify terminology](#clarify-terminology) — high
+- [Clarify documentation](#clarify-documentation) — high
 - [Two open devices meet on the next sync](#two-open-devices-meet-on-the-next-sync) — medium
 - [A text body is written once](#a-text-body-is-written-once) — medium
 - [Removing a text leaves that language’s history](#removing-a-text-leaves-that-languages-history) — low
@@ -20,6 +23,22 @@ Priority is how soon the item is worth changing.
 - [Highlighting marks the clicked surface](#highlighting-marks-the-clicked-surface) — low
 - [A timed-out request is not retried](#a-timed-out-request-is-not-retried) — medium
 - [The parchment background is undecided](#the-parchment-background-is-undecided) — low
+
+## Clarify terminology
+
+**Priority: high.**
+
+We need to clarify our terminology, as detailed in [terminology.md](terminology.md), and then update code and docs, including [glossary](glossary.md) and [openapi.yaml](../openapi.yaml).
+
+[terminology.md](terminology.md), [glossary](glossary.md), [openapi.yaml](../openapi.yaml).
+
+## Clarify documentation
+
+**Priority: high.**
+
+Overhaul documentation to make it readable.
+
+[description.md](description.md), [lessons](lessons.md).
 
 ## Two open devices meet on the next sync
 

@@ -47,6 +47,8 @@ I asked Grok to write a easy-going, human-friendly [detailed](docs/description.m
 
 I discovered other sorts of careless language. About one example, it conceded, "The sentence is hard to read because both words are already used for other things in this doc." (One word was used for three distinct things!)
 
+> Yes — in this app “page” already means reader chunk, web document, and Wiktionary entry. In openapi.yaml it means a third thing: one pull response.
+
 There has actually been some research suggesting that AI text has grown harder to understand recently.<sup id="ref-f1">[1](#f1)</sup> A sucker for punishment, I asked Grok to apply the findings of this research to make the documentation more readable.
 
 I'll now try again, going through each section to understand it and the code it relates to, and probably do some rewriting...
