@@ -1,5 +1,13 @@
 # Glossamer
 
+**Note: This commit/tag marks the end of the offline-first, multi-device sync line of development (preserved here for reference, along with its remaining issues in [docs/remaining-sync-bugs.md](docs/remaining-sync-bugs.md)). Subsequent commits will simplify Glossamer so that signed-in mode talks directly to the server via straightforward CRUD routes, while keeping local guest mode (IndexedDB) and one-time guest-to-account import on sign-in. In the end, offline/signed-in sync didn't feel worth the ongoing complexity tax on future features, given that:**
+
+- **The custom sync engine grew to roughly 30% of the codebase and most of its state-machine complexity**
+- **Each audit continued to uncover subtle seam bugs**
+- **Looking up uncached words already requires a network connection**
+- **This is a casual language-learning aid**
+- **OAuth sign-in presents not much friction for the user**
+
 ## Table of contents
 
 - [What is this?](#what-is-this)
