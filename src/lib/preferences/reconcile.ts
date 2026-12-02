@@ -1,3 +1,5 @@
+import type { PaletteId } from "@/lib/palette";
+
 /**
  * Pure preference sync rules. localStorage is applied by the caller.
  *
@@ -9,6 +11,7 @@ export type PreferenceValues = {
   language: string;
   languageLabel: string;
   highlighting: boolean;
+  palette: PaletteId;
 };
 
 export type LocalPreferences = PreferenceValues & {
@@ -43,6 +46,7 @@ export function reconcilePull(
     language: server.language,
     languageLabel: server.languageLabel || server.language,
     highlighting: server.highlighting,
+    palette: server.palette,
     updatedAt: server.updatedAt,
     dirty: false,
     ...sameOwner(local),
@@ -81,6 +85,7 @@ export function reconcileRejectedPush(
       language: server.language,
       languageLabel: server.languageLabel || server.language,
       highlighting: server.highlighting,
+      palette: server.palette,
       updatedAt: server.updatedAt,
       dirty: false,
       ...sameOwner(local),
@@ -90,6 +95,7 @@ export function reconcileRejectedPush(
     language: local.language,
     languageLabel: local.languageLabel,
     highlighting: local.highlighting,
+    palette: local.palette,
     updatedAt: server.updatedAt,
     dirty: true,
     ...sameOwner(local),
@@ -110,6 +116,7 @@ export function notePreferencePushAccepted(
     local.language === sent.language &&
     local.languageLabel === sent.languageLabel &&
     local.highlighting === sent.highlighting &&
+    local.palette === sent.palette &&
     local.dirty === sent.dirty &&
     local.updatedAt === sent.updatedAt;
   if (unchanged) {
@@ -117,6 +124,7 @@ export function notePreferencePushAccepted(
       language: sent.language,
       languageLabel: sent.languageLabel,
       highlighting: sent.highlighting,
+      palette: sent.palette,
       updatedAt: serverUpdatedAt,
       dirty: false,
       ...sameOwner(local),
@@ -134,6 +142,7 @@ export function preferencePushBody(
     language: local.language,
     languageLabel: local.languageLabel,
     highlighting: local.highlighting,
+    palette: local.palette,
     updatedAt: local.updatedAt,
   };
 }

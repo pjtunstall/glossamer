@@ -17,6 +17,7 @@ function local(patch: Partial<LocalPreferences> = {}): LocalPreferences {
     language: "la",
     languageLabel: "Latin",
     highlighting: false,
+    palette: "sand",
     updatedAt: base,
     dirty: false,
     ...patch,
@@ -28,6 +29,7 @@ function server(patch: Partial<ServerPreferences> = {}): ServerPreferences {
     language: "en",
     languageLabel: "English",
     highlighting: true,
+    palette: "sand",
     updatedAt: newer,
     ...patch,
   };
@@ -52,6 +54,7 @@ describe("preference pull", () => {
       language: "en",
       languageLabel: "English",
       highlighting: true,
+      palette: "sand",
       updatedAt: newer,
       dirty: false,
     });
@@ -85,6 +88,7 @@ describe("preference push", () => {
       language: "la",
       languageLabel: "Latin",
       highlighting: false,
+      palette: "sand",
       updatedAt: base,
     });
   });
@@ -96,6 +100,12 @@ describe("preference push", () => {
       updatedAt: newer,
       dirty: false,
     });
+  });
+
+  it("keeps a dirty palette and takes a clean one from the server", () => {
+    const dirty = local({ dirty: true, palette: "ash" });
+    expect(reconcilePull(dirty, server({ palette: "sand" })).palette).toBe("ash");
+    expect(reconcilePull(local(), server({ palette: "ash" })).palette).toBe("ash");
   });
 
   it("keeps a newer edit made while the push was in flight", () => {

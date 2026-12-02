@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { preferencePushBody } from "@/lib/preferences/reconcile";
 import {
   activatePreferenceOwner,
+  adoptLegacyPalette,
   editPreferences,
   readPreferences,
   writePreferenceRecord,
@@ -37,6 +38,7 @@ function guestRecord(patch: Partial<LocalPreferences> = {}): LocalPreferences {
     language: "fr",
     languageLabel: "French",
     highlighting: false,
+    palette: "sand",
     updatedAt: null,
     dirty: true,
     ownerId: null,
@@ -87,6 +89,7 @@ describe("preference owners", () => {
       language: "de",
       languageLabel: "German",
       highlighting: true,
+      palette: "sand",
       updatedAt: "2026-01-01T00:00:00.000Z",
       dirty: false,
       ownerId: "user-a",
@@ -115,6 +118,7 @@ describe("preference owners", () => {
       language: "la",
       languageLabel: "Latin",
       highlighting: false,
+      palette: "sand",
       updatedAt: "2026-01-01T00:00:00.000Z",
       dirty: true,
       ownerId: "user-a",
@@ -133,6 +137,7 @@ describe("preference owners", () => {
       language: "la",
       languageLabel: "Latin",
       highlighting: false,
+      palette: "ash",
       updatedAt: "2026-01-01T00:00:00.000Z",
       dirty: false,
       ownerId: "user-a",
@@ -144,6 +149,7 @@ describe("preference owners", () => {
       language: "la",
       languageLabel: "Latin",
       highlighting: false,
+      palette: "ash",
       updatedAt: null,
       dirty: false,
       ownerId: null,
@@ -172,5 +178,39 @@ describe("preference owners", () => {
       dirty: true,
       ownerId: null,
     });
+  });
+});
+
+describe("legacy palette", () => {
+  it("saves Rose from the old key as Ash and drops the key", () => {
+    localStorage.setItem(
+      "glossamer.preferences",
+      JSON.stringify({
+        language: "fr",
+        languageLabel: "French",
+        highlighting: false,
+        updatedAt: null,
+        dirty: false,
+        ownerId: null,
+      }),
+    );
+    localStorage.setItem("glossamer.palette", "rose");
+
+    expect(adoptLegacyPalette()).toBe("ash");
+    expect(readPreferences()).toMatchObject({
+      language: "fr",
+      palette: "ash",
+      dirty: true,
+    });
+    expect(localStorage.getItem("glossamer.palette")).toBeNull();
+  });
+
+  it("keeps an explicit Sand choice ahead of the old key", () => {
+    writePreferenceRecord(guestRecord({ palette: "sand", dirty: false }));
+    localStorage.setItem("glossamer.palette", "ash");
+
+    expect(adoptLegacyPalette()).toBe("sand");
+    expect(readPreferences().dirty).toBe(false);
+    expect(localStorage.getItem("glossamer.palette")).toBeNull();
   });
 });

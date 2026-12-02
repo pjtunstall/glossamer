@@ -1,4 +1,5 @@
 import type { GlossamerDB } from "@/lib/db/schema";
+import { normalizePalette } from "@/lib/palette";
 import { disambiguateTextTitles } from "@/lib/db/titles";
 import type { ContextRow, LookupRow, TextRow } from "@/lib/db/types";
 import {
@@ -109,6 +110,7 @@ function serverPreferences(
     language: payload.language,
     languageLabel: payload.languageLabel || payload.language,
     highlighting: payload.highlighting,
+    palette: normalizePalette(payload.palette),
     updatedAt: payload.updatedAt,
   };
 }

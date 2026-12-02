@@ -2,12 +2,18 @@ import {
   ANY_LANGUAGE_CODE,
   ANY_LANGUAGE_LABEL,
 } from "@/lib/languages/types";
+import {
+  PALETTE_STORAGE_KEY,
+  PREFERENCES_ACTIVE_KEY,
+  normalizePalette,
+  type PaletteId,
+} from "@/lib/palette";
 import type {
   LocalPreferences,
   PreferenceValues,
 } from "@/lib/preferences/reconcile";
 
-const ACTIVE_KEY = "glossamer.preferences";
+const ACTIVE_KEY = PREFERENCES_ACTIVE_KEY;
 const GUEST_KEY = "glossamer.preferences.guest";
 
 export type { LocalPreferences, PreferenceValues };
@@ -17,6 +23,7 @@ export function defaultPreferences(): LocalPreferences {
     language: ANY_LANGUAGE_CODE,
     languageLabel: ANY_LANGUAGE_LABEL,
     highlighting: true,
+    palette: "sand",
     updatedAt: null,
     dirty: false,
     ownerId: null,
@@ -61,6 +68,7 @@ function parsePreferences(raw: string | null): LocalPreferences | null {
         typeof parsed.highlighting === "boolean"
           ? parsed.highlighting
           : defaults.highlighting,
+      palette: normalizePalette(parsed.palette),
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
       dirty: parsed.dirty === true,
       ...(ownerId === undefined ? {} : { ownerId }),
@@ -101,6 +109,7 @@ function freshRecord(userId: string | null, visible: LocalPreferences): LocalPre
       language: visible.language,
       languageLabel: visible.languageLabel,
       highlighting: visible.highlighting,
+      palette: visible.palette,
       updatedAt: null,
       dirty: false,
       ownerId: null,
@@ -145,12 +154,49 @@ export function editPreferences(
     language: patch.language ?? current.language,
     languageLabel: patch.languageLabel ?? current.languageLabel,
     highlighting: patch.highlighting ?? current.highlighting,
+    palette: patch.palette ?? current.palette,
     updatedAt: current.updatedAt,
     dirty: true,
     ...(current.ownerId === undefined ? {} : { ownerId: current.ownerId }),
   };
   writePreferenceRecord(next);
   return next;
+}
+
+/**
+ * Fold a choice made before palettes were preferences into the active record.
+ * An explicit palette on the record wins. Rose is saved as Ash.
+ */
+export function adoptLegacyPalette(): PaletteId {
+  const current = readPreferences();
+  const store = browserStorage();
+  if (!store) return current.palette;
+
+  const legacy = store.getItem(PALETTE_STORAGE_KEY);
+  store.removeItem(PALETTE_STORAGE_KEY);
+
+  let rawPalette: unknown;
+  let hasField = false;
+  try {
+    const raw = store.getItem(ACTIVE_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (isRecord(parsed) && "palette" in parsed) {
+        hasField = true;
+        rawPalette = parsed.palette;
+      }
+    }
+  } catch {
+    hasField = false;
+  }
+
+  if (hasField && rawPalette === "rose") {
+    return editPreferences({ palette: "ash" }).palette;
+  }
+  if (!hasField && (legacy === "ash" || legacy === "rose")) {
+    return editPreferences({ palette: "ash" }).palette;
+  }
+  return current.palette;
 }
 
 /** Defaults, clean, with no remembered server time. A later sync will not push them. */

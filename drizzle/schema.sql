@@ -232,10 +232,12 @@ CREATE TABLE "preferences" (
 	"language" text DEFAULT '?' NOT NULL,
 	"language_label" text DEFAULT 'Any' NOT NULL,
 	"highlighting" boolean DEFAULT true NOT NULL,
+	"palette" text DEFAULT 'sand' NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "preferences_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action,
 	CONSTRAINT "preferences_language_len" CHECK (char_length("language") <= 32),
-	CONSTRAINT "preferences_language_label_len" CHECK (char_length("language_label") <= 120)
+	CONSTRAINT "preferences_language_label_len" CHECK (char_length("language_label") <= 120),
+	CONSTRAINT "preferences_palette" CHECK ("palette" in ('sand', 'ash'))
 );
 
 CREATE TABLE "texts" (

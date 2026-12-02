@@ -612,6 +612,7 @@ export function useAccount(deps: AccountDeps) {
         languageLabel:
           payload.preferences.languageLabel || payload.preferences.language,
         highlighting: payload.preferences.highlighting,
+        palette: payload.preferences.palette === "ash" ? "ash" : "sand",
         updatedAt: payload.preferences.updatedAt,
         dirty: false,
       });

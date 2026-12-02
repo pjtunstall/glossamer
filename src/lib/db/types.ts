@@ -1,4 +1,5 @@
 import type { LimitCode } from "@/lib/limitMessages";
+import type { PaletteId } from "@/lib/palette";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 
 export type TextRow = {
@@ -86,6 +87,7 @@ export type GuestExport = {
     language: string;
     languageLabel: string;
     highlighting: boolean;
+    palette: PaletteId;
   };
   texts: TextRow[];
   lookups: LookupRow[];

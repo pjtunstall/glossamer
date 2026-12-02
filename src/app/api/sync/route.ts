@@ -2,6 +2,7 @@ import { EDITION, SYNC_BATCH, SYNC_MAX_BODY_BYTES } from "@/lib/config";
 import { allocateUniqueTitle } from "@/lib/db/titles";
 import { dbConstraintMessage } from "@/lib/limitMessages";
 import { clampLookupChain } from "@/lib/lookup/chain";
+import { normalizePalette } from "@/lib/palette";
 import { preferencePushVerdict } from "@/lib/preferences/reconcile";
 import { limitFailureFromDbError } from "@/lib/server/dbErrors";
 import { allowSyncRequest } from "@/lib/server/inboundLimit";
@@ -62,6 +63,7 @@ function asPrefs(
     language: row.language,
     languageLabel: row.languageLabel,
     highlighting: row.highlighting,
+    palette: normalizePalette(row.palette),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -337,6 +339,10 @@ export async function POST(request: Request): Promise<Response> {
             ? clampLanguageLabel(body.preferences.languageLabel)
             : language;
         const highlighting = Boolean(body.preferences.highlighting);
+        const palette =
+          body.preferences.palette == null
+            ? normalizePalette(initialPrefs?.palette)
+            : normalizePalette(body.preferences.palette);
 
         await tx
           .insert(preferences)
@@ -345,6 +351,7 @@ export async function POST(request: Request): Promise<Response> {
             language,
             languageLabel,
             highlighting,
+            palette,
             updatedAt: syncedAt,
           })
           .onConflictDoUpdate({
@@ -353,6 +360,7 @@ export async function POST(request: Request): Promise<Response> {
               language,
               languageLabel,
               highlighting,
+              palette,
               updatedAt: syncedAt,
             },
           });
@@ -361,6 +369,7 @@ export async function POST(request: Request): Promise<Response> {
           language,
           languageLabel,
           highlighting,
+          palette,
           updatedAt: syncedAt.toISOString(),
         };
         preferencesStatus = "updated";

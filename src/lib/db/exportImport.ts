@@ -7,6 +7,7 @@ import {
   importTextsQuotaMessage,
 } from "@/lib/limitMessages";
 import { clampLookupChain } from "@/lib/lookup/chain";
+import { normalizePalette, type PaletteId } from "@/lib/palette";
 import { editPreferences, readPreferences } from "@/lib/preferences";
 import { admitsRows } from "@/lib/rowCap";
 import { contextId } from "@/lib/sync/contextId";
@@ -59,6 +60,7 @@ export async function exportGuestData(db: GlossamerDB): Promise<GuestExport> {
       language: prefs.language,
       languageLabel: prefs.languageLabel,
       highlighting: prefs.highlighting,
+      palette: prefs.palette,
     },
     texts: texts.map(stripTransientFields),
     lookups: lookups.map(stripTransientFields),
@@ -74,6 +76,7 @@ export type ParsedImportData = {
     language?: string;
     languageLabel?: string;
     highlighting?: boolean;
+    palette?: PaletteId;
   } | null;
   skipped: ImportSkip[];
 };
@@ -365,6 +368,9 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
       ...(typeof data.preferences.highlighting === "boolean"
         ? { highlighting: data.preferences.highlighting }
         : {}),
+      ...(typeof data.preferences.palette === "string"
+        ? { palette: normalizePalette(data.preferences.palette) }
+        : {}),
     };
   }
 
@@ -412,6 +418,7 @@ export async function importGuestData(
       language: preferences.language ?? prefs.language,
       languageLabel: preferences.languageLabel ?? prefs.languageLabel,
       highlighting: preferences.highlighting ?? prefs.highlighting,
+      palette: preferences.palette ?? prefs.palette,
     });
   }
 

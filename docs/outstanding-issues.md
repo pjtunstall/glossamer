@@ -71,14 +71,8 @@ The 20 MB text cap counts Unicode code points times two, on the browser and in P
 
 ## Highlighting marks the clicked surface
 
-**Priority: low.** Highlighting is page-scoped and follows the lookup case fold. It does not lose data.
+**Priority: low.** Highlighting is page-scoped and surface only.
 
-Highlighting marks every case-insensitive match of the last clicked surface on the current page. It uses the same case fold as lookup.
+Highlighting marks every case-insensitive match of the last clicked surface on the current page rather than being applied to the whole passage. It uses the same case fold as lookup. It doesn't include other forms sharing the same lemma, but I think we should accept that; including them would require looking up all words in advance.
 
 [description.md](description.md) (what the user can do, lookup behavior).
-
-## The parchment background is undecided
-
-**Priority: low.** This is a visual choice. It does not affect saved data.
-
-The page background is the parchment color in `src/app/globals.css`. Whether that effect should stay is an open decision.

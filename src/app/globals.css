@@ -18,6 +18,12 @@
   --color-text-muted: color-mix(in oklch, var(--color-espresso) 58%, var(--color-fawn));
   --color-border: color-mix(in oklch, var(--color-plum) 28%, var(--color-parchment));
   --color-focus: var(--color-terracotta);
+  /* Text and button fills that must stay readable when a palette's mid color is light. */
+  --color-ink: var(--color-plum);
+  --color-link: var(--color-terracotta);
+  --color-danger: var(--color-plum);
+  --color-on-accent: var(--color-parchment);
+  --color-on-danger: var(--color-parchment);
 
   --scrollbar-thumb: color-mix(in oklch, var(--color-plum) 62%, var(--color-fawn));
   --scrollbar-track: color-mix(in oklch, var(--color-fawn) 38%, white);
@@ -48,6 +54,22 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   /* Compact layout width — keep in sync with max-width in the compact @media. */
   --compact-max-width: 36rem;
+}
+
+/*
+ * Palettes swap the five sand colors. Each one keeps a dark ink for text and
+ * buttons; lighter swatches tint the page, panels, and highlights.
+ * Swatches in the menu use these same values (see PaletteMenu).
+ */
+[data-palette="ash"] {
+  /* dust gray, taupe, silver, chestnut, burnt rose */
+  --color-espresso: oklch(43% 0.111 29.6);
+  --color-plum: oklch(44.1% 0.123 21.8);
+  --color-terracotta: var(--color-plum);
+  --color-fawn: oklch(78.5% 0.017 79.3);
+  --color-gold: oklch(90.9% 0.014 39.4);
+  --color-bg-panel: color-mix(in oklch, oklch(64.2% 0.021 17.7) 58%, white);
+  --color-text-muted: color-mix(in oklch, var(--color-espresso) 72%, var(--color-fawn));
 }
 
 @media (prefers-contrast: more) {
@@ -155,7 +177,7 @@ body {
   font-size: clamp(1.35rem, 2.5vw, 1.75rem);
   font-weight: 600;
   letter-spacing: -0.02em;
-  color: var(--color-plum);
+  color: var(--color-ink);
   white-space: nowrap;
 }
 
@@ -255,7 +277,7 @@ body {
 }
 
 .header-info[aria-pressed="true"] {
-  color: var(--color-plum);
+  color: var(--color-ink);
   background: color-mix(in oklch, var(--color-fawn) 55%, transparent);
 }
 
@@ -286,7 +308,7 @@ body {
 }
 
 .info-panel a {
-  color: var(--color-plum);
+  color: var(--color-ink);
   text-underline-offset: 0.12em;
 }
 
@@ -310,7 +332,7 @@ body {
 
 .header-menu__trigger[aria-expanded="true"] {
   background: color-mix(in oklch, var(--color-fawn) 55%, transparent);
-  color: var(--color-plum);
+  color: var(--color-ink);
 }
 
 .header-menu__trigger[aria-expanded="true"]:hover,
@@ -421,7 +443,9 @@ body {
 }
 
 .header-menu__item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
   width: 100%;
   margin: 0;
   padding: 0.55rem 0.7rem;
@@ -435,6 +459,15 @@ body {
   cursor: pointer;
 }
 
+.header-menu__hint {
+  margin-inline-start: auto;
+  color: var(--color-text-muted);
+}
+
+.header-menu__item--subtrigger {
+  anchor-name: --palette-menu;
+}
+
 .header-menu__item:hover,
 .header-menu__item:focus-visible {
   background: color-mix(in oklch, var(--color-fawn) 55%, transparent);
@@ -442,13 +475,131 @@ body {
 }
 
 .header-menu__item[aria-pressed="true"] {
-  color: var(--color-plum);
+  color: var(--color-ink);
 }
 
 /* Compact-only: Info / Legal live in the menu when the bar is tight. */
 .header-menu__item.header-menu__item--doc {
   display: none;
 }
+
+.header-menu.header-menu--sub {
+  top: auto;
+  right: auto;
+  inset: auto;
+  min-width: 15rem;
+  overflow: visible;
+}
+
+/* Side bands, outside the choices, so the pointer can cross onto the submenu. */
+.header-menu.header-menu--sub::before,
+.header-menu.header-menu--sub::after {
+  content: "";
+  position: absolute;
+  inset-block: -0.5rem;
+  width: 0.95rem;
+}
+
+.header-menu.header-menu--sub::before {
+  inset-inline-start: -0.95rem;
+}
+
+.header-menu.header-menu--sub::after {
+  inset-inline-end: -0.95rem;
+}
+
+@supports (position-area: inline-end) {
+  .header-menu.header-menu--sub {
+    position-anchor: --palette-menu;
+    position-area: inline-end span-block-end;
+    position-try-fallbacks: flip-inline, flip-block, --palette-menu-below;
+    /* Overlap the trigger slightly so the pointer can cross onto the submenu. */
+    margin-inline-start: -0.2rem;
+  }
+
+  @position-try --palette-menu-below {
+    position-area: block-end span-inline-end;
+    margin-inline-start: 1rem;
+    min-inline-size: 0;
+    max-inline-size: calc(100% - 1rem);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .header-menu.header-menu--sub {
+    translate: -0.35rem 0;
+  }
+
+  .header-menu.header-menu--sub:popover-open {
+    translate: 0 0;
+  }
+
+  @starting-style {
+    .header-menu.header-menu--sub:popover-open {
+      opacity: 0;
+      translate: -0.35rem 0;
+    }
+  }
+}
+
+/* Safe triangle: the pointer can travel diagonally onto the submenu.
+   Without sign(), skip it — an unclipped ::before would cover the viewport. */
+@supports (width: calc(sign(1px) * 1px)) {
+  .header-menu--sub[data-bridge]::before {
+    content: "";
+    position: absolute;
+    width: auto;
+    height: auto;
+    inset: -100vh -100vw;
+    --bridge-slack: 5px;
+    --bridge-side: sign(var(--pointer-x));
+    --bridge-edge: calc(50% + var(--bridge-side) * (50% - 100vw));
+    --bridge-apex: calc(100vw + var(--pointer-x) + var(--bridge-side) * var(--bridge-slack));
+    clip-path: polygon(
+      var(--bridge-apex) calc(100vh + var(--pointer-y) - var(--bridge-slack)),
+      var(--bridge-edge) 100vh,
+      var(--bridge-edge) calc(100% - 100vh),
+      var(--bridge-apex) calc(100vh + var(--pointer-y) + var(--bridge-slack))
+    );
+  }
+}
+
+.header-menu--sub .header-menu__item::before {
+  content: "";
+  flex: none;
+  width: 1rem;
+  text-align: center;
+}
+
+.header-menu--sub .header-menu__item[aria-checked="true"]::before {
+  content: "✓";
+}
+
+.palette-swatch {
+  display: inline-flex;
+  flex: none;
+  margin-inline-start: auto;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+}
+
+.palette-swatch span {
+  width: 0.7rem;
+  height: 0.7rem;
+}
+
+.palette-swatch--sand span:nth-child(1) { background: oklch(34.9% 0.044 21.6); }
+.palette-swatch--sand span:nth-child(2) { background: oklch(42.1% 0.088 10.4); }
+.palette-swatch--sand span:nth-child(3) { background: oklch(54.1% 0.121 30.5); }
+.palette-swatch--sand span:nth-child(4) { background: oklch(80.9% 0.074 83); }
+.palette-swatch--sand span:nth-child(5) { background: oklch(86.3% 0.092 107.5); }
+
+.palette-swatch--ash span:nth-child(1) { background: oklch(90.9% 0.014 39.4); }
+.palette-swatch--ash span:nth-child(2) { background: oklch(64.2% 0.021 17.7); }
+.palette-swatch--ash span:nth-child(3) { background: oklch(78.5% 0.017 79.3); }
+.palette-swatch--ash span:nth-child(4) { background: oklch(43% 0.111 29.6); }
+.palette-swatch--ash span:nth-child(5) { background: oklch(44.1% 0.123 21.8); }
 
 .panels {
   display: grid;
@@ -513,7 +664,7 @@ body {
 
 .panel-splitter:hover,
 .panel-splitter:focus-visible {
-  color: var(--color-plum);
+  color: var(--color-ink);
 }
 
 .panel-splitter:focus-visible {
@@ -833,7 +984,7 @@ html.is-panel-splitting-col * {
 .history-list__delete:hover,
 .history-list__delete:focus-visible {
   background: color-mix(in oklch, var(--color-fawn) 45%, transparent);
-  color: var(--color-plum);
+  color: var(--color-ink);
   outline: none;
 }
 
@@ -930,7 +1081,7 @@ html.is-panel-splitting-col * {
 }
 
 .attribution a {
-  color: var(--color-plum);
+  color: var(--color-ink);
 }
 
 .reader-toolbar {
@@ -967,7 +1118,7 @@ html.is-panel-splitting-col * {
 .reader-toolbar .reader-toolbar__icon:hover,
 .reader-toolbar .reader-toolbar__icon:focus-visible {
   background: color-mix(in oklch, var(--color-fawn) 45%, transparent);
-  color: var(--color-plum);
+  color: var(--color-ink);
 }
 
 .reader-meta {
@@ -1017,7 +1168,7 @@ html.is-panel-splitting-col * {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--color-plum);
+  color: var(--color-ink);
   line-height: 1;
   transition: transform 150ms var(--ease-out);
 }
@@ -1089,7 +1240,7 @@ html.is-panel-splitting-col * {
 }
 
 .reader-switcher__item[aria-current="true"] {
-  color: var(--color-plum);
+  color: var(--color-ink);
 }
 
 .reader-pager {
@@ -1241,7 +1392,7 @@ html.is-panel-splitting-col * {
   margin: 0;
   font-size: clamp(1.35rem, 2.5vw, 1.75rem);
   font-weight: 600;
-  color: var(--color-plum);
+  color: var(--color-ink);
 }
 
 .def-entry__ipa {
@@ -1294,7 +1445,7 @@ html.is-panel-splitting-col * {
 
 .def-lemma-link {
   font: inherit;
-  color: var(--color-terracotta);
+  color: var(--color-link);
   background: none;
   border: 0;
   padding: 0;
@@ -1304,7 +1455,7 @@ html.is-panel-splitting-col * {
 }
 
 .def-lemma-link:hover {
-  color: var(--color-plum);
+  color: var(--color-ink);
 }
 
 .def-examples {
@@ -1337,7 +1488,7 @@ html.is-panel-splitting-col * {
 
 .def-forms summary {
   cursor: pointer;
-  color: var(--color-plum);
+  color: var(--color-ink);
   font-weight: 600;
 }
 
@@ -1374,14 +1525,14 @@ html.is-panel-splitting-col * {
   font-size: clamp(1.35rem, 2.4vw, 1.7rem);
   font-weight: 600;
   letter-spacing: -0.02em;
-  color: var(--color-plum);
+  color: var(--color-ink);
 }
 
 .info-panel__subtitle {
   margin: 0.35rem 0 0;
   font-size: 1.05rem;
   font-weight: 600;
-  color: var(--color-plum);
+  color: var(--color-ink);
 }
 
 .info-panel p {
@@ -1499,7 +1650,7 @@ html.is-panel-splitting-col * {
 .field input:focus-visible,
 .field select:focus-visible,
 .field textarea:focus-visible {
-  border-color: var(--color-terracotta);
+  border-color: var(--color-focus);
   background: white;
   /* Inset ring — outward outlines get clipped by .panel__body overflow. */
   outline-color: var(--color-focus);
@@ -1607,7 +1758,7 @@ html.is-panel-splitting-col * {
 }
 
 .btn--primary {
-  color: var(--color-parchment);
+  color: var(--color-on-accent);
   background: var(--color-terracotta);
   border-color: var(--color-terracotta);
 }
@@ -1618,7 +1769,7 @@ html.is-panel-splitting-col * {
 }
 
 .btn--ghost {
-  color: var(--color-plum);
+  color: var(--color-ink);
   background: transparent;
   border-color: var(--color-border);
 }
@@ -1630,14 +1781,14 @@ html.is-panel-splitting-col * {
 
 /* Solid like primary; plum marks a destructive confirm. */
 .btn--danger {
-  color: var(--color-parchment);
-  background: var(--color-plum);
-  border-color: var(--color-plum);
+  color: var(--color-on-danger);
+  background: var(--color-danger);
+  border-color: var(--color-danger);
 }
 
 .btn--danger:hover {
-  background: color-mix(in oklch, var(--color-plum) 78%, var(--color-espresso));
-  border-color: color-mix(in oklch, var(--color-plum) 78%, var(--color-espresso));
+  background: color-mix(in oklch, var(--color-danger) 78%, var(--color-espresso));
+  border-color: color-mix(in oklch, var(--color-danger) 78%, var(--color-espresso));
 }
 
 .btn--quiet {
@@ -1648,7 +1799,7 @@ html.is-panel-splitting-col * {
 }
 
 .btn--quiet:hover {
-  color: var(--color-plum);
+  color: var(--color-ink);
 }
 
 .btn.info-panel__close {

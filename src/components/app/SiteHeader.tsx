@@ -4,6 +4,7 @@ import { AuthControls } from "@/components/AuthControls";
 import { BrandMark } from "@/components/BrandMark";
 import { useId, useRef, useState, type ToggleEvent } from "react";
 import { BookIcon, SearchIcon } from "./icons";
+import { PaletteMenu } from "./PaletteMenu";
 import type { AccountModel } from "./useAccount";
 import type { ChromeApi } from "./useChrome";
 import type { LibraryModel } from "./useLibrary";
@@ -166,6 +167,11 @@ export function SiteHeader({
           >
             {library.highlighting ? "Don't highlight" : "Highlight"}
           </button>
+          <PaletteMenu
+            palette={library.palette}
+            onChoose={library.choosePalette}
+            onPicked={closeMenu}
+          />
           <button
             type="button"
             className="header-menu__item"

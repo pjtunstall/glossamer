@@ -49,7 +49,7 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
       <ConfirmDialog
         open={account.showClearBrowserPrompt}
         title="Clear browser data?"
-        body="This permanently removes texts, lookup history, and context sentences stored in this browser. Language and highlighting return to the defaults. Export first if you want a backup."
+        body="This permanently removes texts, lookup history, and context sentences stored in this browser. Language, highlighting, and palette return to the defaults. Export first if you want a backup."
         confirmLabel="Clear browser data"
         danger
         onConfirm={() => {

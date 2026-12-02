@@ -45,7 +45,7 @@ export const accountSync = pgTable("account_sync", {
 });
 
 /**
- * Per-user preferences (last language + highlighting). Synced while signed in.
+ * Per-user preferences (language, highlighting, palette). Synced while signed in.
  * `userId` matches Better Auth's `user.id`.
  */
 export const preferences = pgTable(
@@ -57,6 +57,7 @@ export const preferences = pgTable(
     language: text("language").notNull().default("?"),
     languageLabel: text("language_label").notNull().default("Any"),
     highlighting: boolean("highlighting").notNull().default(true),
+    palette: text("palette").notNull().default("sand"),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -69,6 +70,10 @@ export const preferences = pgTable(
     check(
       "preferences_language_label_len",
       sql`char_length(${table.languageLabel}) <= ${lim(MAX_LANGUAGE_LABEL_CHARS)}`,
+    ),
+    check(
+      "preferences_palette",
+      sql`${table.palette} in ('sand', 'ash')`,
     ),
   ],
 );

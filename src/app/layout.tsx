@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
+import Script from "next/script";
 import { fontVariables } from "@/lib/fonts";
+import { PALETTE_BOOT_SCRIPT } from "@/lib/palette";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -8,10 +11,16 @@ export const metadata: Metadata = {
     "Read texts in another language with Wiktionary definitions beside the page.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
-    <html lang="en" className={fontVariables}>
-      <body>{children}</body>
+    <html lang="en" className={fontVariables} suppressHydrationWarning>
+      <body>
+        {children}
+        <Script id="glossamer-palette" strategy="beforeInteractive" nonce={nonce}>
+          {PALETTE_BOOT_SCRIPT}
+        </Script>
+      </body>
     </html>
   );
 }

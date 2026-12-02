@@ -1,4 +1,5 @@
 import { SYNC_BATCH, SYNC_MAX_BODY_BYTES } from "@/lib/config";
+import { normalizePalette } from "@/lib/palette";
 import {
   parseExportPayload,
   type ImportSkip,
@@ -201,6 +202,7 @@ export async function POST(request: Request): Promise<Response> {
             language: existingPrefs.language,
             languageLabel: existingPrefs.languageLabel,
             highlighting: existingPrefs.highlighting,
+            palette: normalizePalette(existingPrefs.palette),
             updatedAt: existingPrefs.updatedAt.toISOString(),
           }
         : null;
@@ -214,6 +216,9 @@ export async function POST(request: Request): Promise<Response> {
             (language === "?" ? "Any" : language));
         const highlighting =
           importedPrefs.highlighting ?? existingPrefs?.highlighting ?? true;
+        const palette = normalizePalette(
+          importedPrefs.palette ?? existingPrefs?.palette,
+        );
 
         await tx
           .insert(preferences)
@@ -222,6 +227,7 @@ export async function POST(request: Request): Promise<Response> {
             language,
             languageLabel,
             highlighting,
+            palette,
             updatedAt: syncedAt,
           })
           .onConflictDoUpdate({
@@ -230,6 +236,7 @@ export async function POST(request: Request): Promise<Response> {
               language,
               languageLabel,
               highlighting,
+              palette,
               updatedAt: syncedAt,
             },
           });
@@ -238,6 +245,7 @@ export async function POST(request: Request): Promise<Response> {
           language,
           languageLabel,
           highlighting,
+          palette,
           updatedAt: syncedAt.toISOString(),
         };
       }

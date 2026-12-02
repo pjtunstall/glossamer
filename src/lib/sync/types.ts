@@ -1,4 +1,5 @@
 import type { LimitCode } from "@/lib/limitMessages";
+import type { PaletteId } from "@/lib/palette";
 
 /** Wire shapes for /api/sync (ISO date strings). */
 
@@ -6,6 +7,7 @@ export type SyncPreferencesPayload = {
   language: string;
   languageLabel: string;
   highlighting: boolean;
+  palette: PaletteId;
   updatedAt: string;
 };
 
@@ -14,6 +16,7 @@ export type SyncPreferencePush = {
   language: string;
   languageLabel: string;
   highlighting: boolean;
+  palette: PaletteId;
   updatedAt: string | null;
 };
 

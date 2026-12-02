@@ -25,8 +25,10 @@ import {
 import type { TextRow } from "@/lib/db/types";
 import { textTooLongMessage } from "@/lib/limitMessages";
 import { clearDefineCache } from "@/lib/lookup/fetchDefine";
+import { applyPalette, type PaletteId } from "@/lib/palette";
 import {
   activatePreferenceOwner,
+  adoptLegacyPalette,
   editPreferences,
   readPreferences,
   type LocalPreferences,
@@ -83,11 +85,18 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const [showForm, setShowForm] = useState(true);
   const [pageIndex, setPageIndex] = useState(0);
   const [highlighting, setHighlighting] = useState(initialPrefs.highlighting);
+  const [palette, setPalette] = useState<PaletteId>(initialPrefs.palette);
   const [showSignInSyncPrompt, setShowSignInSyncPrompt] = useState(false);
   const [signInGuestCounts, setSignInGuestCounts] =
     useState<GuestDataCounts | null>(null);
   const [showRemoveTextPrompt, setShowRemoveTextPrompt] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+
+  useLayoutEffect(() => {
+    const next = adoptLegacyPalette();
+    setPalette(next);
+    applyPalette(next);
+  }, []);
 
   useLayoutEffect(() => {
     activeIdRef.current = activeId;
@@ -115,6 +124,8 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
 
   function applyPreferencesToUi(prefs: LocalPreferences, forceDraft = false) {
     setHighlighting(prefs.highlighting);
+    setPalette(prefs.palette);
+    applyPalette(prefs.palette);
     draft.applyLanguage(prefs, forceDraft || !showFormRef.current);
   }
 
@@ -222,6 +233,13 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     return enqueueAccountWork(async () => {
       await syncNow(quiet, scope);
     });
+  }
+
+  function choosePalette(id: PaletteId) {
+    setPalette(id);
+    applyPalette(id);
+    editPreferences({ palette: id });
+    if (session?.user && syncAcceptsNewWork()) void performSync(true);
   }
 
   function toggleHighlighting() {
@@ -459,6 +477,8 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
 
         const prefs = readPreferences();
         setHighlighting(prefs.highlighting);
+        setPalette(prefs.palette);
+        applyPalette(prefs.palette);
 
         if (justSignedIn && userId) {
           const guestData = await guestHasData();
@@ -580,6 +600,8 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     currentPage,
     highlighting,
     toggleHighlighting,
+    palette,
+    choosePalette,
     storageNote: note.storageNote,
     noteRetry: note.noteRetry,
     setStorageNote: note.setStorageNote,
