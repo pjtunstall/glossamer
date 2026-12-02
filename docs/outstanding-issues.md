@@ -68,11 +68,3 @@ A pull slice that has already passed its client epoch check can still apply once
 The 20 MB text cap counts Unicode code points times two, on the browser and in Postgres. It is not the byte size of the UTF-8 string. A character that occupies four bytes still counts as two. Fable’s C8 is unchanged.
 
 [description.md](description.md) (configuration). [reviews/fable/progress.md](reviews/fable/progress.md) (C8).
-
-## Highlighting marks the clicked surface
-
-**Priority: low.** Highlighting is page-scoped and surface only.
-
-Highlighting marks every case-insensitive match of the last clicked surface on the current page rather than being applied to the whole passage. It uses the same case fold as lookup. It doesn't include other forms sharing the same lemma, but I think we should accept that; including them would require looking up all words in advance.
-
-[description.md](description.md) (what the user can do, lookup behavior).
