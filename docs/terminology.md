@@ -1,5 +1,6 @@
 # Terminology
 
+- [Relics](#relics)
 - [Lookups](#lookups)
   - [Overview](#overview)
   - [How one target is followed](#how-one-target-is-followed)
@@ -7,6 +8,10 @@
 - [Pages](#pages)
   - [Overview](#overview-1)
   - [Concepts](#concepts-1)
+
+## Relics
+
+Check for names that are relics of old ways of doing things that no longer apply, e.g. `sync-dialog__body` (we no longer really sync).
 
 ## Lookups
 

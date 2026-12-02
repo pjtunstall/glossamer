@@ -175,31 +175,12 @@ export function useAccount(deps: AccountDeps) {
     });
   }
 
-  async function handleSignInDiscardGuest() {
+  function handleSignInLeaveGuest() {
     deps.setShowSignInSyncPrompt(false);
     deps.setSignInGuestCounts(null);
-
-    await whileAccountBusy(async () => {
-      try {
-        await clearGuestData();
-        deps.setStorageNote("Discarded browser data from before sign-in.");
-      } catch {
-        deps.setStorageNote("Could not discard browser data.");
-      }
-    });
-  }
-
-  async function handleSignInCancelGuest() {
-    // Abort sign-in: leave guest data and guest preferences untouched.
-    deps.setShowSignInSyncPrompt(false);
-    deps.setSignInGuestCounts(null);
-    await whileAccountBusy(async () => {
-      try {
-        await signOut();
-      } catch {
-        deps.setStorageNote("Could not cancel sign-in.");
-      }
-    });
+    deps.setStorageNote(
+      "Left the data from before sign-in in this browser. Sign out to return to it.",
+    );
   }
 
   async function requestSignOut() {
@@ -453,8 +434,7 @@ export function useAccount(deps: AccountDeps) {
     confirmReauthProvider,
     cancelReauth,
     handleSignInBringGuest,
-    handleSignInDiscardGuest,
-    handleSignInCancelGuest,
+    handleSignInLeaveGuest,
     accountBusy,
     requestSignOut,
     confirmClearBrowser,

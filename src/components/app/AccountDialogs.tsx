@@ -25,12 +25,7 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
           onBring={() => {
             void account.handleSignInBringGuest();
           }}
-          onDiscard={() => {
-            void account.handleSignInDiscardGuest();
-          }}
-          onCancel={() => {
-            void account.handleSignInCancelGuest();
-          }}
+          onLeave={account.handleSignInLeaveGuest}
         />
       ) : null}
       <ConfirmDialog

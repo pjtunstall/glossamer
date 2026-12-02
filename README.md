@@ -13,7 +13,7 @@ Glossamer is a reading app for language learners. Paste a passage, pick its lang
 
 You can use it in Guest Mode, without signing in. In that case, your texts, lookup history, context sentences, and preferences stay in this browser.
 
-Alternatively, you can sign in with GitHub or Google. When signed in, your library and preferences are saved directly to your account in Postgres. The first time you create an account, you can bring guest data from this browser into it. Signing in to an account you already have does not ask.
+Alternatively, you can sign in with GitHub or Google. When signed in, your library and preferences are saved directly to your account in Postgres. The first time you create an account, if this browser already has saved texts, you can bring them into the account or leave them in the browser. Signing in to an account you already have does not ask; those texts stay here until you sign out.
 
 ## What is it made of?
 

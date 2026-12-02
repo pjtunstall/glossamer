@@ -131,10 +131,10 @@ export function AuthControls({
             <BrandMark className="sign-in-dialog__mark brand__mark brand__mark--busy-reverse" />
           ) : null}
           <p className="sync-dialog__body">
-            If you already have an account, data saved in this browser stays
-            here till you sign out. If this is the first time you're signing in,
-            you can choose whether to bring in data from the browser or discard
-            it.
+            The first time you create an account, if this browser already has
+            saved texts, you can add them to the account or leave them here.
+            Signing in to an account you already have leaves this browser&apos;s
+            texts here until you sign out.
           </p>
         </div>
         <div className="sign-in-dialog__actions">

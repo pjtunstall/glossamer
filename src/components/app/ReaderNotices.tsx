@@ -13,41 +13,45 @@ export function InfoNotice() {
         How to use Glossamer
       </h2>
       <p>
-        Choose a language, paste a passage, and open the reader. Click any word
-        to look it up.
+        Pick a language, paste a passage, and open the reader. Click any word to
+        look it up. There's a limit of up to {limitLabel}.
       </p>
-      <p>See your lookup history for definitions that you found previously.</p>
+      <p>See your lookup history for definitions you found previously.</p>
       <p>
         <strong>Highlight / Don&apos;t highlight</strong>, in the menu, toggles
         whether to mark each instance of the last word you looked up.
       </p>
       <p>
-        When not signed in, everything is stored only in this browser. A text
-        may be up to {limitLabel}. When signed in, your texts, lookup history,
-        context sentences, and preferences are saved directly to your account.
-        The first time you create an account, if this browser already has
-        saved data, you can bring it into the account or discard it. Signing
-        in to an account you already have does not ask. Signing out returns to
-        this browser&apos;s guest library without touching your account.
+        When not signed in, your data is just saved in this browser. When signed
+        in, it's uploaded to the cloud.
+      </p>
+      <p>
+        When you sign in for the first time, you can bring any existing data
+        into your new account or start with an empty account. If you don't bring
+        your data, it stays in the browser, and you can return to it when you
+        sign out.
+      </p>
+      <p>
+        When you sign in again, any data in the browser stays there too, and you
+        can return to it too. In this way, you can use guest-mode as a scratch
+        pad.
       </p>
       <p>
         From the menu, <strong>Clear data</strong> wipes browser storage when
         signed out, or account data when signed in, and returns language,
-        highlighting, and palette to the defaults. Close account deletes the account and does
-        the same. Each asks for confirmation first. Clear data and close account
-        while signed in only work within ten minutes of signing in; otherwise
-        Glossamer asks you to confirm with your sign-in provider, then
-        continues. Sign out does not reset the language.
+        highlighting, and palette to the defaults.{" "}
+        <strong>Close account</strong> removes your account from our servers.
+        You can always make another one later.
       </p>
       <p>
         If you prefer not to sign in, be aware that browsers may clear local
         storage after a while without visits (e.g. Safari after about seven
         days), so you might want to keep a backup: <strong>Export</strong>{" "}
         downloads a JSON file with your saved texts, lookup history, context
-        sentences, and preferences. <strong>Import</strong> replaces the data in
-        this browser with a previously exported file. When signed in, it asks
-        first, then replaces the account: rows that are not in the file are
-        deleted.
+        sentences, and preferences. When signed out, <strong>Import</strong>{" "}
+        replaces the data in this browser with a previously exported file. When
+        signed in, it asks first, then replaces your account data with the
+        backup.
       </p>
       <p>
         Definitions are fetched from{" "}

@@ -664,7 +664,7 @@ export async function readGuestSnapshot(
   };
 }
 
-/** Clear all local guest rows (after "Bring" succeeds or on "Discard"). */
+/** Clear all local guest rows (after "Bring" succeeds, or from Clear data). */
 export async function clearGuestData(
   db: GuestDB = getLeanGuestDb(),
 ): Promise<void> {

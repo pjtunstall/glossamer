@@ -104,7 +104,7 @@ flowchart TD
   server --> account["Sign out / clear data / close account"]
 ```
 
-The first HTML is the header alone, with the mark spinning. A status sentence waits 200ms. If the shell is still up, a guest load says “Checking for saved texts…”. A signed-in load switches to “Loading saved texts…” as soon as the session is known, before `store.bootstrap()` returns, including when the account has no texts. A load that finishes within those 200ms shows neither sentence. Once the app is showing, the same mark spins during a lookup, while the session or the language list is still loading, while a provider sign-in request is in flight, while sign-out is in progress, and while the choice about guest data is merging, discarding, or cancelling.
+The first HTML is the header alone, with the mark spinning. A status sentence waits 200ms. If the shell is still up, a guest load says “Checking for saved texts…”. A signed-in load switches to “Loading saved texts…” as soon as the session is known, before `store.bootstrap()` returns, including when the account has no texts. A load that finishes within those 200ms shows neither sentence. Once the app is showing, the same mark spins during a lookup, while the session or the language list is still loading, while a provider sign-in request is in flight, while sign-out is in progress, and while guest data is being brought into the account.
 
 **Add a text.** The user searches the Wiktapi language list (plus a synthetic “Any | ?”), pastes a passage, and optionally types a title. Submit refuses a passage longer than 20,000 Unicode [code points](glossary.md#code-point), which are not [UTF-16](glossary.md#utf-16) units. When the text fits, `store.createText` writes it to `glossamer-guest` (when signed out) or `POST /api/texts` (when signed in). Titles are automatically disambiguated against existing saved texts (`Title 2`, `Title 3`, …). The reader shows one page at a time.
 
@@ -112,10 +112,9 @@ The first HTML is the header alone, with the mark spinning. A status sentence wa
 
 **Read and look up.** Each word-like token is a button. A click resolves the word against Wiktionary and shows the entry. A hit appends a history row for that language (`store.recordLookup`). A miss is shown and is not stored. The history list is the default definitions view. Clicking a history row shows it again and does not add a row. A trash control deletes that history row (`store.deleteLookup`). The Highlight item in the menu marks every case-insensitive match of the last clicked [surface](glossary.md#surface) on the current page. A header search looks up a typed word in the language of the open text, with an empty context sentence. A search that misses is not stored either.
 
-**Account.** Sign in is GitHub, Google, or both, whichever credentials exist. Once signed in, the header shows the provider avatar when `user.image` is an `https` URL on `avatars.githubusercontent.com` or a `googleusercontent.com` host. That image’s accessible name is the account name, or the email when the name is empty, and its tooltip is the email. Any other stored image, or an image that fails to load, shows the name instead. A compact layout still hides the name and keeps the avatar. The sign-in dialog says that signing in saves texts, lookup history, and context sentences to the account, that an account you already have opens as it is, and that only a new account asks whether to bring this browser’s saved data in. `GET /api/bootstrap` always runs first. When this session created the account (`isNewAccountSession`: the user row and the session are within 60 seconds of each other) and `glossamer-guest` holds saved rows, a dialog (`SignInSyncDialog`) then offers three choices. Signing in to an older account does not ask; guest rows stay in this browser for the next time you are signed out:
+**Account.** Sign in is GitHub, Google, or both, whichever credentials exist. Once signed in, the header shows the provider avatar when `user.image` is an `https` URL on `avatars.githubusercontent.com` or a `googleusercontent.com` host. That image’s accessible name is the account name, or the email when the name is empty, and its tooltip is the email. Any other stored image, or an image that fails to load, shows the name instead. A compact layout still hides the name and keeps the avatar. The sign-in dialog says that creating an account asks, when this browser already has saved texts, whether to add them to the account or leave them here, and that signing in to an account you already have leaves this browser’s texts here until you sign out. `GET /api/bootstrap` always runs first. When this session created the account (`isNewAccountSession`: the user row and the session are within 60 seconds of each other) and `glossamer-guest` holds saved rows, a dialog (`SignInSyncDialog`) asks whether to bring them in. Signing in to an older account does not ask; guest rows stay in this browser for the next time you are signed out:
 - **Bring into account:** uploads the guest texts, lookups, and contexts to `POST /api/account/merge`, clears `glossamer-guest`, and loads the merged account library.
-- **Discard guest data:** clears `glossamer-guest` and loads the account library.
-- **Cancel:** signs out immediately without touching `glossamer-guest`, returning to guest mode.
+- **Leave in browser:** stays signed in and does not touch `glossamer-guest`. Esc does the same. Sign out returns to those rows. Clear data, from the menu while signed out, is what deletes them.
 
 Sign-in also performs a best-effort cleanup (`cleanupLegacyUserDb`) of any legacy `glossamer-user-{id}` IndexedDB left over from the earlier local-first version. Sign out ends the session immediately (all signed-in writes were already sent directly to the server) and switches back to `GuestStore` and the guest preference record. An open text form stays open, and saving it writes a new guest text. Menu → Clear data wipes `glossamer-guest` when signed out, or calls `DELETE /api/account/data` when signed in (wiping the user’s `texts`, `lookups`, `contexts`, and `preferences` on the server while keeping the sign-in). Clear data while signed in, and close account, are accepted only while the session is younger than 10 minutes. If that window has passed, the confirmation still stands: this browser stashes the pending action, sends the user through their OAuth provider (or a short provider picker when more than one is linked), and after a fresh session returns finishes the action automatically. Menu → Close account calls `deleteUser` via Better Auth, which [cascades](glossary.md#cascade) through `session`, `account`, `preferences`, `texts`, `lookups`, and `contexts`, and resets preferences to defaults.
 
@@ -346,8 +345,7 @@ flowchart TD
   newAccount -->|yes| prompt["SignInSyncDialog"]
   newAccount -->|no| show["Show the account library"]
   prompt -->|bring| merge["POST /api/account/merge → clear glossamer-guest → reload"]
-  prompt -->|discard| discard["Clear glossamer-guest → reload"]
-  prompt -->|cancel| cancel["signOut(), keep glossamer-guest intact"]
+  prompt -->|leave| leave["Stay signed in; glossamer-guest stays"]
 
   signedIn["Signed in"] -->|sign out| signOut["signOut() → GuestStore; an open draft stays"]
   signedIn -->|clear data| clear["DELETE /api/account/data (fresh session)"]
@@ -445,7 +443,7 @@ flowchart TD
   mode -->|yes| loading["Loading saved texts…"]
   loading --> acctBoot["AccountStore.bootstrap() → GET /api/bootstrap"]
   acctBoot --> guestCheck{"New account within 60s and guest rows?"}
-  guestCheck -->|yes| prompt["SignInSyncDialog (Bring / Discard / Cancel)"]
+  guestCheck -->|yes| prompt["SignInSyncDialog (Bring / Leave)"]
   guestCheck -->|no| ready["Show app"]
   guestBoot --> ready
   prompt --> ready

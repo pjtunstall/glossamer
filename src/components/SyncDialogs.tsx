@@ -12,25 +12,22 @@ export type GuestDataCounts = {
 type SignInSyncDialogProps = {
   open: boolean;
   guestCounts: GuestDataCounts;
-  /** Merge guest IndexedDB into the account. */
+  /** Merge guest IndexedDB into the account, then clear the guest rows. */
   onBring: () => void;
-  /** Discard guest data and use the account as-is. */
-  onDiscard: () => void;
-  /** Esc / backdrop: cancel sign-in; leave guest data untouched. */
-  onCancel: () => void;
+  /** Stay signed in and leave the guest rows in this browser. */
+  onLeave: () => void;
 };
 
 /**
  * First sign-in only, when this browser still has guest data: bring it into
- * the new account or discard it. Esc cancels sign-in and keeps the guest data.
- * Signing in to an account that already exists does not open this dialog.
+ * the new account, or leave it in the browser. Esc leaves it and stays signed
+ * in. Signing in to an account that already exists does not open this dialog.
  */
 export function SignInSyncDialog({
   open,
   guestCounts,
   onBring,
-  onDiscard,
-  onCancel,
+  onLeave,
 }: SignInSyncDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const openRef = useRef(open);
@@ -55,8 +52,7 @@ export function SignInSyncDialog({
         if (dialogRef.current) dialogRef.current.returnValue = "";
         if (!openRef.current) return;
         if (value === "bring") onBring();
-        else if (value === "discard") onDiscard();
-        else onCancel();
+        else onLeave();
       }}
     >
       <h2 id={titleId} className="sync-dialog__title">
@@ -70,17 +66,17 @@ export function SignInSyncDialog({
         {guestCounts.contexts === 1
           ? "context sentence"
           : "context sentences"}
-        ). Add it to your account, or discard it and use only what’s already
-        saved for this account.
+        ). Add it to your account, or leave it in this browser. Signing out
+        returns to it.
       </p>
       <form method="dialog" className="sync-dialog__actions">
         <button
           type="submit"
-          value="discard"
+          value="leave"
           className="btn btn--ghost"
           autoFocus
         >
-          Discard browser data
+          Leave in browser
         </button>
         <button type="submit" value="bring" className="btn btn--primary">
           Bring into account
