@@ -130,12 +130,7 @@ export function AuthControls({
           {busy ? (
             <BrandMark className="sign-in-dialog__mark brand__mark brand__mark--busy-reverse" />
           ) : null}
-          <p className="sync-dialog__body">
-            The first time you create an account, if this browser already has
-            saved texts, you can add them to the account or leave them here.
-            Signing in to an account you already have leaves this browser&apos;s
-            texts here until you sign out.
-          </p>
+          <p className="sync-dialog__body">Choose a provider.</p>
         </div>
         <div className="sign-in-dialog__actions">
           {githubConfigured ? (
