@@ -181,13 +181,13 @@ A `fetch` that never completed was not yet a failure. The lookup panel stayed on
 
 Those four fetches abort once, at a deadline. A timed-out page is not applied. Pages that already arrived stay, and local changes are still uploaded. The queue continues, so a sign-out flush can fail and the session can stay.
 
-Each user action gets one attempt. If a sync stops because it hit its round cap, the same action starts a limited number of further passes. Sign-out is included. A request that hit its deadline is not sent again until the user retries or a later action syncs. Only a deadline abort is reported as a timeout. An abort that the caller requested is a different error.
+A background pull or push that times out, or cannot reach the server, waits a few seconds and is sent once more, unless the browser is offline. A second failure waits for the next sync. Import, account-data deletion, and the sign-out flush stay one attempt, and the screen says so. A definition stays one attempt: the panel shows the error and Try again. HTTP 429 is not retried. If a sync stops because it hit its round cap, the same action starts a limited number of further passes. Only a deadline abort is reported as a timeout. An abort that the caller requested is a different error.
 
 The token bucket may wait a few seconds and then refuse. That wait is a single delay, measured from the call. It ends in a refusal.
 
 #### Lesson
 
-Put one deadline on every request. Keep the pages that arrived, upload local changes, and move the queue, so a sign-out flush can fail and the session can stay. Send a timed-out request again only when the user retries or a later action syncs. Report a timeout only for a deadline abort. The bucket’s wait is one delay from the call, and the answer at the end of it is a refusal.
+Put one deadline on every request. Keep the pages that arrived, upload local changes, and move the queue, so a sign-out flush can fail and the session can stay. A background sync may repeat one timed-out or unreachable request after a short pause. Leave import, deletion, sign-out, a definition, and HTTP 429 as one attempt. Report a timeout only for a deadline abort. The bucket’s wait is one delay from the call, and the answer at the end of it is a refusal.
 
 ### Limit the shared work first
 

@@ -1,4 +1,3 @@
-import { SYNC_FETCH_TIMEOUT_MS } from "@/lib/config";
 import type { GlossamerDB } from "@/lib/db/schema";
 import { disambiguateTextTitles } from "@/lib/db/titles";
 import type { ContextRow, LookupRow, TextRow } from "@/lib/db/types";
@@ -19,7 +18,12 @@ import {
   suppressTombstonedIds,
   writeSyncMeta,
 } from "@/lib/db/unsynced";
-import { fetchWithDeadline } from "@/lib/net/fetchWithDeadline";
+import {
+  fetchSyncTransport,
+  logTransportFailure,
+  transportMessage,
+  type TransportFailure,
+} from "@/lib/sync/transport";
 import {
   readPreferences,
   resetPreferences,
@@ -116,12 +120,31 @@ type PushBatchResult = {
   sentContexts: ContextRow[];
 };
 
+type TransportOpts = {
+  /** Repeat one timed-out or unreachable request. Sign-out leaves this off. */
+  retry: boolean;
+  stillCurrent: () => boolean;
+};
+
+export type SyncRunOptions = {
+  /** Background sync may repeat one timed-out or unreachable pull or push. */
+  retryTransient?: boolean;
+};
+
+function downloadFailureNote(failure: TransportFailure | undefined): string {
+  const base = failure
+    ? transportMessage("download", failure)
+    : "Could not download account data.";
+  return `${base} Local changes were still uploaded.`;
+}
+
 async function pushBatch(
   db: GlossamerDB,
   prefs: LocalPreferences | null,
   accountEpoch: number,
   cursor: number,
-): Promise<PushBatchResult | null> {
+  transport: TransportOpts,
+): Promise<PushBatchResult | { failure: TransportFailure }> {
   const [texts, lookups, contexts, deletionRows] = await Promise.all([
     listUnsyncedTexts(db),
     listUnsyncedLookups(db),
@@ -206,22 +229,27 @@ async function pushBatch(
     })),
   };
 
-  let response: Response;
+  const result = await fetchSyncTransport(
+    "/api/sync",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+    {
+      action: "upload",
+      retry: transport.retry,
+      stillCurrent: transport.stillCurrent,
+    },
+  );
+  if (!result.ok) return { failure: result.failure };
+  let payload: SyncPushResponse;
   try {
-    response = await fetchWithDeadline(
-      "/api/sync",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      },
-      SYNC_FETCH_TIMEOUT_MS,
-    );
+    payload = (await result.response.json()) as SyncPushResponse;
   } catch {
-    return null;
+    logTransportFailure("upload", "http");
+    return { failure: "http" };
   }
-  if (!response.ok) return null;
-  const payload = (await response.json()) as SyncPushResponse;
   if (!Array.isArray(payload.rejected)) payload.rejected = [];
   if (!Array.isArray(payload.forked)) payload.forked = [];
   if (!payload.suppressed) {
@@ -231,20 +259,28 @@ async function pushBatch(
   return { payload, sentTexts, sentLookups, sentContexts };
 }
 
-async function fetchSyncSlice(since: number): Promise<SyncPullResponse | null> {
+async function fetchSyncSlice(
+  since: number,
+  transport: TransportOpts,
+): Promise<{ remote: SyncPullResponse } | { failure: TransportFailure }> {
   const query = syncSliceQuery(since);
-  let response: Response;
+  const result = await fetchSyncTransport(
+    query ? `/api/sync?${query}` : "/api/sync",
+    undefined,
+    {
+      action: "download",
+      retry: transport.retry,
+      stillCurrent: transport.stillCurrent,
+    },
+  );
+  if (!result.ok) return { failure: result.failure };
+  let payload: SyncPullResponse;
   try {
-    response = await fetchWithDeadline(
-      query ? `/api/sync?${query}` : "/api/sync",
-      undefined,
-      SYNC_FETCH_TIMEOUT_MS,
-    );
+    payload = (await result.response.json()) as SyncPullResponse;
   } catch {
-    return null;
+    logTransportFailure("download", "http");
+    return { failure: "http" };
   }
-  if (!response.ok) return null;
-  const payload = (await response.json()) as SyncPullResponse;
   if (
     typeof payload?.cursor !== "number" ||
     typeof payload?.done !== "boolean" ||
@@ -252,21 +288,24 @@ async function fetchSyncSlice(since: number): Promise<SyncPullResponse | null> {
     !Array.isArray(payload.lookups) ||
     !Array.isArray(payload.contexts)
   ) {
-    return null;
+    logTransportFailure("download", "http");
+    return { failure: "http" };
   }
   if (!Array.isArray(payload.deletions)) payload.deletions = [];
-  return payload;
+  return { remote: payload };
 }
 
 async function pullDeltaUntilDone(
   db: GlossamerDB,
   stillCurrent: () => boolean,
+  transport: TransportOpts,
   onAccountTexts?: () => void,
 ): Promise<{
   ok: boolean;
   accountEpoch: number;
   cursor: number;
   pulled: { texts: number; lookups: number; contexts: number };
+  failure?: TransportFailure;
 }> {
   const meta = await readSyncMeta(db);
   let since = meta.last_pulled_rev;
@@ -275,11 +314,18 @@ async function pullDeltaUntilDone(
 
   for (let i = 0; i < 10_000; i += 1) {
     if (!stillCurrent()) throw new SyncAborted();
-    const remote = await fetchSyncSlice(since);
+    const slice = await fetchSyncSlice(since, transport);
     if (!stillCurrent()) throw new SyncAborted();
-    if (!remote) {
-      return { ok: false, accountEpoch, cursor: since, pulled };
+    if ("failure" in slice) {
+      return {
+        ok: false,
+        accountEpoch,
+        cursor: since,
+        pulled,
+        failure: slice.failure,
+      };
     }
+    const remote = slice.remote;
 
     if (accountEpoch > 0 && remote.accountEpoch !== accountEpoch) {
       await resetForNewAccountEpoch(db, remote.accountEpoch, stillCurrent);
@@ -351,10 +397,16 @@ export async function runAccountSync(
   db: GlossamerDB,
   epoch: number,
   onAccountTexts?: () => void,
+  options?: SyncRunOptions,
 ): Promise<SyncResult> {
   const stillCurrent = () => syncGates(epoch).apply;
+  const transport: TransportOpts = {
+    retry: options?.retryTransient === true,
+    stillCurrent,
+  };
   try {
     let pullFailed = false;
+    let pullFailure: TransportFailure | undefined;
     let pulled = { texts: 0, lookups: 0, contexts: 0 };
     let accountEpoch = 0;
     let cursor = 0;
@@ -363,12 +415,16 @@ export async function runAccountSync(
       const pullResult = await pullDeltaUntilDone(
         db,
         stillCurrent,
+        transport,
         onAccountTexts,
       );
       pulled = pullResult.pulled;
       accountEpoch = pullResult.accountEpoch;
       cursor = pullResult.cursor;
-      if (!pullResult.ok) pullFailed = true;
+      if (!pullResult.ok) {
+        pullFailed = true;
+        pullFailure = pullResult.failure;
+      }
     } catch (error) {
       if (error instanceof SyncAborted) throw error;
       pullFailed = true;
@@ -399,16 +455,17 @@ export async function runAccountSync(
         sendPreferences ? prefsNow : null,
         accountEpoch,
         cursor,
+        transport,
       );
       if (!syncGates(epoch).push) return abortedResult();
-      if (!batch) {
+      if ("failure" in batch) {
         return {
           ok: false,
           pulled,
           pushed,
           ...(forkedIds.size > 0 ? { forkedIds } : {}),
           pullFailed,
-          error: "Could not upload local changes.",
+          error: transportMessage("upload", batch.failure),
         };
       }
 
@@ -527,6 +584,7 @@ export async function runAccountSync(
         const extraPull = await pullDeltaUntilDone(
           db,
           stillCurrent,
+          transport,
           onAccountTexts,
         );
         pulled = {
@@ -534,7 +592,10 @@ export async function runAccountSync(
           lookups: pulled.lookups + extraPull.pulled.lookups,
           contexts: pulled.contexts + extraPull.pulled.contexts,
         };
-        if (!extraPull.ok) pullFailed = true;
+        if (!extraPull.ok) {
+          pullFailed = true;
+          pullFailure = extraPull.failure ?? pullFailure;
+        }
         else await disambiguateTextTitles(db, stillCurrent);
       } catch (error) {
         if (error instanceof SyncAborted) throw error;
@@ -565,7 +626,7 @@ export async function runAccountSync(
       more,
       ...(parkedMessage ? { parkedNote: parkedMessage } : {}),
       ...(pullFailed && !parkedMessage
-        ? { error: "Could not download account data." }
+        ? { error: downloadFailureNote(pullFailure) }
         : {}),
     };
   } catch (error) {
@@ -586,8 +647,9 @@ export async function runAccountSyncUntilQuiet(
   db: GlossamerDB,
   epoch: number,
   onAccountTexts?: () => void,
+  options?: SyncRunOptions,
 ): Promise<SyncResult> {
-  let result = await runAccountSync(db, epoch, onAccountTexts);
+  let result = await runAccountSync(db, epoch, onAccountTexts, options);
   const allForked = new Map<string, string>(result.forkedIds ?? []);
   for (let pass = 1; pass < MAX_SYNC_PASSES; pass += 1) {
     if (!result.more || !result.ok || result.aborted) break;
@@ -599,7 +661,7 @@ export async function runAccountSyncUntilQuiet(
         more: false,
       };
     }
-    result = await runAccountSync(db, epoch, onAccountTexts);
+    result = await runAccountSync(db, epoch, onAccountTexts, options);
     if (result.forkedIds) {
       for (const [oldId, newId] of result.forkedIds) {
         allForked.set(oldId, newId);

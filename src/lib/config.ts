@@ -154,11 +154,18 @@ export const WIKTAPI_MAX_BODY_BYTES = 8 * 1024 * 1024;
 export const LOOKUP_FETCH_TIMEOUT_MS = 20_000;
 
 /**
- * One attempt for a sync download page, a sync upload, or clearing account
- * data. The request aborts when this elapses and is not sent again until
- * the next sync, sign-out, or clear.
+ * One attempt for a sync download page, a sync upload, an account import,
+ * or an account-data deletion. The request aborts when this elapses.
+ * A background sync may repeat a timed-out or unreachable pull or push once.
+ * Import, account-data deletion, and sign-out do not.
  */
 export const SYNC_FETCH_TIMEOUT_MS = 30_000;
+
+/**
+ * Pause before that one background retry. Skipped when the browser is offline.
+ * HTTP 429 is not retried.
+ */
+export const SYNC_RETRY_DELAY_MS = 3_000;
 
 /** Bump when the trimmed definition shape changes (forces refetch). */
 export const DEFINITION_SCHEMA_VERSION = 1;

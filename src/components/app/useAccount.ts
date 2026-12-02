@@ -2,7 +2,6 @@
 
 import type { AccountImportResponse } from "@/app/api/account/import/route";
 import { deleteUser, signOut, useSession } from "@/lib/auth-client";
-import { SYNC_FETCH_TIMEOUT_MS } from "@/lib/config";
 import { clearActiveDatabase, clearGuestDatabase } from "@/lib/db/clearAll";
 import {
   exportGuestData,
@@ -23,7 +22,7 @@ import {
   hasUnsyncedRows,
   writeSyncMeta,
 } from "@/lib/db/unsynced";
-import { fetchWithDeadline } from "@/lib/net/fetchWithDeadline";
+import { fetchSyncTransport, transportMessage } from "@/lib/sync/transport";
 import {
   clearPendingFreshAction,
   readPendingFreshAction,
@@ -64,6 +63,20 @@ import {
   type SetStateAction,
 } from "react";
 import { importNote } from "./importNote";
+
+async function readServerError(
+  response: Response | undefined,
+): Promise<string | null> {
+  if (!response) return null;
+  try {
+    const payload = (await response.json()) as { error?: unknown };
+    return typeof payload.error === "string" && payload.error
+      ? payload.error
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 export type AccountDeps = {
   setStorageNote: (message: string | null) => void;
@@ -255,10 +268,14 @@ export function useAccount(deps: AccountDeps) {
       holdSync("flushing");
       const epoch = currentEpoch();
       await enqueueAccountWork(async () => {
-        let flushed = await runAccountSyncUntilQuiet(scope.db, epoch);
+        let flushed = await runAccountSyncUntilQuiet(scope.db, epoch, undefined, {
+          retryTransient: false,
+        });
         let stillUnsynced = flushed.ok ? await hasUnsyncedRows(scope.db) : true;
         if (flushed.ok && stillUnsynced && !flushed.aborted) {
-          flushed = await runAccountSyncUntilQuiet(scope.db, epoch);
+          flushed = await runAccountSyncUntilQuiet(scope.db, epoch, undefined, {
+            retryTransient: false,
+          });
           stillUnsynced = flushed.ok ? await hasUnsyncedRows(scope.db) : true;
         }
         if (flushed.aborted || !flushed.ok || stillUnsynced) {
@@ -317,21 +334,24 @@ export function useAccount(deps: AccountDeps) {
     holdSync("teardown");
     await enqueueAccountWork(async () => {
       try {
-        const response = await fetchWithDeadline(
+        const result = await fetchSyncTransport(
           "/api/account/data",
           { method: "DELETE" },
-          SYNC_FETCH_TIMEOUT_MS,
+          { action: "clear", retry: false },
         );
-        if (response.status === 403) {
+        if (!result.ok) {
           reopenHoldIf("teardown");
-          deps.setStorageNote("Could not clear account data. Try again.");
+          if (result.response?.status === 403) {
+            deps.setStorageNote("Could not clear account data. Try again.");
+            return;
+          }
+          const server = await readServerError(result.response);
+          deps.setStorageNote(
+            server ?? transportMessage("clear", result.failure),
+          );
           return;
         }
-        if (!response.ok) {
-          reopenHoldIf("teardown");
-          deps.setStorageNote("Could not clear account data on the server.");
-          return;
-        }
+        const response = result.response;
         const payload = (await response.json()) as {
           accountEpoch?: number;
           cursor?: number;
@@ -490,23 +510,21 @@ export function useAccount(deps: AccountDeps) {
       return;
     }
 
-    let response: Response;
-    try {
-      response = await fetchWithDeadline(
-        "/api/account/import",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(raw),
-        },
-        SYNC_FETCH_TIMEOUT_MS,
-      );
-    } catch {
-      deps.setStorageNote(
-        "Could not import because the server could not be reached. Existing passages stay.",
-      );
+    const result = await fetchSyncTransport(
+      "/api/account/import",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(raw),
+      },
+      { action: "import", retry: false },
+    );
+    if (!result.ok) {
+      const server = await readServerError(result.response);
+      deps.setStorageNote(server ?? transportMessage("import", result.failure));
       return;
     }
+    const response = result.response;
 
     let payload: AccountImportResponse;
     try {

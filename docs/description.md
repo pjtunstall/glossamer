@@ -133,7 +133,8 @@ All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, th
 | `SYNC_MAX_BODY_BYTES` | 48 MiB | Largest sync upload or account import body that is buffered. |
 | `MAX_DELETIONS` | 30,000 | Max tombstones per user. A further deletion drops the oldest tombstone. |
 | `SESSION_FRESH_AGE_SECONDS` | 600 | Close account and clear account data are accepted only while the session is younger than this. |
-| `SYNC_FETCH_TIMEOUT_MS` | 30,000 | One pull slice, push batch, account import, or account-data deletion. Not sent again until the next sync, focus, sign-out, or clear. |
+| `SYNC_FETCH_TIMEOUT_MS` | 30,000 | One pull slice, push batch, account import, or account-data deletion. |
+| `SYNC_RETRY_DELAY_MS` | 3,000 | Pause before a background sync retries one timed-out or unreachable pull or push. Skipped when the browser is offline. Import, account-data deletion, sign-out, and HTTP 429 are not retried. |
 | `WIKTAPI_RATE_PER_MINUTE` | 30 | Refill rate of the outbound [token bucket](glossary.md#token-bucket). |
 | `WIKTAPI_RATE_BURST` | 8 | Bucket capacity and the deepest queue. A further caller is refused immediately. |
 | `WIKTAPI_RATE_WAIT_MS` | 5,000 | Max wait for a token before HTTP 429, measured from the call. |
@@ -348,6 +349,8 @@ In detail:
 4. **Title disambiguation.** Local titles are made distinct (`Untitled {language}`, then `" 2"`, `" 3"`, …). Synced rows come first, ordered by `created_at` and then id. Any renamed row sets `synced_at = ""` and bumps `updated_at` while preserving `base_rev`.
 5. **Push batches (`POST /api/sync`).** Dirty texts, lookups, contexts, tombstones, and dirty preferences are uploaded in batches of up to 500 per kind (with `texts` additionally capped at ~2 MiB per batch), up to 20 rounds per pass and up to 5 passes. A dirty row whose id already has a local tombstone is omitted. If the server returns `epochMismatch: true`, the pass restarts so pull resets to the new `accountEpoch` before pushing. Accepted rows are marked synced (`synced_at`, `base_rev = rev`) only if the local row was not modified again while the push was in flight. When `canAdvanceCursor` is true and pull had completed, `last_pulled_rev` advances directly to `pushResult.cursor` so the browser never echo-pulls its own writes; otherwise a trailing delta pull catches up any concurrent server revisions.
 
+A background pull slice or push batch that times out, or cannot reach the server, waits `SYNC_RETRY_DELAY_MS` and is sent once more, unless the browser is offline. A second failure is left for the next sync, focus, or local write, and the screen names what happened. Sign-out, account import, and account-data deletion each get one attempt. HTTP 429 is not retried. A definition stays one attempt as well: the panel shows the error and Try again, and the Wiktapi token-bucket wait is one delay inside that attempt, not a second call.
+
 Server push semantics (inside one transaction locking `account_sync FOR UPDATE`):
 
 ```mermaid
@@ -401,7 +404,7 @@ flowchart TD
 
 Cancel on the guest prompt advances the client epoch, signs out without uploading, and leaves both databases in place, restoring the guest preference snapshot from when the prompt opened.
 
-Sign out flushes on the queue, and tries once more if rows were written during the flush. If the upload fails, times out after 30 seconds, leaves unsynced rows, or leaves a parked row, the session and local account database stay. Otherwise the local account database is wiped and the session ends.
+Sign out flushes on the queue, and tries once more if rows were written during the flush. That flush does not retry a timed-out request. If the upload fails, times out after 30 seconds, leaves unsynced rows, or leaves a parked row, the session and local account database stay. Otherwise the local account database is wiped and the session ends.
 
 Bringing guest data in (`mergeGuestIntoActiveDb`) copies texts, lookups, and contexts without copying definitions or `localStorage`. On an id collision, a text whose `(language, languageLabel, content)` matches is skipped, and one that differs is saved under a new UUID. Contexts use deterministic `contextId`s and skip duplicates. The merge aborts up front without touching guest rows if any per-text, 20 MiB text-quota, or 10,000 lookup/context cap would be exceeded.
 

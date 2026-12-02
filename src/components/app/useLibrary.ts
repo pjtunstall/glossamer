@@ -133,9 +133,14 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   /** Apply one sync. Caller must already be on the account queue, or be the queue. */
   async function syncNow(quiet: boolean, scope: DbScope): Promise<SyncResult | null> {
     if (!scope.userId || getActiveUserId() !== scope.userId) return null;
-    const result = await runAccountSyncUntilQuiet(scope.db, scope.epoch, () => {
-      setLoadNote("loading");
-    });
+    const result = await runAccountSyncUntilQuiet(
+      scope.db,
+      scope.epoch,
+      () => {
+        setLoadNote("loading");
+      },
+      { retryTransient: true },
+    );
     if (result.aborted || getActiveUserId() !== scope.userId) return result;
     if (result.forkedIds && result.forkedIds.size > 0) {
       const remapped = activeIdRef.current
@@ -172,12 +177,13 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     }
     if (result.ok && result.pullFailed) {
       note.setStorageNote(
-        "Could not download account data. Local changes were still uploaded.",
+        result.error ??
+          "Could not download account data. Local changes were still uploaded.",
       );
       return result;
     }
     if (!result.ok) {
-      if (!quiet) note.setStorageNote(result.error ?? "Sync failed.");
+      note.setStorageNote(result.error ?? "Sync failed.");
       return result;
     }
     if (

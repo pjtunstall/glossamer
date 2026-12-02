@@ -17,9 +17,7 @@ Priority is how soon the item is worth changing.
 - [The tombstone cap drops the oldest](#the-tombstone-cap-drops-the-oldest) — low
 - [The text cap is a shared estimate](#the-text-cap-is-a-shared-estimate) — low
 - [Rate limits are per isolate](#rate-limits-are-per-isolate) — medium
-- [Definitions stay in this browser](#definitions-stay-in-this-browser) — low
 - [Highlighting marks the clicked surface](#highlighting-marks-the-clicked-surface) — low
-- [A timed-out request is not retried](#a-timed-out-request-is-not-retried) — medium
 - [The parchment background is undecided](#the-parchment-background-is-undecided) — low
 
 ## Clarify terminology
@@ -82,14 +80,6 @@ Fable’s S1 added the in-app sync, define, and languages buckets and records th
 
 [description.md](description.md) (rate limiting). [reviews/fable/progress.md](reviews/fable/progress.md) (S1, S5).
 
-## Definitions stay in this browser
-
-**Priority: low.** The definition cache is rebuilt from Wiktapi. Evicting it does not drop texts, lookups, or contexts.
-
-Definitions are stored in IndexedDB and are never synced. Guest and account caches are separate. They are rebuilt from Wiktapi and can be evicted once the local cache passes 100 MB. Texts, lookups, and contexts are not evicted to make room.
-
-[description.md](description.md) (data model, reviewer notes).
-
 ## Highlighting marks the clicked surface
 
 **Priority: low.** Highlighting is page-scoped and follows the lookup case fold. It does not lose data.
@@ -97,16 +87,6 @@ Definitions are stored in IndexedDB and are never synced. Guest and account cach
 Highlighting marks every case-insensitive match of the last clicked surface on the current page. It uses the same case fold as lookup.
 
 [description.md](description.md) (what the user can do, lookup behavior).
-
-## A timed-out request is not retried
-
-**Priority: medium.** Define already offers Try again. A pull slice, push batch, account import, or account-data deletion that hits 30 seconds waits for the next sync, focus, sign-out, or clear. The personal note still asks for a fitting message and a fitting retry on each resource.
-
-A define request that hits its 20 second deadline fails once, shows the error and Try again, and does not call Wiktapi again until the user retries. A pull slice, push batch, account import, or account-data deletion that hits its 30 second deadline is not sent again until the next sync, sign-out, or clear. The Wiktapi token bucket may wait up to 5 seconds from the call, then return 429. That wait is one delay.
-
-The notes ask for a check that each resource has a fitting console message, a fitting message on screen, and a fitting retry policy when it is not immediately available.
-
-[description.md](description.md) (lookup behavior, sync rules). [personal-notes.md](personal-notes.md) (Errors).
 
 ## The parchment background is undecided
 

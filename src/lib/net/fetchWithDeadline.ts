@@ -1,6 +1,6 @@
 /**
  * One fetch. The abort fires once when `timeoutMs` elapses.
- * The caller does not try again.
+ * A caller that wants another attempt calls this again.
  */
 type DeadlineInit = RequestInit & {
   next?: { revalidate?: number | false };
