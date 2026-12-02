@@ -190,7 +190,8 @@ body {
   transform-origin: center;
 }
 
-.brand__mark--busy {
+.brand__mark--busy,
+.brand__mark--busy-reverse {
   animation: brand-spin 3.2s linear infinite;
 
   @media (prefers-reduced-motion: reduce) {
@@ -198,9 +199,19 @@ body {
   }
 }
 
+.brand__mark--busy-reverse {
+  animation-name: brand-spin-reverse;
+}
+
 @keyframes brand-spin {
   to {
     rotate: 1turn;
+  }
+}
+
+@keyframes brand-spin-reverse {
+  to {
+    rotate: -1turn;
   }
 }
 
@@ -1055,6 +1066,29 @@ html.is-panel-splitting-col * {
   font-weight: 700;
 }
 
+.sign-in-dialog__copy {
+  position: relative;
+  margin: 0 0 1.1rem;
+}
+
+.sign-in-dialog__copy .sync-dialog__body {
+  margin: 0;
+}
+
+.sign-in-dialog__mark.brand__mark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  /* Diagonal of the square matches the instruction block, so the web
+     stays inside that text while it turns. */
+  height: calc(100% / sqrt(2));
+  width: auto;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  color: black;
+  pointer-events: none;
+}
+
 .sync-dialog__body {
   margin: 0 0 1.1rem;
   font-size: 0.95rem;
@@ -1832,3 +1866,4 @@ html.is-panel-splitting-col * {
   white-space: nowrap;
   border: 0;
 }
+

@@ -1,5 +1,6 @@
 "use client";
 
+import { BrandMark } from "@/components/BrandMark";
 import type { GuestDataCounts } from "@/lib/db/mergeGuest";
 import { useEffect, useId, useRef } from "react";
 
@@ -212,9 +213,14 @@ export function ReauthDialog({
       <h2 id={titleId} className="sync-dialog__title">
         Confirm it&apos;s you
       </h2>
-      <p className="sync-dialog__body">
-        {action} needs a recent sign-in. Confirm with your provider to continue.
-      </p>
+      <div className="sign-in-dialog__copy">
+        {busy ? (
+          <BrandMark className="sign-in-dialog__mark brand__mark brand__mark--busy-reverse" />
+        ) : null}
+        <p className="sync-dialog__body">
+          {action} needs a recent sign-in. Confirm with your provider to continue.
+        </p>
+      </div>
       <div className="sign-in-dialog__actions">
         {github ? (
           <button

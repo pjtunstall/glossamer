@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatedEllipsis } from "@/components/AnimatedEllipsis";
+import { BrandMark } from "@/components/BrandMark";
 import { accountAvatarUrl } from "@/lib/accountAvatar";
 import { signIn, signOut, useSession } from "@/lib/auth-client";
 import {
@@ -125,11 +126,16 @@ export function AuthControls({
         <h2 id={titleId} className="sync-dialog__title">
           Sign in
         </h2>
-        <p className="sync-dialog__body">
-          Signing in starts saving your data (texts, lookup history, and context
-          sentences) to your account. You can choose whether to sync data from
-          before you sign in with your account.
-        </p>
+        <div className="sign-in-dialog__copy">
+          {busy ? (
+            <BrandMark className="sign-in-dialog__mark brand__mark brand__mark--busy-reverse" />
+          ) : null}
+          <p className="sync-dialog__body">
+            Signing in starts saving your data (texts, lookup history, and
+            context sentences) to your account. You can choose whether to sync
+            data from before you sign in with your account.
+          </p>
+        </div>
         <div className="sign-in-dialog__actions">
           {githubConfigured ? (
             <button
