@@ -183,16 +183,19 @@ body {
 }
 
 .header-actions {
+  --header-action-gap: 0.75rem;
+  --header-icon-size: 2.5rem;
+  --header-glyph-size: 1.35rem;
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--header-action-gap);
 }
 
 .auth-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--header-action-gap);
 }
 
 .auth-controls__name {
@@ -203,6 +206,23 @@ body {
   white-space: nowrap;
   font-size: 0.9rem;
   color: var(--color-text-muted);
+}
+
+.auth-controls__avatar {
+  width: 1.75rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--color-bg-soft);
+  border: 1px solid var(--color-border);
+  /* Icon buttons pad a smaller glyph, so the clear space between them is wider
+     than the flex gap. Inset the photo by that padding. Sign out is a bordered
+     button, so the full inset sits on that side. */
+  margin-inline-start: calc(
+    (var(--header-icon-size) - var(--header-glyph-size)) / 2
+  );
+  margin-inline-end: calc(var(--header-icon-size) - var(--header-glyph-size));
 }
 
 .sign-in-dialog__actions {
@@ -223,8 +243,8 @@ body {
 .header-info {
   display: grid;
   place-items: center;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: var(--header-icon-size);
+  height: var(--header-icon-size);
   padding: 0;
   border-radius: 999px;
 }
@@ -247,8 +267,8 @@ body {
 .header-info__glyph {
   display: grid;
   place-items: center;
-  width: 1.35rem;
-  height: 1.35rem;
+  width: var(--header-glyph-size);
+  height: var(--header-glyph-size);
   border: 2px solid currentColor;
   border-radius: 999px;
   font-family: var(--font-serif);
@@ -548,7 +568,7 @@ html.is-panel-splitting-col * {
   }
 
   .header-actions {
-    gap: 0.25rem;
+    --header-action-gap: 0.25rem;
   }
 
   .header-info--doc {
@@ -1410,7 +1430,7 @@ html.is-panel-splitting-col * {
 
 .field__hint {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 0.95rem;
   color: var(--color-text-muted);
   line-height: 1.4;
 }

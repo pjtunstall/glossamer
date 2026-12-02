@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatedEllipsis } from "@/components/AnimatedEllipsis";
+import { accountAvatarUrl } from "@/lib/accountAvatar";
 import { signIn, signOut, useSession } from "@/lib/auth-client";
 import {
   useEffect,
@@ -37,6 +38,8 @@ export function AuthControls({
   ref,
 }: AuthControlsProps) {
   const { data: session, isPending } = useSession();
+  const avatar = accountAvatarUrl(session?.user.image);
+  const [brokenAvatar, setBrokenAvatar] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);
@@ -71,7 +74,7 @@ export function AuthControls({
   }, [signInOpen, mounted]);
 
   function failSignIn() {
-    setError("Could not start sign-in. Try again.");
+    setError("Could not start sign-in. Try again?");
     setBusy(false);
   }
 
@@ -82,7 +85,8 @@ export function AuthControls({
       const result = await signIn.social({ provider, callbackURL: "/" });
       // A redirect leaves this page, so the mark keeps spinning until then.
       // An error result does not throw, and neither does a body with no redirect.
-      if (!result.data?.redirect || !result.data.url || result.error) failSignIn();
+      if (!result.data?.redirect || !result.data.url || result.error)
+        failSignIn();
     } catch {
       failSignIn();
     }
@@ -180,11 +184,26 @@ export function AuthControls({
   }
 
   if (session?.user) {
+    const accountLabel = session.user.name || session.user.email;
     return (
       <div className="auth-controls">
-        <span className="auth-controls__name" title={session.user.email}>
-          {session.user.name || session.user.email}
-        </span>
+        {avatar && brokenAvatar !== avatar ? (
+          // eslint-disable-next-line @next/next/no-img-element -- provider URL, not the image optimizer
+          <img
+            className="auth-controls__avatar"
+            src={avatar}
+            alt={accountLabel}
+            title={session.user.email}
+            width={28}
+            height={28}
+            referrerPolicy="no-referrer"
+            onError={() => setBrokenAvatar(avatar)}
+          />
+        ) : (
+          <span className="auth-controls__name" title={session.user.email}>
+            {accountLabel}
+          </span>
+        )}
         <button
           type="button"
           className="btn btn--ghost"

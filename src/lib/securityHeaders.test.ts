@@ -37,6 +37,9 @@ describe("document content security policy", () => {
     expect(prod).not.toContain("'unsafe-eval'");
     expect(prod).toContain("upgrade-insecure-requests");
     expect(prod).toContain("object-src 'none'");
+    expect(prod).toContain(
+      "img-src 'self' blob: data: https://avatars.githubusercontent.com https://*.googleusercontent.com",
+    );
     expect(prod).toContain("frame-ancestors 'none'");
   });
 });

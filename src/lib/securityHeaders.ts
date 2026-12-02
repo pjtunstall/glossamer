@@ -42,7 +42,7 @@ export function documentContentSecurityPolicy(
     "default-src 'self'",
     script,
     `style-src 'self' 'nonce-${nonce}'`,
-    "img-src 'self' blob: data:",
+    "img-src 'self' blob: data: https://avatars.githubusercontent.com https://*.googleusercontent.com",
     "font-src 'self'",
     "connect-src 'self'",
     "object-src 'none'",
