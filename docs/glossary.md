@@ -162,7 +162,7 @@ An HTML element the browser itself shows, places against a trigger, and dismisse
 
 ### Prerender
 
-HTML built before the request that will receive it. This home page is not prerendered, because the [nonce](#nonce) is chosen for that response.
+HTML built before the request that will receive it. The home page and the not-found page are not prerendered, because the [nonce](#nonce) is chosen for that response.
 
 ### Pull
 

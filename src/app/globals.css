@@ -151,6 +151,42 @@ body {
   overflow: hidden;
 }
 
+.not-found {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 0.85rem;
+  box-sizing: border-box;
+  min-height: 100%;
+  max-width: 32rem;
+  margin-inline: auto;
+  padding: clamp(1.5rem, 6vh, 3rem) var(--panel-pad);
+}
+
+.not-found h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 3vw, 2.1rem);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--color-ink);
+}
+
+.not-found p {
+  margin: 0;
+  line-height: 1.55;
+  color: var(--color-text-muted);
+}
+
+.not-found .brand {
+  color: var(--color-ink);
+}
+
+.not-found .btn {
+  display: inline-block;
+  margin-top: 0.35rem;
+  text-decoration: none;
+}
+
 /* Give the status banner its own row so panels don’t cover it. */
 .app:has(> .storage-banner) {
   grid-template-rows: var(--header-height) auto minmax(0, 1fr);
