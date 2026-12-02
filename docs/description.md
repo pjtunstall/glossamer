@@ -128,16 +128,16 @@ All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, th
 | `DEFINITIONS_MAX_MB` | 100 | [LRU](glossary.md#lru) cap on the local definition cache. |
 | `FORM_OF_MAX_DEPTH` | 3 | Auto-followed [form-of](glossary.md#form-of) / [alt-of](glossary.md#alt-of) steps. |
 | `SYNC_BATCH` | 500 | Max items per pull slice across all four synced tables, and max items per kind per push batch. |
-| `SYNC_INBOUND_BURST` / `SYNC_INBOUND_PER_MINUTE` | 100 / 120 | Per-[isolate](glossary.md#isolate) cap on `/api/sync` and `/api/account/import` for one user. |
-| `DEFINE_INBOUND_BURST` / `DEFINE_INBOUND_PER_MINUTE` | 30 / 60 | Per-isolate cap on `/api/define` and `/api/languages` for one client address. |
+| `SYNC_INBOUND_BURST` / `SYNC_INBOUND_PER_MINUTE` | 100 / 120 | Shared cap on `/api/sync` and `/api/account/import` for one user. The counters live in Redis. If Redis does not answer, the request is allowed. |
+| `DEFINE_INBOUND_BURST` / `DEFINE_INBOUND_PER_MINUTE` | 30 / 60 | Per-[isolate](glossary.md#isolate) cap on `/api/define` and `/api/languages` for one client address. The firewall rule is the cap that holds across isolates. |
 | `SYNC_MAX_BODY_BYTES` | 48 MiB | Largest sync upload or account import body that is buffered. |
 | `MAX_DELETIONS` | 30,000 | Max tombstones per user. A further deletion drops the oldest tombstone. |
 | `SESSION_FRESH_AGE_SECONDS` | 600 | Close account and clear account data are accepted only while the session is younger than this. |
 | `SYNC_FETCH_TIMEOUT_MS` | 30,000 | One pull slice, push batch, account import, or account-data deletion. |
 | `SYNC_RETRY_DELAY_MS` | 3,000 | Pause before a background sync retries one timed-out or unreachable pull or push. Skipped when the browser is offline. Import, account-data deletion, sign-out, and HTTP 429 are not retried. |
-| `WIKTAPI_RATE_PER_MINUTE` | 30 | Refill rate of the outbound [token bucket](glossary.md#token-bucket). |
-| `WIKTAPI_RATE_BURST` | 8 | Bucket capacity and the deepest queue. A further caller is refused immediately. |
-| `WIKTAPI_RATE_WAIT_MS` | 5,000 | Max wait for a token before HTTP 429, measured from the call. |
+| `WIKTAPI_RATE_PER_MINUTE` | 30 | Refill rate of the outbound [token bucket](glossary.md#token-bucket). One Redis bucket for the whole deployment. |
+| `WIKTAPI_RATE_BURST` | 8 | Bucket capacity, and the deepest queue on one process. A further caller on that process is refused immediately. |
+| `WIKTAPI_RATE_WAIT_MS` | 5,000 | Max wait for a token before HTTP 429, measured from the call. If Redis does not answer, the lookup proceeds. |
 | `WIKTAPI_MAX_BODY_BYTES` | 8 MiB | Largest Wiktapi body this server will buffer. |
 | `LANGUAGE_LIST_TTL_MS` | 86,400,000 | How long this process reuses a language list without taking a token. |
 | `DEFINITION_SCHEMA_VERSION` | 1 | Stale cached entries are dropped and refetched. |
@@ -312,7 +312,7 @@ A hit is followed automatically when every `form_of` and `alt_of` across its ent
 
 Network errors, timeouts, HTTP 429, and a genuine miss are not written to history or to the [session cache](glossary.md#session-cache). The panel shows an error with a Try again button, or the miss with a field for another form. Try again calls `runLookup` again. Try again skips the session cache, and so does submitting a word from the search or from “Try another form”. “Try another form” displays and highlights the word that was submitted. That word is recorded only when it is found.
 
-`fetchDefine` keeps a session cache of hits only, for the lifetime of the page. An empty 404 is not stored there. `clearDefineCache` runs when the signed-in user id changes. Empty responses, overlong responses, and error responses from `/api/define`, including 400, 429, 502, and 504, use `Cache-Control: no-store`. Successful definitions use `Cache-Control: public, s-maxage=86400, stale-while-revalidate=604800`. A define request that does not finish within `LOOKUP_FETCH_TIMEOUT_MS` (20 seconds) fails once. The panel clears “Looking up…”, shows the error and Try again, and writes nothing. The server answers 504 with `no-store`. Try again is the only retry. The Wiktapi token bucket waits at most 5 seconds from the moment the lookup asks for a token, then returns 429. That wait is not a retry. A caller beyond the burst of 8 is refused immediately and does not join the queue. The route answers 400, and does not take a token, when the word is longer than 500 code points, or when a language code other than Any is longer than 32.
+`fetchDefine` keeps a session cache of hits only, for the lifetime of the page. An empty 404 is not stored there. `clearDefineCache` runs when the signed-in user id changes. Empty responses, overlong responses, and error responses from `/api/define`, including 400, 429, 502, and 504, use `Cache-Control: no-store`. Successful definitions use `Cache-Control: public, s-maxage=86400, stale-while-revalidate=604800`. A define request that does not finish within `LOOKUP_FETCH_TIMEOUT_MS` (20 seconds) fails once. The panel clears “Looking up…”, shows the error and Try again, and writes nothing. The server answers 504 with `no-store`. Try again is the only retry. The Wiktapi token bucket waits at most 5 seconds from the moment the lookup asks for a token, then returns 429. That wait is not a retry. The bucket is stored in Redis and shared by every running copy. A caller beyond the burst of 8 on that process is refused immediately and does not join the queue. If Redis does not answer, the lookup proceeds without waiting. The route answers 400, and does not take a token, when the word is longer than 500 code points, or when a language code other than Any is longer than 32.
 
 Found definitions are written to IndexedDB under the Wiktapi page title (`entry.word`) and also under the headword that was requested, so the next lookup of the clicked surface finds the hit. The session cache is keyed by the requested language and word. IndexedDB still stores hits only.
 
@@ -447,9 +447,9 @@ flowchart TD
   trim --> ok["HTTP 200 public cache headers"]
 ```
 
-`fetchTrimmedWord` waits for a token bucket that is local to this process, then `GET {WIKTAPI_BASE_URL}/v1/en/word/{encodeURIComponent(word)}` with an optional `?lang=`. The base URL comes from the environment and must be an absolute URL without a trailing slash. The word is a single encoded path segment, so it cannot introduce extra path segments. `lang` is passed through as a query parameter. The define route does not check `lang` against the language list. Any is the only special case: a blank value or `?` omits `lang`. The route answers HTTP 400, and does not take a token, for an empty word, for a word longer than 500 code points, or for a language code other than Any that is longer than 32 code points.
+`fetchTrimmedWord` waits for a token from the shared Redis bucket, then `GET {WIKTAPI_BASE_URL}/v1/en/word/{encodeURIComponent(word)}` with an optional `?lang=`. The base URL comes from the environment and must be an absolute URL without a trailing slash. The word is a single encoded path segment, so it cannot introduce extra path segments. `lang` is passed through as a query parameter. The define route does not check `lang` against the language list. Any is the only special case: a blank value or `?` omits `lang`. The route answers HTTP 400, and does not take a token, for an empty word, for a word longer than 500 code points, or for a language code other than Any that is longer than 32 code points.
 
-Outbound calls to Wiktapi share that token bucket. `/api/define` and `/api/languages` are also capped on the way in, per client address, on that isolate. Neither cap is global across serverless isolates. How those layers combine with the Vercel Firewall rule is under [Rate limiting](#rate-limiting). A caller can still use the deployment as an open proxy for word lookups in the English Wiktionary. The queues, the number of warm isolates, and Wiktapi itself bound that use. An abort at the deadline is a 504. An abort that the caller requested is not reported as a timeout.
+Outbound calls to Wiktapi share that token bucket, and every running copy draws from it. `/api/define` and `/api/languages` are also capped on the way in, per client address, on that isolate. That inbound cap is local to the isolate. How those layers combine with the Vercel Firewall rule is under [Rate limiting](#rate-limiting). A caller can still use the deployment as an open proxy for word lookups in the English Wiktionary. The firewall caps each address, the shared outbound bucket caps the deployment, and Wiktapi itself caps the upstream host. An abort at the deadline is a 504. An abort that the caller requested is not reported as a timeout.
 
 The upstream fetch uses `redirect: "error"` and stops reading at `WIKTAPI_MAX_BODY_BYTES` (8 MiB). A redirect, a body over that cap, a timeout, or malformed JSON becomes an error response with `Cache-Control: no-store`. A timeout is 504. The others are 502. This cap applies only to the server’s fetches from Wiktapi. Sync downloads are not limited to 8 MiB.
 
@@ -603,16 +603,16 @@ flowchart TD
 
 ## Rate limiting
 
-Limits sit in three places. The [Vercel Firewall](#vercel-firewall) has one Hobby rule, shared across the deployment. This app has token buckets that live in the process, one per serverless isolate. Better Auth has its own limiter on `/api/auth/*`, also per isolate. The numbers are in the [Configuration](#configuration) table (`SYNC_INBOUND_*`, `DEFINE_INBOUND_*`, `WIKTAPI_RATE_*`).
+Limits sit in four places. The [Vercel Firewall](#vercel-firewall) has one Hobby rule, shared across the deployment. Sync and the outbound Wiktapi bucket keep their counters in Redis, so every running copy uses the same numbers. Define and languages also have a token bucket in the process, one per serverless isolate. Better Auth has its own limiter on `/api/auth/*`, also per isolate. The numbers are in the [Configuration](#configuration) table (`SYNC_INBOUND_*`, `DEFINE_INBOUND_*`, `WIKTAPI_RATE_*`).
 
 ```mermaid
 flowchart TD
   client["Client request"] --> path{"Path?"}
   path -->|"/api/define or /api/languages"| fw["Vercel Firewall: 120 / 60s / IP"]
   fw --> defineIn["Inbound DEFINE bucket per isolate / IP"]
-  defineIn --> out["Outbound Wiktapi bucket per isolate"]
+  defineIn --> out["Outbound Wiktapi bucket in Redis"]
   out --> upstream["Wiktapi"]
-  path -->|"/api/sync or /api/account/import"| syncIn["Inbound SYNC bucket per isolate / user"]
+  path -->|"/api/sync or /api/account/import"| syncIn["Inbound SYNC bucket in Redis / user"]
   syncIn --> handler["Handler / Postgres"]
   path -->|"/api/auth/*"| authLim["Better Auth limiter per isolate"]
   authLim --> authH["Better Auth handlers"]
@@ -620,21 +620,21 @@ flowchart TD
 
 ### Inbound (this app)
 
-`/api/sync` and `/api/account/import` are capped per signed-in user at a burst of 100 and 120 per minute (`SYNC_INBOUND_*`). `/api/define` and `/api/languages` are capped per client address at a burst of 30 and 60 per minute (`DEFINE_INBOUND_*`). The client key is the first `x-forwarded-for` hop, otherwise `x-real-ip`, otherwise `local` (`src/lib/server/inboundLimit.ts`). Both limits are token buckets keyed in the process. Each serverless isolate has its own map, so a client that reaches several warm isolates can exceed the nominal rate. A refused request is HTTP 429 and does not reach the handler body.
+`/api/sync` and `/api/account/import` are capped per signed-in user at a burst of 100 and 120 per minute (`SYNC_INBOUND_*`). That bucket is stored in Redis (`src/lib/server/sharedBucket.ts`), so the cap holds no matter which copy receives the request. When Redis does not answer, the request is allowed. `/api/define` and `/api/languages` are capped per client address at a burst of 30 and 60 per minute (`DEFINE_INBOUND_*`). The client key is the first `x-forwarded-for` hop, otherwise `x-real-ip`, otherwise `local` (`src/lib/server/inboundLimit.ts`). That bucket lives in the process. Each serverless isolate has its own map, so a client that reaches several warm isolates can pass it and still be stopped by the firewall rule. A refused request is HTTP 429 and does not reach the handler body.
 
 ### Outbound (Wiktapi)
 
-Before a Wiktapi fetch, `acquireWiktapiSlot` takes a token that is local to this process (`src/lib/wiktapi/rateLimit.ts`). The bucket starts with 8 tokens and refills at 30 per minute, up to 8. The wait queue is also 8 deep. A ninth caller is refused at once. A caller that was admitted waits at most 5 seconds from the moment it asked, including time it already spent in the queue, and then gets 429. That wait is not a retry. Callers on one Node process share the bucket. Each isolate has its own. A hit in the language-list cache takes no token. One refresh in flight takes one token, and other callers wait for that refresh. This limit is shared by every client on that isolate. It is not per address. It is a courtesy to the upstream host, and it is independent of the inbound layers. Under load the bucket can answer 429 even when the inbound limit still allows the request.
+Before a Wiktapi fetch, `acquireWiktapiSlot` takes a token from a bucket stored in Redis (`src/lib/wiktapi/rateLimit.ts`). The bucket starts with 8 tokens and refills at 30 per minute, up to 8. Every running copy draws from that same bucket. The wait queue on one process is 8 deep. A ninth caller on that process is refused at once. A caller that was admitted waits at most 5 seconds from the moment it asked, including time it already spent in the queue, and then gets 429. That wait is not a retry. When Redis does not answer, the lookup proceeds without taking a token and without waiting. A hit in the language-list cache takes no token. One refresh in flight takes one token, and other callers wait for that refresh. This limit is shared by every client of the deployment. It is a courtesy to the upstream host, and it is independent of the inbound layers. Under load the bucket can answer 429 even when the inbound limit still allows the request.
 
 ### Auth
 
-Better Auth’s own limiter on `/api/auth/*` is held in memory, per isolate. It is not shared across isolates, and this repo does not configure it beyond Better Auth’s defaults.
+Better Auth’s own limiter on `/api/auth/*` is held in memory, per isolate. It is not shared across isolates, this repo does not configure it beyond Better Auth’s defaults, and there is no shared store for that counter. Sign-in is OAuth only, so the limiter is not protecting a password check.
 
 ### Vercel Firewall
 
-The Hobby plan allows one rate-limit rule in the firewall. It is set on the project’s Firewall page, not in the repo. Add New → Rule. The rows under the description box are what is saved: name `lookups`, Request Path equals `/api/define` or Request Path equals `/api/languages`, then Rate Limit, a fixed window, 120 requests per 60 seconds per IP address, and the follow-up action Too Many Requests (429). Save Rule, then Review Changes and Publish. That is the only rate-limit rule Hobby allows. This rule was first set at 60 requests, matching `DEFINE_INBOUND_PER_MINUTE`. The figure 120 had been chosen for a second rule on `/api/sync`. With no room for a second rule, this one was raised to 120, and `/api/sync` stays on the in-app limit per user only.
+The Hobby plan allows one rate-limit rule in the firewall. It is set on the project’s Firewall page, not in the repo. Add New → Rule. The rows under the description box are what is saved: name `lookups`, Request Path equals `/api/define` or Request Path equals `/api/languages`, then Rate Limit, a fixed window, 120 requests per 60 seconds per IP address, and the follow-up action Too Many Requests (429). Save Rule, then Review Changes and Publish. That is the only rate-limit rule Hobby allows. This rule was first set at 60 requests, matching `DEFINE_INBOUND_PER_MINUTE`. The figure 120 had been chosen for a second rule on `/api/sync`. With no room for a second rule, this one was raised to 120. `/api/sync` stays on the shared Redis limit per user.
 
-That firewall rule is the only limit on define and languages that is global across isolates. It allows 120 requests per 60 seconds per IP. The in-app inbound bucket still applies on each isolate (a burst of 30, and 60 per minute). It can refuse a rapid series of requests on one isolate before the firewall window fills. Together they limit a public caller. The firewall caps sustained traffic per IP across the deployment. The in-app inbound bucket caps a burst on one isolate. The outbound Wiktapi bucket caps how often this process calls the upstream host, no matter how many clients are calling in.
+That firewall rule is the only limit on define and languages that is global across isolates. It allows 120 requests per 60 seconds per IP. The in-app inbound bucket still applies on each isolate (a burst of 30, and 60 per minute). It can refuse a rapid series of requests on one isolate before the firewall window fills. Together they limit a public caller. The firewall caps sustained traffic per IP across the deployment. The in-app inbound bucket caps a burst on one isolate. The outbound Wiktapi bucket caps how often the deployment calls the upstream host, no matter how many clients are calling in and no matter how many copies are running.
 
 ## Reviewer notes
 

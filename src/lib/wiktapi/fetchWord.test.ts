@@ -1,10 +1,19 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WIKTAPI_MAX_BODY_BYTES } from "@/lib/config";
 import { fetchTrimmedWord } from "./fetchWord";
 
+vi.mock("@/lib/redis", () => ({
+  getRedis: () => null,
+}));
+
 const previous = process.env.WIKTAPI_BASE_URL;
 
+beforeEach(() => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   if (previous === undefined) delete process.env.WIKTAPI_BASE_URL;
   else process.env.WIKTAPI_BASE_URL = previous;
 });

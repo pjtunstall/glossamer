@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { createKeyedLimiter, requestClientKey } from "./inboundLimit";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { allowSyncRequest, createKeyedLimiter, requestClientKey } from "./inboundLimit";
+import type { TokenRedis } from "./sharedBucket";
 
 describe("createKeyedLimiter", () => {
   it("refuses a key once its burst is spent and refills over time", () => {
@@ -11,6 +12,42 @@ describe("createKeyedLimiter", () => {
     expect(limiter.allow("b")).toBe(true);
     now = 60_000;
     expect(limiter.allow("a")).toBe(true);
+  });
+});
+
+describe("allowSyncRequest", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function scripted(reply: unknown): TokenRedis & { keys: string[] } {
+    const keys: string[] = [];
+    return {
+      keys,
+      async eval(_script, keyList) {
+        keys.push(keyList[0] ?? "");
+        if (reply instanceof Error) throw reply;
+        return reply;
+      },
+    };
+  }
+
+  it("grants and refuses from the shared reply, one key per user", async () => {
+    const redis = scripted([1, 0]);
+    await expect(allowSyncRequest("user-a", redis)).resolves.toBe(true);
+    redis.eval = async (_script, keyList) => {
+      redis.keys.push(keyList[0] ?? "");
+      return [0, 500];
+    };
+    await expect(allowSyncRequest("user-b", redis)).resolves.toBe(false);
+    expect(redis.keys).toEqual(["rl:sync:user-a", "rl:sync:user-b"]);
+  });
+
+  it("allows the request when the store is missing or fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const down = scripted(new Error("down"));
+    await expect(allowSyncRequest("user-a", down)).resolves.toBe(true);
+    await expect(allowSyncRequest("user-a", null)).resolves.toBe(true);
   });
 });
 

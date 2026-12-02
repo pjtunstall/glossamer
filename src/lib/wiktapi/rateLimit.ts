@@ -3,6 +3,12 @@ import {
   WIKTAPI_RATE_PER_MINUTE,
   WIKTAPI_RATE_WAIT_MS,
 } from "@/lib/config";
+import { getRedis } from "@/lib/redis";
+import {
+  drawSharedToken,
+  noteStoreDown,
+  type TokenDraw,
+} from "@/lib/server/sharedBucket";
 import { WiktapiError } from "./shared";
 
 export type RateClock = {
@@ -16,6 +22,8 @@ export type RateLimiterOptions = {
   waitMs?: number;
   initialTokens?: number;
   clock?: RateClock;
+  /** Shared bucket. When this throws, the caller is allowed through. */
+  draw?: () => Promise<TokenDraw>;
 };
 
 const realClock: RateClock = {
@@ -33,16 +41,21 @@ function rateLimitError(): WiktapiError {
   );
 }
 
+const WIKTAPI_STORE_DOWN =
+  "Wiktapi rate limit store is unavailable. Lookups are allowed until it responds.";
+
 /**
- * Process-local token bucket. The wait starts when the caller asks, and
- * callers beyond the burst are refused without joining the queue.
- * Each isolate has its own bucket.
+ * Token bucket for outbound Wiktapi calls. The wait starts when the caller
+ * asks, and callers beyond the burst are refused without joining the queue.
+ * The queue depth is per process. Tokens come from Redis when `draw` is set,
+ * so every running copy shares one bucket.
  */
 export function createWiktapiLimiter(options: RateLimiterOptions = {}) {
   const burst = options.burst ?? WIKTAPI_RATE_BURST;
   const perMinute = options.perMinute ?? WIKTAPI_RATE_PER_MINUTE;
   const waitMs = options.waitMs ?? WIKTAPI_RATE_WAIT_MS;
   const clock = options.clock ?? realClock;
+  const draw = options.draw;
 
   let tokens = options.initialTokens ?? burst;
   let lastRefillMs = clock.now();
@@ -67,6 +80,24 @@ export function createWiktapiLimiter(options: RateLimiterOptions = {}) {
   async function takeToken(deadline: number): Promise<void> {
     for (;;) {
       const now = clock.now();
+      if (draw) {
+        if (now >= deadline) throw rateLimitError();
+        let drawn: TokenDraw;
+        try {
+          drawn = await draw();
+        } catch {
+          return;
+        }
+        if (drawn.granted) return;
+        const remaining = deadline - clock.now();
+        if (remaining <= 0) throw rateLimitError();
+        const pause =
+          drawn.waitMs < 0
+            ? remaining
+            : Math.min(Math.max(drawn.waitMs + 5, 20), remaining);
+        await clock.sleep(pause);
+        continue;
+      }
       refill(now);
       if (tokens >= 1) {
         tokens -= 1;
@@ -98,9 +129,28 @@ export function createWiktapiLimiter(options: RateLimiterOptions = {}) {
   return { acquire };
 }
 
-const limiter = createWiktapiLimiter();
+const limiter = createWiktapiLimiter({
+  async draw() {
+    const redis = getRedis();
+    if (!redis) {
+      noteStoreDown("wiktapi", WIKTAPI_STORE_DOWN);
+      return { granted: true, waitMs: 0 };
+    }
+    try {
+      return await drawSharedToken(
+        redis,
+        "rl:wiktapi",
+        WIKTAPI_RATE_BURST,
+        WIKTAPI_RATE_PER_MINUTE,
+      );
+    } catch {
+      noteStoreDown("wiktapi", WIKTAPI_STORE_DOWN);
+      return { granted: true, waitMs: 0 };
+    }
+  },
+});
 
-/** Wait for a rate-limit token, or fail with 429. One attempt. */
+/** Wait for a shared rate-limit token, or fail with 429. One attempt. */
 export function acquireWiktapiSlot(): Promise<void> {
   return limiter.acquire();
 }

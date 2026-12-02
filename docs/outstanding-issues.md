@@ -16,7 +16,6 @@ Priority is how soon the item is worth changing.
 - [Removing a text leaves that language’s history](#removing-a-text-leaves-that-languages-history) — low
 - [The tombstone cap drops the oldest](#the-tombstone-cap-drops-the-oldest) — low
 - [The text cap is a shared estimate](#the-text-cap-is-a-shared-estimate) — low
-- [Rate limits are per isolate](#rate-limits-are-per-isolate) — medium
 - [Highlighting marks the clicked surface](#highlighting-marks-the-clicked-surface) — low
 - [The parchment background is undecided](#the-parchment-background-is-undecided) — low
 
@@ -69,16 +68,6 @@ A pull slice that has already passed its client epoch check can still apply once
 The 20 MB text cap counts Unicode code points times two, on the browser and in Postgres. It is not the byte size of the UTF-8 string. A character that occupies four bytes still counts as two. Fable’s C8 is unchanged.
 
 [description.md](description.md) (configuration). [reviews/fable/progress.md](reviews/fable/progress.md) (C8).
-
-## Rate limits are per isolate
-
-**Priority: medium.** Define and languages have a global firewall rule. Sync does not, and every in-process bucket can be multiplied by the number of warm isolates. The auth limiter stays low-impact because sign-in is OAuth only.
-
-Sync, define, languages, the outbound Wiktapi bucket, and Better Auth’s auth limiter each keep their counters in the process. A client that reaches several warm isolates can exceed the nominal sync and define rates. The firewall rule is the only define and languages limit that is global across isolates, and it does not cover `/api/sync`. The deployment can still be used as an open proxy for English Wiktionary lookups, bounded by those queues, by how many isolates are warm, and by Wiktapi.
-
-Fable’s S1 added the in-app sync, define, and languages buckets and records that isolates do not share them. S5, the auth limiter, is unchanged. There is no shared store for it. Sign-in is OAuth only.
-
-[description.md](description.md) (rate limiting). [reviews/fable/progress.md](reviews/fable/progress.md) (S1, S5).
 
 ## Highlighting marks the clicked surface
 

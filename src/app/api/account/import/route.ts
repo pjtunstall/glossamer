@@ -70,7 +70,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!userId) {
     return importJson({ ok: false, error: "Unauthorized" }, 401);
   }
-  if (!allowSyncRequest(userId)) {
+  if (!(await allowSyncRequest(userId))) {
     return importJson(
       { ok: false, error: "Too many requests. Try again in a moment." },
       429,

@@ -78,4 +78,40 @@ describe("createWiktapiLimiter", () => {
     expect(await second).toMatchObject({ status: 429 });
     expect(sleeps).toEqual([5_000]);
   });
+
+  it("allows the caller when the shared bucket throws", async () => {
+    const limiter = createWiktapiLimiter({
+      draw: async () => {
+        throw new Error("down");
+      },
+    });
+    await expect(limiter.acquire()).resolves.toBeUndefined();
+  });
+
+  it("caps a shared-bucket wait at the deadline taken when the caller asked", async () => {
+    let now = 0;
+    const sleeps: number[] = [];
+    const clock: RateClock = {
+      now: () => now,
+      sleep: (ms) => {
+        sleeps.push(ms);
+        now += ms;
+        return Promise.resolve();
+      },
+    };
+    const limiter = createWiktapiLimiter({
+      burst: 2,
+      perMinute: 30,
+      waitMs: 5_000,
+      clock,
+      draw: async () => ({ granted: false, waitMs: 60_000 }),
+    });
+
+    const result = await limiter.acquire().then(
+      () => "ok",
+      (error: unknown) => error,
+    );
+    expect(result).toMatchObject({ status: 429 });
+    expect(sleeps).toEqual([5_000]);
+  });
 });

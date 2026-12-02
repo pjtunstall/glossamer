@@ -97,16 +97,16 @@ export const LOOKUP_ETH_TO_THORN_LANG = "ang";
 export const SYNC_BATCH = 500;
 
 /**
- * Per-isolate cap on `/api/sync` for one user. A full library fits in the
- * burst. A tighter loop on that isolate is refused. Serverless isolates do
- * not share the bucket.
+ * Shared cap on `/api/sync` and `/api/account/import` for one user.
+ * A full library fits in the burst. The counters live in Redis.
  */
 export const SYNC_INBOUND_BURST = 100;
 export const SYNC_INBOUND_PER_MINUTE = 120;
 
 /**
  * Per-isolate cap on `/api/define` and `/api/languages` for one client address.
- * Separate from the outbound Wiktapi bucket, and not shared across isolates.
+ * Separate from the outbound Wiktapi bucket. The firewall rule is the cap
+ * that holds across isolates.
  */
 export const DEFINE_INBOUND_BURST = 30;
 export const DEFINE_INBOUND_PER_MINUTE = 60;
@@ -128,7 +128,7 @@ export const LANGUAGE_LIST_TTL_MS = 86_400_000;
 
 /**
  * Courtesy limit for outbound Wiktapi requests (hosted instance has no
- * published cap). Sustained rate; a short burst is allowed separately.
+ * published cap). One Redis bucket for the whole deployment.
  */
 export const WIKTAPI_RATE_PER_MINUTE = 30;
 

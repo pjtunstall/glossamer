@@ -4,12 +4,18 @@ import {
   SYNC_INBOUND_BURST,
   SYNC_INBOUND_PER_MINUTE,
 } from "@/lib/config";
+import { getRedis } from "@/lib/redis";
+import {
+  drawSharedToken,
+  noteStoreDown,
+  type TokenRedis,
+} from "@/lib/server/sharedBucket";
 
 type Bucket = { tokens: number; updatedAt: number };
 
 /**
- * Process-local token bucket, keyed by user id or client address.
- * Each serverless isolate has its own buckets.
+ * Process-local token bucket, keyed by client address.
+ * Each serverless isolate has its own buckets. Sync uses Redis instead.
  */
 export function createKeyedLimiter(options: {
   burst: number;
@@ -44,18 +50,35 @@ export function createKeyedLimiter(options: {
   return { allow };
 }
 
-const syncLimiter = createKeyedLimiter({
-  burst: SYNC_INBOUND_BURST,
-  perMinute: SYNC_INBOUND_PER_MINUTE,
-});
-
 const defineLimiter = createKeyedLimiter({
   burst: DEFINE_INBOUND_BURST,
   perMinute: DEFINE_INBOUND_PER_MINUTE,
 });
 
-export function allowSyncRequest(userId: string): boolean {
-  return syncLimiter.allow(userId);
+const SYNC_STORE_DOWN =
+  "Sync rate limit store is unavailable. Requests are allowed until it responds.";
+
+/** Shared per-user cap. A store that does not answer allows the request. */
+export async function allowSyncRequest(
+  userId: string,
+  redis: TokenRedis | null = getRedis(),
+): Promise<boolean> {
+  if (!redis) {
+    noteStoreDown("sync", SYNC_STORE_DOWN);
+    return true;
+  }
+  try {
+    const drawn = await drawSharedToken(
+      redis,
+      `rl:sync:${userId}`,
+      SYNC_INBOUND_BURST,
+      SYNC_INBOUND_PER_MINUTE,
+    );
+    return drawn.granted;
+  } catch {
+    noteStoreDown("sync", SYNC_STORE_DOWN);
+    return true;
+  }
 }
 
 export function allowDefineRequest(clientKey: string): boolean {

@@ -91,7 +91,7 @@ export async function GET(request: Request): Promise<Response> {
   if (!userId) {
     return syncJson({ error: "Unauthorized" }, 401);
   }
-  if (!allowSyncRequest(userId)) {
+  if (!(await allowSyncRequest(userId))) {
     return syncJson(
       { error: "Too many requests. Try again in a moment." },
       429,
@@ -233,7 +233,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!userId) {
     return syncJson({ error: "Unauthorized" }, 401);
   }
-  if (!allowSyncRequest(userId)) {
+  if (!(await allowSyncRequest(userId))) {
     return syncJson(
       { error: "Too many requests. Try again in a moment." },
       429,

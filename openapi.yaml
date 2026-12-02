@@ -898,7 +898,7 @@ components:
             $ref: "#/components/schemas/Error"
 
     SyncRateLimited:
-      description: Per-user sync inbound rate limit exceeded on this isolate.
+      description: Per-user sync inbound rate limit exceeded.
       headers:
         Cache-Control:
           schema:
