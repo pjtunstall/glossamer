@@ -118,7 +118,20 @@ export const SYNC_MAX_BODY_BYTES = 48 * 1024 * 1024;
  * Max tombstones kept per user. A further delete drops the lowest-`rev`
  * tombstone so the new id is still recorded, and advances
  * `account_sync.tombstone_floor_rev` so stale delta clients run a clean full
- * pull. An evicted id can still be inserted again by a stale `base_rev = 0` push.
+ * pull instead of keeping deleted rows locally.
+ *
+ * An evicted id can still be reinserted by a stale `base_rev = 0` push, which
+ * we accept as a bounded trade-off:
+ * - Unlikely in practice: passage edits update in place rather than writing
+ *   tombstones, so crossing 30,000 deletions takes heavy long-term use, and
+ *   resurrecting a random-UUID text or lookup also requires another device to
+ *   have lost its create ACK and stayed unsynced across 30,000 later deletes
+ *   (or, for deterministic context ids, an independent offline create of the
+ *   same triple that stayed unsynced across 30,000 later deletes).
+ * - Acceptable when it does happen: tombstones are strictly per-user, so this
+ *   is not an authorization boundary; capping the table bounds storage;
+ *   refusing deletes at the cap would trap users against the row/byte quotas;
+ *   and rejecting old offline creates would risk silently dropping real work.
  */
 export const MAX_DELETIONS = 30_000;
 
