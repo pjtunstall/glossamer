@@ -123,7 +123,8 @@ export const MAX_DELETIONS = 30_000;
 /** Close-account is accepted only while the session is younger than this. */
 export const SESSION_FRESH_AGE_SECONDS = 600;
 
-/** Process memory of the Wiktapi language list. Matches the public cache lifetime. */
+/** 24 hours in milliseconds: how long a server isolate remembers the Wiktapi
+ * language list. Matches the public cache lifetime. */
 export const LANGUAGE_LIST_TTL_MS = 86_400_000;
 
 /**
