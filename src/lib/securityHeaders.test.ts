@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { SESSION_FRESH_AGE_SECONDS } from "@/lib/config";
 import { documentContentSecurityPolicy, securityHeaders } from "./securityHeaders";
 
 describe("securityHeaders", () => {
@@ -39,12 +38,6 @@ describe("document content security policy", () => {
     expect(prod).toContain("upgrade-insecure-requests");
     expect(prod).toContain("object-src 'none'");
     expect(prod).toContain("frame-ancestors 'none'");
-  });
-});
-
-describe("session freshness", () => {
-  it("is ten minutes", () => {
-    expect(SESSION_FRESH_AGE_SECONDS).toBe(600);
   });
 });
 

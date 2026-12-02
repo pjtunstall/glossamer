@@ -20,7 +20,7 @@ describe("fetchWithDeadline", () => {
 
     await expect(
       fetchWithDeadline("https://example.test/define", undefined, 20, fetchImpl),
-    ).rejects.toBeTruthy();
+    ).rejects.toSatisfy(isTimeoutError);
     expect(calls).toBe(1);
   });
 });

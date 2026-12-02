@@ -13,7 +13,6 @@ import {
 } from "@/lib/config";
 import { sql } from "drizzle-orm";
 import {
-  bigint,
   boolean,
   check,
   index,
@@ -42,7 +41,7 @@ export const accountSync = pgTable("account_sync", {
     .primaryKey()
     .references(() => user.id, { onDelete: "cascade" }),
   accountEpoch: integer("account_epoch").notNull().default(1),
-  lastRev: bigint("last_rev", { mode: "number" }).notNull().default(0),
+  lastRev: integer("last_rev").notNull().default(0),
 });
 
 /**
@@ -91,7 +90,7 @@ export const deletions = pgTable(
     deletedAt: timestamp("deleted_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
-    rev: bigint("rev", { mode: "number" }).notNull().default(0),
+    rev: integer("rev").notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.kind, table.id] }),
@@ -130,7 +129,7 @@ export const texts = pgTable(
       .notNull()
       .defaultNow(),
     syncedAt: timestamp("synced_at", { withTimezone: true }),
-    rev: bigint("rev", { mode: "number" }).notNull().default(0),
+    rev: integer("rev").notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.id] }),
@@ -175,7 +174,7 @@ export const lookups = pgTable(
       .notNull()
       .defaultNow(),
     syncedAt: timestamp("synced_at", { withTimezone: true }),
-    rev: bigint("rev", { mode: "number" }).notNull().default(0),
+    rev: integer("rev").notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.id] }),
@@ -226,7 +225,7 @@ export const contexts = pgTable(
       .notNull()
       .defaultNow(),
     syncedAt: timestamp("synced_at", { withTimezone: true }),
-    rev: bigint("rev", { mode: "number" }).notNull().default(0),
+    rev: integer("rev").notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.id] }),

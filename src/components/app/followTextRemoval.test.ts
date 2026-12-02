@@ -26,6 +26,7 @@ describe("followTextRemoval", () => {
   });
 
   it("stays when the delete did not remove the row", () => {
+    // `removed` is still in the library, so the open text does not move.
     expect(
       followTextRemoval([older, removed], removed.id, removed.id),
     ).toEqual({ kind: "unchanged" });

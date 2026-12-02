@@ -34,7 +34,7 @@ function server(patch: Partial<ServerPreferences> = {}): ServerPreferences {
 }
 
 describe("preference pull", () => {
-  it("keeps a dirty local edit instead of a stale server row", () => {
+  it("keeps a dirty local edit ahead of a newer server row", () => {
     const dirty = local({ dirty: true, highlighting: false });
     expect(reconcilePull(dirty, server())).toEqual(dirty);
   });

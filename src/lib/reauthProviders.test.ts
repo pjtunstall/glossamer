@@ -46,14 +46,27 @@ describe("startSocialSignIn", () => {
     social.mockReset();
   });
 
-  it("requires a redirect URL", async () => {
+  it("returns true only when the provider gives a redirect URL and no error", async () => {
+    const { startSocialSignIn } = await import("./reauthProviders");
+
     social.mockResolvedValue({
       data: { redirect: true, url: "https://example.test" },
     });
-    const { startSocialSignIn } = await import("./reauthProviders");
     await expect(startSocialSignIn("github")).resolves.toBe(true);
 
-    social.mockResolvedValue({ data: { redirect: false }, error: null });
+    social.mockResolvedValue({ data: { redirect: true }, error: null });
+    await expect(startSocialSignIn("github")).resolves.toBe(false);
+
+    social.mockResolvedValue({
+      data: { redirect: false, url: "https://example.test" },
+      error: null,
+    });
+    await expect(startSocialSignIn("github")).resolves.toBe(false);
+
+    social.mockResolvedValue({
+      data: { redirect: true, url: "https://example.test" },
+      error: { message: "denied" },
+    });
     await expect(startSocialSignIn("github")).resolves.toBe(false);
   });
 });

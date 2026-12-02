@@ -9,10 +9,18 @@ describe("readJsonLimited", () => {
     });
     await expect(readJsonLimited(ok, 100)).resolves.toEqual({ ok: true });
 
+    // Valid JSON, so a missing cap would parse it instead of failing as invalid JSON.
+    const over = JSON.stringify({ ok: true, pad: "x".repeat(40) });
+    expect(new TextEncoder().encode(over).byteLength).toBeGreaterThan(10);
     const huge = new Request("https://glossamer.example/api/sync", {
       method: "POST",
-      body: "x".repeat(50),
+      body: over,
     });
-    await expect(readJsonLimited(huge, 10)).rejects.toBeInstanceOf(RequestBodyError);
+    const error = await readJsonLimited(huge, 10).then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(RequestBodyError);
+    expect(error).toMatchObject({ status: 413 });
   });
 });

@@ -3,21 +3,6 @@ import { WIKTAPI_MAX_BODY_BYTES } from "@/lib/config";
 import { WiktapiError } from "./shared";
 import { readCappedJson } from "./readBody";
 
-function streamOf(total: number, chunkSize: number): ReadableStream<Uint8Array> {
-  let sent = 0;
-  return new ReadableStream({
-    pull(controller) {
-      if (sent >= total) {
-        controller.close();
-        return;
-      }
-      const size = Math.min(chunkSize, total - sent);
-      controller.enqueue(new Uint8Array(size).fill(0x61));
-      sent += size;
-    },
-  });
-}
-
 describe("readCappedJson", () => {
   it("parses a body under the cap", async () => {
     const response = new Response(JSON.stringify({ word: "cat" }), {
@@ -43,14 +28,41 @@ describe("readCappedJson", () => {
   });
 
   it("rejects a stream that crosses the cap and does not parse it", async () => {
-    const response = new Response(streamOf(64, 16));
-    await expect(readCappedJson(response, 32)).rejects.toMatchObject({ status: 502 });
+    // Valid JSON past the cap. Reading it all and parsing would succeed.
+    const payload = JSON.stringify({
+      word: "cat",
+      edition: "en",
+      entries: [],
+      pad: "x".repeat(80),
+    });
+    const bytes = new TextEncoder().encode(payload);
+    expect(bytes.byteLength).toBeGreaterThan(32);
+    let offset = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (offset >= bytes.byteLength) {
+          controller.close();
+          return;
+        }
+        const end = Math.min(offset + 16, bytes.byteLength);
+        controller.enqueue(bytes.subarray(offset, end));
+        offset = end;
+      },
+    });
+    const response = new Response(body);
+    await expect(readCappedJson(response, 32)).rejects.toMatchObject({
+      status: 502,
+      message: expect.stringMatching(/too large/),
+    });
   });
 
   it("rejects malformed JSON", async () => {
     const response = new Response("not-json", {
       headers: { "content-length": "8" },
     });
-    await expect(readCappedJson(response, 100)).rejects.toMatchObject({ status: 502 });
+    await expect(readCappedJson(response, 100)).rejects.toMatchObject({
+      status: 502,
+      message: "Unexpected Wiktapi response shape",
+    });
   });
 });

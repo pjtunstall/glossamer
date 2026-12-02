@@ -53,26 +53,26 @@ describe.skipIf(!databaseUrl)("texts quota lock", () => {
         [idA, userId],
       );
       await b.query("BEGIN");
-      let finished = false;
-      const pending = b
-        .query(
+      await b.query("SET LOCAL lock_timeout = '1s'");
+      // 55P03 is lock_not_available: B is waiting on A's per-user advisory lock.
+      await expect(
+        b.query(
           `insert into texts (id, user_id, title, language, language_label, content)
            values ($1, $2, 'Lock', 'en', 'English', 'y')`,
           [idB, userId],
-        )
-        .then(
-          () => {
-            finished = true;
-          },
-          () => {
-            finished = true;
-          },
-        );
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      expect(finished).toBe(false);
+        ),
+      ).rejects.toMatchObject({ code: "55P03" });
+      await b.query("ROLLBACK");
       await a.query("ROLLBACK");
-      await pending;
-      expect(finished).toBe(true);
+
+      await b.query("BEGIN");
+      await b.query(
+        `insert into texts (id, user_id, title, language, language_label, content)
+         values ($1, $2, 'Lock', 'en', 'English', 'y')`,
+        [idB, userId],
+      );
+      const inserted = await b.query(`select 1 from texts where id = $1`, [idB]);
+      expect(inserted.rowCount).toBe(1);
       await b.query("ROLLBACK");
     } finally {
       await a.query("ROLLBACK").catch(() => undefined);

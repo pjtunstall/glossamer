@@ -277,13 +277,13 @@ export async function POST(request: Request): Promise<Response> {
 
     const lockedResult = await tx.execute<{
       account_epoch: number;
-      last_rev: string | number;
+      last_rev: number;
     }>(
       sql`SELECT account_epoch, last_rev FROM account_sync WHERE user_id = ${userId} FOR UPDATE`,
     );
     const lockedRow = lockedResult.rows[0];
     const currentEpoch = Number(lockedRow?.account_epoch ?? 1);
-    const revBefore = Number(lockedRow?.last_rev ?? 0);
+    const revBefore = lockedRow?.last_rev ?? 0;
     let currentRev = revBefore;
     const nextRev = () => {
       currentRev += 1;

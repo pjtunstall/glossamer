@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  bumpEpoch,
   currentEpoch,
   holdSync,
   resetSyncControlForTests,
@@ -11,17 +12,23 @@ describe("syncGates", () => {
     resetSyncControlForTests();
   });
 
-  it("closes both apply and push when the epoch is bumped", () => {
+  it("closes both gates for a sync that started before the epoch moved", () => {
     const captured = currentEpoch();
     expect(syncGates(captured)).toEqual({ apply: true, push: true });
 
-    holdSync("teardown");
+    // Hold stays open, so a failure here is the epoch check and not the hold.
+    bumpEpoch();
 
     expect(syncGates(captured)).toEqual({ apply: false, push: false });
+    expect(syncGates(currentEpoch())).toEqual({ apply: true, push: true });
+  });
+
+  it("closes both gates during teardown even on the current epoch", () => {
+    holdSync("teardown");
     expect(syncGates(currentEpoch())).toEqual({ apply: false, push: false });
   });
 
-  it("lets a sign-out flush upload on the epoch captured after the hold, and not before", () => {
+  it("lets a sign-out flush apply and push on the epoch captured after the hold, and not before", () => {
     const before = currentEpoch();
     holdSync("flushing");
     const during = currentEpoch();

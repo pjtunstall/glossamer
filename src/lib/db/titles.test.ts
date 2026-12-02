@@ -10,8 +10,8 @@ describe("normalizeTitle", () => {
   });
 
   it("trims and truncates to the title cap", () => {
-    expect(charLength(normalizeTitle(`  ${"a".repeat(80)}  `, "Latin"))).toBe(
-      MAX_TITLE_CHARS,
+    expect(normalizeTitle(`  ${"a".repeat(80)}  `, "Latin")).toBe(
+      "a".repeat(MAX_TITLE_CHARS),
     );
   });
 });

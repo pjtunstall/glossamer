@@ -75,10 +75,11 @@ describe("sliceDeltaByRev", () => {
   });
 
   it("returns serverLastRev and done=true when no rows changed since cursor", () => {
+    // The cursor has to jump to the server rev. Returning `since` would stall the next pull.
     const empty = sliceDeltaByRev({
       since: 12,
       limit: 500,
-      serverLastRev: 12,
+      serverLastRev: 40,
       texts: [],
       lookups: [],
       contexts: [],
@@ -89,7 +90,7 @@ describe("sliceDeltaByRev", () => {
       lookups: [],
       contexts: [],
       deletions: [],
-      cursor: 12,
+      cursor: 40,
       done: true,
     });
   });
@@ -97,6 +98,7 @@ describe("sliceDeltaByRev", () => {
 
 describe("applyDeltaToRows", () => {
   it("overwrites clean local rows, leaves dirty local edits untouched, and applies tombstones", () => {
+    // dirty-deleted survives because baseRev > 0: an offline edit of a row the server already had.
     const next = applyDeltaToRows({
       local: [
         { id: "clean-unchanged", synced: true, body: "v1", baseRev: 1 },

@@ -216,27 +216,27 @@ erDiagram
 
   account_sync {
     int account_epoch
-    bigint last_rev
+    int last_rev
   }
   texts {
-    bigint rev
+    int rev
     text content
   }
   lookups {
-    bigint rev
+    int rev
     text surface
   }
   contexts {
-    bigint rev
+    int rev
     text lemma
   }
   deletions {
-    bigint rev
+    int rev
     text kind
   }
 ```
 
-- `account_sync` — primary key `user_id`. Holds `account_epoch` (integer, default `1`) and `last_rev` (bigint, default `0`). Locked `FOR UPDATE` at the start of every mutating sync, clear, or import transaction for that user so `rev` values commit in gap-free monotonic order per user with zero cross-user contention.
+- `account_sync` — primary key `user_id`. Holds `account_epoch` (integer, default `1`) and `last_rev` (integer, default `0`). Locked `FOR UPDATE` at the start of every mutating sync, clear, or import transaction for that user so `rev` values commit in gap-free monotonic order per user with zero cross-user contention.
 - `preferences` — one row per user. Language, label, highlighting, `updated_at`.
 - `deletions` — `(user_id, kind, id)` with `kind` in `text | lookup | context`, plus `deleted_at` and `rev`, indexed on `(user_id, rev)`.
 - `texts` — primary key `(user_id, id)`, indexed on `(user_id, rev)`. Includes `created_at`, `updated_at`, and `rev`. `CHECK` lengths. `BEFORE INSERT OR UPDATE OF title, language, language_label, content` trigger `texts_enforce_user_quota` locks that user and enforces the 20 MiB cap.

@@ -73,7 +73,7 @@ describe("context deleted with the last history row", () => {
     expect(orphanedContextIds([lookup("1")], contexts, "1")).toEqual(["c"]);
   });
 
-  it("leaves a sentence that no remaining row used", () => {
+  it("leaves a context whose sentence no remaining row used", () => {
     expect(
       orphanedContextIds(
         [lookup("1")],
@@ -81,6 +81,9 @@ describe("context deleted with the last history row", () => {
         "1",
       ),
     ).toEqual([]);
+  });
+
+  it("does not keep a context for the same sentence in another language", () => {
     expect(
       orphanedContextIds(
         [lookup("1"), lookup("2", { language: "de" })],

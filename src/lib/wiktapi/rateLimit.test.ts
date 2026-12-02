@@ -3,6 +3,8 @@ import { createWiktapiLimiter, type RateClock } from "./rateLimit";
 
 describe("createWiktapiLimiter", () => {
   it("refuses the caller past the burst without queueing them", async () => {
+    // No tokens and no refill. Eight callers fill the queue and one sleep starts.
+    // The ninth is refused before that sleep ends, and releasing it does not schedule another.
     let now = 0;
     const gate: { release: (() => void) | null } = { release: null };
     const sleeps: number[] = [];
@@ -42,6 +44,9 @@ describe("createWiktapiLimiter", () => {
   });
 
   it("expires an admitted caller from the time they asked, not when they reach the front", async () => {
+    // The first caller sleeps until its own deadline, and time jumps there.
+    // The second asked at the same moment, so that deadline has passed too.
+    // A deadline taken at the front of the queue would start a second sleep.
     let now = 0;
     const gate: { release: (() => void) | null } = { release: null };
     const sleeps: number[] = [];

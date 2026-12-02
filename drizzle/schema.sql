@@ -16,6 +16,7 @@
 --   drizzle/0008_null_oauth_tokens.sql
 --   drizzle/0009_lookup_chain_shape.sql
 --   drizzle/0010_sync_revisions.sql
+--   drizzle/0011_integer_revisions.sql
 --
 -- 0008_null_oauth_tokens.sql only sets existing account token columns to
 -- null. It does not change the schema, so it has no statement here. The
@@ -45,15 +46,15 @@ $$;
 -- (title + language + language_label + content) char lengths * 2.
 CREATE OR REPLACE FUNCTION texts_enforce_user_quota() RETURNS trigger AS $$
 DECLARE
-  max_bytes bigint := 20 * 1024 * 1024;
-  other_bytes bigint;
-  new_bytes bigint;
+  max_bytes integer := 20 * 1024 * 1024;
+  other_bytes integer;
+  new_bytes integer;
 BEGIN
   PERFORM pg_advisory_xact_lock(1, hashtext(NEW.user_id));
 
   SELECT COALESCE(SUM(
     (char_length(title) + char_length(language) + char_length(language_label) + char_length(content)) * 2
-  ), 0)
+  ), 0)::integer
   INTO other_bytes
   FROM texts
   WHERE user_id = NEW.user_id AND id <> NEW.id;
@@ -222,7 +223,7 @@ CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("ident
 CREATE TABLE "account_sync" (
 	"user_id" text PRIMARY KEY NOT NULL,
 	"account_epoch" integer DEFAULT 1 NOT NULL,
-	"last_rev" bigint DEFAULT 0 NOT NULL,
+	"last_rev" integer DEFAULT 0 NOT NULL,
 	CONSTRAINT "account_sync_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action
 );
 
@@ -247,7 +248,7 @@ CREATE TABLE "texts" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"synced_at" timestamp with time zone,
-	"rev" bigint DEFAULT 0 NOT NULL,
+	"rev" integer DEFAULT 0 NOT NULL,
 	CONSTRAINT "texts_user_id_id_pk" PRIMARY KEY("user_id","id"),
 	CONSTRAINT "texts_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action,
 	CONSTRAINT "texts_id_len" CHECK (char_length("id") <= 64),
@@ -276,7 +277,7 @@ CREATE TABLE "lookups" (
 	"status" text NOT NULL,
 	"looked_up_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"synced_at" timestamp with time zone,
-	"rev" bigint DEFAULT 0 NOT NULL,
+	"rev" integer DEFAULT 0 NOT NULL,
 	CONSTRAINT "lookups_user_id_id_pk" PRIMARY KEY("user_id","id"),
 	CONSTRAINT "lookups_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action,
 	CONSTRAINT "lookups_id_len" CHECK (char_length("id") <= 64),
@@ -303,7 +304,7 @@ CREATE TABLE "contexts" (
 	"sentence" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"synced_at" timestamp with time zone,
-	"rev" bigint DEFAULT 0 NOT NULL,
+	"rev" integer DEFAULT 0 NOT NULL,
 	CONSTRAINT "contexts_user_id_id_pk" PRIMARY KEY("user_id","id"),
 	CONSTRAINT "contexts_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action,
 	CONSTRAINT "contexts_id_len" CHECK (char_length("id") <= 64),
@@ -326,7 +327,7 @@ CREATE TABLE "deletions" (
 	"kind" text NOT NULL,
 	"id" text NOT NULL,
 	"deleted_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"rev" bigint DEFAULT 0 NOT NULL,
+	"rev" integer DEFAULT 0 NOT NULL,
 	CONSTRAINT "deletions_pkey" PRIMARY KEY("user_id","kind","id"),
 	CONSTRAINT "deletions_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action,
 	CONSTRAINT "deletions_kind" CHECK ("kind" in ('text', 'lookup', 'context')),

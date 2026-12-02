@@ -4,6 +4,7 @@ import { mutationOriginAllowed } from "./sameOrigin";
 function request(origin: string | null, url = "https://glossamer.example/api/sync"): Request {
   const headers = new Headers();
   if (origin !== null) headers.set("origin", origin);
+  // Client-controlled. Every case sends a hostile value so the allow-list cannot trust it.
   headers.set("x-forwarded-host", "evil.example");
   return new Request(url, { method: "POST", headers });
 }

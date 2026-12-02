@@ -5,8 +5,12 @@ import { contextSentenceForOffset } from "./contextSentence";
 
 describe("contextSentenceForOffset", () => {
   it("keeps a non-BMP window on code-point boundaries", () => {
+    // The click sits more than half a window from either end. The offset is a
+    // UTF-16 index, two units per emoji, so a code-unit window would split one.
+    const half = Math.floor(CONTEXT_MAX / 2);
+    const click = half + 20;
     const text = "🙂".repeat(CONTEXT_MAX + 40);
-    const sentence = contextSentenceForOffset(text, "en", 170 * 2, 2);
+    const sentence = contextSentenceForOffset(text, "en", click * 2, 2);
     expect(charLength(sentence)).toBe(CONTEXT_MAX);
     expect(sentence.startsWith("🙂")).toBe(true);
     expect(sentence.endsWith("🙂")).toBe(true);

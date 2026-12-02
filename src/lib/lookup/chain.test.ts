@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { FORM_OF_MAX_DEPTH } from "@/lib/config";
 import { foldForLanguage } from "@/lib/text/words";
 import {
   chainReopenRequests,
@@ -15,12 +16,15 @@ import {
 
 describe("form-of chain", () => {
   it("leaves the next target as a link when the depth cap is hit", () => {
-    const walked = walkFormOfChain([
+    // One page past the auto-follow cap, so the walk stops on "d" and keeps "e" as a link.
+    const pages = [
       { word: "a", lemmas: ["b"] },
       { word: "b", lemmas: ["c"] },
       { word: "c", lemmas: ["d"] },
       { word: "d", lemmas: ["e"] },
-    ]);
+    ];
+    expect(pages.length).toBe(FORM_OF_MAX_DEPTH + 1);
+    const walked = walkFormOfChain(pages);
     expect(walked.opened).toEqual(["a", "b", "c", "d"]);
     expect(walked.pendingLemmas).toEqual(["e"]);
     expect(walked.lemma).toBe("d");
@@ -82,6 +86,8 @@ describe("not_found becomes found on the same id", () => {
 
 describe("define cache and timeout", () => {
   it("does not reuse an empty result, and a retry skips the session map", () => {
+    // `storeDefineInSession` is whether the result is worth caching.
+    // `readSessionCache(true)` is a retry: the bypass flag means do not read the map.
     expect(storeDefineInSession(0)).toBe(false);
     expect(storeDefineInSession(1)).toBe(true);
     expect(readSessionCache(true)).toBe(false);

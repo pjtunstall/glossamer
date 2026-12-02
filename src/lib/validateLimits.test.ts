@@ -50,6 +50,9 @@ describe("clampTitle / normalizeTextFields", () => {
     expect(charLength(clampTitle("a".repeat(MAX_TITLE_CHARS + 12)))).toBe(
       MAX_TITLE_CHARS,
     );
+    // A UTF-16 slice of the same count would cut the last emoji in half.
+    const emoji = "🙂".repeat(MAX_TITLE_CHARS + 1);
+    expect(clampTitle(emoji)).toBe("🙂".repeat(MAX_TITLE_CHARS));
   });
 
   it("rejects an empty title and a text over the character cap", () => {

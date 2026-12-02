@@ -37,6 +37,7 @@ describe("scopeWritable", () => {
   });
 
   it("keeps a guest click on the guest database during the sign-in prompt", () => {
+    // The account is already the active user while the prompt is open.
     setDbUser("user-a");
     holdSync("sign-in-choice");
     expect(scopeWritable(scope(null))).toBe(true);

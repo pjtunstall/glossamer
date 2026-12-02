@@ -78,6 +78,13 @@
       "when": 1796160000000,
       "tag": "0010_sync_revisions",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796240000000,
+      "tag": "0011_integer_revisions",
+      "breakpoints": true
     }
   ]
 }

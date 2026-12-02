@@ -49,12 +49,12 @@ export async function DELETE(request: Request): Promise<Response> {
 
     const locked = await tx.execute<{
       account_epoch: number;
-      last_rev: string | number;
+      last_rev: number;
     }>(
       sql`SELECT account_epoch, last_rev FROM account_sync WHERE user_id = ${userId} FOR UPDATE`,
     );
     const nextEpoch = Number(locked.rows[0]?.account_epoch ?? 1) + 1;
-    const lastRev = Number(locked.rows[0]?.last_rev ?? 0);
+    const lastRev = locked.rows[0]?.last_rev ?? 0;
 
     await tx.delete(texts).where(eq(texts.userId, userId));
     await tx.delete(lookups).where(eq(lookups.userId, userId));

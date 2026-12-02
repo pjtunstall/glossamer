@@ -3,6 +3,7 @@ import { MAX_LOOKUPS, MAX_TEXT_CHARS, MAX_TEXTS_MB } from "@/lib/config";
 import type { GlossamerDB } from "./schema";
 import { importGuestData } from "./exportImport";
 
+// No methods. A refusal has to return before importGuestData opens a transaction.
 const db = {} as GlossamerDB;
 
 function text(id: string, content: string) {
