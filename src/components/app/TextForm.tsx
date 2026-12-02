@@ -28,7 +28,11 @@ export function TextForm({
   const limitLabel = useMemo(() => textLimitLabel(), []);
 
   return (
-    <form className="text-form" aria-labelledby={formTitleId} onSubmit={onSubmit}>
+    <form
+      className="text-form"
+      aria-labelledby={formTitleId}
+      onSubmit={onSubmit}
+    >
       <h3 id={formTitleId} className="visually-hidden">
         {editing ? "Edit text" : "Add a text"}
       </h3>
@@ -48,7 +52,7 @@ export function TextForm({
           }}
           placeholder={
             draft.draftLanguageLabel
-              ? `Untitled ${draft.draftLanguageLabel}`
+              ? `Untitled (${draft.draftLanguageLabel})`
               : "Untitled…"
           }
         />
