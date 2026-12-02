@@ -64,7 +64,7 @@ export async function DELETE(request: Request): Promise<Response> {
 
     await tx
       .update(accountSync)
-      .set({ accountEpoch: nextEpoch, lastRev })
+      .set({ accountEpoch: nextEpoch, lastRev, tombstoneFloorRev: 0 })
       .where(eq(accountSync.userId, userId));
 
     return { accountEpoch: nextEpoch, cursor: lastRev };

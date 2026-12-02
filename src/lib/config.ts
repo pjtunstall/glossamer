@@ -115,8 +115,10 @@ export const DEFINE_INBOUND_PER_MINUTE = 60;
 export const SYNC_MAX_BODY_BYTES = 48 * 1024 * 1024;
 
 /**
- * Max tombstones kept per user. A further delete drops the oldest tombstone
- * so the new id is still recorded. An evicted id can be inserted again.
+ * Max tombstones kept per user. A further delete drops the lowest-`rev`
+ * tombstone so the new id is still recorded, and advances
+ * `account_sync.tombstone_floor_rev` so stale delta clients run a clean full
+ * pull. An evicted id can still be inserted again by a stale `base_rev = 0` push.
  */
 export const MAX_DELETIONS = 30_000;
 

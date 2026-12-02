@@ -110,6 +110,47 @@ export async function resetForNewAccountEpoch(
   );
 }
 
+/**
+ * Reset previously synced local rows when the server evicted tombstones newer
+ * than this browser's `last_pulled_rev` (`resyncRequired: true`).
+ * Unlike {@link resetForNewAccountEpoch}, this stays in the same account epoch:
+ * dirty local rows keep their `base_rev`, and unsynced local deletions stay
+ * queued so offline deletes still take effect on the next push.
+ */
+export async function resetForCompactedPull(
+  db: GlossamerDB,
+  accountEpoch: number,
+  stillCurrent: () => boolean = () => true,
+): Promise<void> {
+  await db.transaction(
+    "rw",
+    [db.texts, db.lookups, db.contexts, db.deletions, db.meta],
+    async () => {
+      for (const row of await db.texts.toArray()) {
+        if (!stillCurrent()) throw new SyncAborted();
+        if (row.synced_at) await db.texts.delete(row.id);
+      }
+      for (const row of await db.lookups.toArray()) {
+        if (!stillCurrent()) throw new SyncAborted();
+        if (row.synced_at) await db.lookups.delete(row.id);
+      }
+      for (const row of await db.contexts.toArray()) {
+        if (!stillCurrent()) throw new SyncAborted();
+        if (row.synced_at) await db.contexts.delete(row.id);
+      }
+      for (const row of await db.deletions.toArray()) {
+        if (!stillCurrent()) throw new SyncAborted();
+        if (row.synced_at) await db.deletions.delete([row.kind, row.id]);
+      }
+      await db.meta.put({
+        key: "state",
+        account_epoch: accountEpoch,
+        last_pulled_rev: 0,
+      });
+    },
+  );
+}
+
 export async function listUnsyncedTexts(
   db: GlossamerDB,
   limit = SYNC_BATCH,

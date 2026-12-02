@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   advanceRevCursor,
   applyDeltaToRows,
+  needsCompactedResync,
+  parseFullParam,
   parseSinceParam,
   sliceDeltaByRev,
   syncSliceQuery,
 } from "./paging";
 
-describe("parseSinceParam and syncSliceQuery", () => {
+describe("parseSinceParam, parseFullParam, and syncSliceQuery", () => {
   it("parses non-negative safe integers and defaults invalid values to 0", () => {
     expect(parseSinceParam(null)).toBe(0);
     expect(parseSinceParam("")).toBe(0);
@@ -15,8 +17,25 @@ describe("parseSinceParam and syncSliceQuery", () => {
     expect(parseSinceParam("12.3")).toBe(0);
     expect(parseSinceParam("abc")).toBe(0);
     expect(parseSinceParam("42")).toBe(42);
+    expect(parseFullParam(null)).toBe(false);
+    expect(parseFullParam("0")).toBe(false);
+    expect(parseFullParam("1")).toBe(true);
+    expect(parseFullParam("true")).toBe(true);
     expect(syncSliceQuery(0)).toBe("");
+    expect(syncSliceQuery(0, true)).toBe("");
     expect(syncSliceQuery(42)).toBe("since=42");
+    expect(syncSliceQuery(42, true)).toBe("since=42&full=1");
+  });
+});
+
+describe("needsCompactedResync", () => {
+  it("requires a clean full pull only when a delta cursor is behind tombstoneFloorRev", () => {
+    expect(needsCompactedResync(0, 600, false)).toBe(false);
+    expect(needsCompactedResync(599, 600, false)).toBe(true);
+    expect(needsCompactedResync(600, 600, false)).toBe(false);
+    expect(needsCompactedResync(601, 600, false)).toBe(false);
+    expect(needsCompactedResync(599, 600, true)).toBe(false);
+    expect(needsCompactedResync(500, 0, false)).toBe(false);
   });
 });
 

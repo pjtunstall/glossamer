@@ -19,7 +19,12 @@ import {
 } from "@/lib/server/schema";
 import { getSessionUserId } from "@/lib/server/session";
 import { contextId } from "@/lib/sync/contextId";
-import { parseSinceParam, sliceDeltaByRev } from "@/lib/sync/paging";
+import {
+  needsCompactedResync,
+  parseFullParam,
+  parseSinceParam,
+  sliceDeltaByRev,
+} from "@/lib/sync/paging";
 import { decideTextPush, tombstoneIdsForPush } from "@/lib/sync/protocol";
 import type {
   PreferencePushStatus,
@@ -102,6 +107,7 @@ export async function GET(request: Request): Promise<Response> {
 
   const url = new URL(request.url);
   const since = parseSinceParam(url.searchParams.get("since"));
+  const fullPull = parseFullParam(url.searchParams.get("full"));
   const limit = SYNC_BATCH;
   const db = getSql();
 
@@ -120,7 +126,23 @@ export async function GET(request: Request): Promise<Response> {
 
   const accountEpoch = syncState?.accountEpoch ?? 1;
   const serverLastRev = syncState?.lastRev ?? 0;
+  const tombstoneFloorRev = syncState?.tombstoneFloorRev ?? 0;
   const prefs = asPrefs(prefsRow);
+
+  if (needsCompactedResync(since, tombstoneFloorRev, fullPull)) {
+    const resync: SyncPullResponse = {
+      accountEpoch,
+      resyncRequired: true,
+      preferences: prefs,
+      texts: [],
+      lookups: [],
+      contexts: [],
+      deletions: [],
+      cursor: 0,
+      done: false,
+    };
+    return syncJson(resync);
+  }
 
   if (since >= serverLastRev && serverLastRev > 0) {
     const empty: SyncPullResponse = {

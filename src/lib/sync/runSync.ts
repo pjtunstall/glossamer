@@ -15,6 +15,7 @@ import {
   markTextsSynced,
   parkSyncRejections,
   readSyncMeta,
+  resetForCompactedPull,
   resetForNewAccountEpoch,
   suppressTombstonedIds,
   writeSyncMeta,
@@ -263,9 +264,10 @@ async function pushBatch(
 
 async function fetchSyncSlice(
   since: number,
+  fullPull: boolean,
   transport: TransportOpts,
 ): Promise<{ remote: SyncPullResponse } | { failure: TransportFailure }> {
-  const query = syncSliceQuery(since);
+  const query = syncSliceQuery(since, fullPull);
   const result = await fetchSyncTransport(
     query ? `/api/sync?${query}` : "/api/sync",
     undefined,
@@ -311,12 +313,13 @@ async function pullDeltaUntilDone(
 }> {
   const meta = await readSyncMeta(db);
   let since = meta.last_pulled_rev;
+  let fullPull = since === 0;
   let accountEpoch = meta.account_epoch;
   let pulled = { texts: 0, lookups: 0, contexts: 0 };
 
   for (let i = 0; i < 10_000; i += 1) {
     if (!stillCurrent()) throw new SyncAborted();
-    const slice = await fetchSyncSlice(since, transport);
+    const slice = await fetchSyncSlice(since, fullPull, transport);
     if (!stillCurrent()) throw new SyncAborted();
     if ("failure" in slice) {
       return {
@@ -338,8 +341,18 @@ async function pullDeltaUntilDone(
       accountEpoch = remote.accountEpoch;
       if (since > 0) {
         since = 0;
+        fullPull = true;
         continue;
       }
+    } else if (remote.resyncRequired) {
+      if (since === 0) {
+        return { ok: false, accountEpoch, cursor: since, pulled };
+      }
+      await resetForCompactedPull(db, remote.accountEpoch, stillCurrent);
+      accountEpoch = remote.accountEpoch;
+      since = 0;
+      fullPull = true;
+      continue;
     } else if (accountEpoch === 0) {
       accountEpoch = remote.accountEpoch;
     }

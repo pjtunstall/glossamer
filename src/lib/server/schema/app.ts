@@ -32,7 +32,8 @@ function lim(n: number) {
 
 /**
  * Per-user sync state: generation epoch (incremented on Clear Data and
- * Signed-In Import) and monotonic revision watermark (`last_rev`).
+ * Signed-In Import), monotonic revision watermark (`last_rev`), and the
+ * highest `rev` of any evicted tombstone (`tombstone_floor_rev`).
  * Locking this row with `FOR UPDATE` serializes sync writes for one user
  * so `rev` values commit in contiguous order without cross-user contention.
  */
@@ -42,6 +43,7 @@ export const accountSync = pgTable("account_sync", {
     .references(() => user.id, { onDelete: "cascade" }),
   accountEpoch: integer("account_epoch").notNull().default(1),
   lastRev: integer("last_rev").notNull().default(0),
+  tombstoneFloorRev: integer("tombstone_floor_rev").notNull().default(0),
 });
 
 /**
@@ -82,7 +84,8 @@ export const preferences = pgTable(
  * Ids the user has deleted. Kept so a delayed create of the same id cannot
  * restore the row, and so other devices receive the deletion in delta pulls.
  * At most 30,000 rows per user (`MAX_DELETIONS`). A further insert drops the
- * oldest tombstone first (`drizzle/0007_deletion_cap.sql`).
+ * lowest-`rev` tombstone first and advances `account_sync.tombstone_floor_rev`
+ * (`drizzle/0014_tombstone_floor_rev.sql`).
  */
 export const deletions = pgTable(
   "deletions",

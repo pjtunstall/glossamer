@@ -329,11 +329,18 @@ paths:
         Clear Account Data or a signed-in Import on another device), the
         client drops its clean synced rows and pulls from `since=0`.
 
+        If tombstones have been evicted past `MAX_DELETIONS` (30,000) and a
+        delta cursor (`full` unset) satisfies `0 < since < tombstone_floor_rev`,
+        the server responds with `resyncRequired: true` so the client drops
+        clean synced rows and synced tombstones and pulls from `since=0`,
+        passing `full=1` on continuation slices.
+
         `Cache-Control` is `private, no-store`.
       security:
         - sessionCookie: []
       parameters:
         - $ref: "#/components/parameters/since"
+        - $ref: "#/components/parameters/full"
       responses:
         "200":
           description: One delta slice. Preferences are the full row, or null when this user has none.
@@ -855,6 +862,17 @@ components:
         type: integer
         minimum: 0
         default: 0
+    full:
+      name: full
+      in: query
+      required: false
+      description: |
+        Set to `1` or `true` on continuation slices of a full pull that
+        started at `since=0` so live rows below `tombstone_floor_rev` do
+        not trigger `resyncRequired`.
+      schema:
+        type: string
+        enum: ["1", "true"]
 
   responses:
     Unauthorized:
@@ -1395,6 +1413,11 @@ components:
         accountEpoch:
           type: integer
           minimum: 1
+        resyncRequired:
+          type: boolean
+          description: |
+            True when `0 < since < tombstone_floor_rev` on a delta pull (`full` unset)
+            and the client must drop clean synced rows and re-pull from `since=0`.
         preferences:
           oneOf:
             - $ref: "#/components/schemas/SyncPreferences"

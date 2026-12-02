@@ -65,6 +65,11 @@ export type SyncPullDeletionPayload = {
 
 export type SyncPullResponse = {
   accountEpoch: number;
+  /**
+   * True when `since` predates evicted tombstones (`0 < since < tombstoneFloorRev`)
+   * and this client must drop clean synced rows and pull again from `since=0`.
+   */
+  resyncRequired?: boolean;
   preferences: SyncPreferencesPayload | null;
   texts: SyncPullTextPayload[];
   lookups: SyncPullLookupPayload[];

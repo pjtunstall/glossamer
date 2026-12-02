@@ -14,7 +14,6 @@ Priority is how soon the item is worth changing.
 - [Clarify documentation](#clarify-documentation) — high
 - [Two open devices meet on the next sync](#two-open-devices-meet-on-the-next-sync) — low
 - [Removing a text leaves that language’s history](#removing-a-text-leaves-that-languages-history) — low
-- [The tombstone cap drops the oldest](#the-tombstone-cap-drops-the-oldest) — low
 - [Highlighting marks the clicked surface](#highlighting-marks-the-clicked-surface) — low
 - [The parchment background is undecided](#the-parchment-background-is-undecided) — low
 
@@ -41,13 +40,3 @@ Overhaul documentation to make it readable.
 A tab in this browser reloads texts and history immediately after a sync, import, save, deletion, or clear in another tab of the same browser (`BroadcastChannel` / `storage` event). Across separate devices, changes arrive on load, `online`, window `focus` / `visibilitychange`, or the next local write.
 
 [description.md](description.md) (sync rules).
-
-## The tombstone cap drops the oldest
-
-**Priority: low.** Resurrection needs more than 30,000 deletions and a client that still holds an unedited `base_rev = 0` create for that evicted id.
-
-Past 30,000 tombstones for one user, the oldest is dropped and that id can be inserted again. The deletion just made is the one that is kept. Fable’s S9 is unchanged: the cap is the documented bound.
-
-A pull slice that has already passed its client epoch check can still apply once before a concurrent local teardown; the tombstone stops later pulls and removes the row on the server.
-
-[description.md](description.md) (configuration, sync rules, reviewer notes). [reviews/fable/progress.md](reviews/fable/progress.md) (S9).

@@ -15,9 +15,28 @@ export function parseSinceParam(raw: string | null): number {
   return n;
 }
 
-export function syncSliceQuery(since: number): string {
+export function parseFullParam(raw: string | null): boolean {
+  return raw === "1" || raw === "true";
+}
+
+export function syncSliceQuery(since: number, fullPull = false): string {
   if (since <= 0) return "";
-  return `since=${encodeURIComponent(String(Math.floor(since)))}`;
+  const base = `since=${encodeURIComponent(String(Math.floor(since)))}`;
+  return fullPull ? `${base}&full=1` : base;
+}
+
+/**
+ * True when a delta pull cursor predates evicted tombstones and the client
+ * must drop clean synced rows and re-pull from `since = 0`. Continuation
+ * slices of a full pull that started at `since = 0` (`fullPull = true`) skip
+ * this check because the client holds no pre-existing clean rows.
+ */
+export function needsCompactedResync(
+  since: number,
+  tombstoneFloorRev: number,
+  fullPull: boolean,
+): boolean {
+  return !fullPull && since > 0 && since < tombstoneFloorRev;
 }
 
 export function advanceRevCursor(

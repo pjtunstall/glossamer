@@ -61,7 +61,7 @@ There is no `middleware.ts`. Document requests go through `src/proxy.ts`, which 
 | `GET /api/define?word&lang` | None | Proxies one word lookup to Wiktapi and returns a trimmed JSON body. |
 | `GET /api/languages` | None | Proxies the Wiktapi language list. If this process already holds the list, that copy is served without another upstream request. |
 | `GET/POST /api/auth/[...all]` | Better Auth | OAuth start, callback, session, sign-out, delete-user. |
-| `GET /api/sync?since` | Session | Returns this user’s `accountEpoch`, `preferences`, and one [pull slice](glossary.md#pull-slice) of texts, lookups, contexts, and [tombstones](glossary.md#tombstone) with `rev > since`, plus `cursor` and `done`. [`Cache-Control`](glossary.md#cache-control) is `private, no-store`. |
+| `GET /api/sync?since` | Session | Returns this user’s `accountEpoch`, `preferences`, and one [pull slice](glossary.md#pull-slice) of texts, lookups, contexts, and [tombstones](glossary.md#tombstone) with `rev > since`, plus `cursor` and `done`. If a delta cursor (`full` unset) predates evicted tombstones (`0 < since < tombstone_floor_rev`), returns `resyncRequired: true` so the client drops clean synced rows and pulls from `since=0`. [`Cache-Control`](glossary.md#cache-control) is `private, no-store`. |
 | `POST /api/sync` | Session | Locks `account_sync`, assigns contiguous [revisions](glossary.md#revision) (`rev`), upserts preferences, texts (auto-forking only on concurrent offline body/language edits), lookups, contexts, and tombstones. `Cache-Control` is `private, no-store`. |
 | `DELETE /api/account/data` | [Fresh session](glossary.md#fresh-session) | Increments `account_epoch` and deletes this user’s app rows in one transaction without deleting the auth user. Refused unless the session is younger than `SESSION_FRESH_AGE_SECONDS`. `Cache-Control` is `private, no-store`. |
 | `POST /api/account/import` | Session | Validates a version 1 export JSON, increments `account_epoch`, and replaces this user’s app rows in one Postgres transaction. `Cache-Control` is `private, no-store`. |
@@ -107,7 +107,7 @@ Info and legal copy are in the reader panel (`AppShell`). Dictionary text is ren
 
 ## Configuration
 
-All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, the texts-quota trigger (updated in `drizzle/0010_sync_revisions.sql` to cover `INSERT OR UPDATE` and in `drizzle/0013_texts_quota_octet_length.sql` to use UTF-8 `octet_length`), the lookup and context caps in `drizzle/0006_row_caps.sql`, the tombstone cap in `drizzle/0007_deletion_cap.sql`, and the lookup-chain shape check in `drizzle/0009_lookup_chain_shape.sql` repeat the same numbers. Per-field length limits are Unicode code points (`char_length` / `charLength`), not UTF-16 units.
+All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, the texts-quota trigger (updated in `drizzle/0010_sync_revisions.sql` to cover `INSERT OR UPDATE` and in `drizzle/0013_texts_quota_octet_length.sql` to use UTF-8 `octet_length`), the lookup and context caps in `drizzle/0006_row_caps.sql`, the tombstone cap in `drizzle/0007_deletion_cap.sql` (updated in `drizzle/0014_tombstone_floor_rev.sql` to evict by `rev ASC` and track `tombstone_floor_rev`), and the lookup-chain shape check in `drizzle/0009_lookup_chain_shape.sql` repeat the same numbers. Per-field length limits are Unicode code points (`char_length` / `charLength`), not UTF-16 units.
 
 | Name | Value | Meaning |
 | --- | --- | --- |
@@ -131,7 +131,7 @@ All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, th
 | `SYNC_INBOUND_BURST` / `SYNC_INBOUND_PER_MINUTE` | 100 / 120 | Shared cap on `/api/sync` and `/api/account/import` for one user. The counters live in Redis. If Redis does not answer, the request is allowed. |
 | `DEFINE_INBOUND_BURST` / `DEFINE_INBOUND_PER_MINUTE` | 30 / 60 | Per-[isolate](glossary.md#isolate) cap on `/api/define` and `/api/languages` for one client address. The firewall rule is the cap that holds across isolates. |
 | `SYNC_MAX_BODY_BYTES` | 48 MiB | Largest sync upload or account import body that is buffered. |
-| `MAX_DELETIONS` | 30,000 | Max tombstones per user. A further deletion drops the oldest tombstone. |
+| `MAX_DELETIONS` | 30,000 | Max tombstones per user. A further deletion drops the lowest-`rev` tombstone and advances `tombstone_floor_rev`. |
 | `SESSION_FRESH_AGE_SECONDS` | 600 | Close account and clear account data are accepted only while the session is younger than this. |
 | `SYNC_FETCH_TIMEOUT_MS` | 30,000 | One pull slice, push batch, account import, or account-data deletion. |
 | `SYNC_RETRY_DELAY_MS` | 3,000 | Pause before a background sync retries one timed-out or unreachable pull or push. Skipped when the browser is offline. Import, account-data deletion, sign-out, and HTTP 429 are not retried. |
@@ -144,7 +144,7 @@ All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, th
 | `LOOKUP_STRIP_DIACRITICS_LANGS` | `ang`, `la` | Request only the [headword](glossary.md#headword) with [diacritics](glossary.md#diacritic) removed. Every other language requests the marked spelling first, then the unmarked spelling. |
 | `LOOKUP_ETH_TO_THORN_LANG` | `ang` | Also try lowercase eth rewritten to thorn. History still stores the clicked spelling. |
 
-The text quota for each user sums the UTF-8 byte lengths of `title`, `language`, `language_label`, and `content` (`utf8ByteLength` in the browser, `octet_length` in Postgres), compared with 20 MiB. In Postgres, `octet_length` reads each column’s uncompressed length from its row or TOAST header without decompressing stored text. Before a text is inserted or its text fields are updated, `texts_enforce_user_quota` takes an [advisory lock](glossary.md#advisory-lock) for that user until the transaction ends and sums `WHERE user_id = NEW.user_id AND id <> NEW.id`, so in-place edits enforce the 20 MiB cap without double-counting the row’s previous bytes. Lookup history and context sentences use the same kind of lock, and then a row count. Past 10,000 of either kind, a new id is refused and the older rows stay. Tombstones use lock class 4. Past 30,000, the oldest tombstone for that user is deleted and the new id is stored. Updating an existing tombstone’s timestamp and revision does not evict another.
+The text quota for each user sums the UTF-8 byte lengths of `title`, `language`, `language_label`, and `content` (`utf8ByteLength` in the browser, `octet_length` in Postgres), compared with 20 MiB. In Postgres, `octet_length` reads each column’s uncompressed length from its row or TOAST header without decompressing stored text. Before a text is inserted or its text fields are updated, `texts_enforce_user_quota` takes an [advisory lock](glossary.md#advisory-lock) for that user until the transaction ends and sums `WHERE user_id = NEW.user_id AND id <> NEW.id`, so in-place edits enforce the 20 MiB cap without double-counting the row’s previous bytes. Lookup history and context sentences use the same kind of lock, and then a row count. Past 10,000 of either kind, a new id is refused and the older rows stay. Tombstones use lock class 4. Past 30,000, the lowest-`rev` tombstone for that user (`ORDER BY rev ASC, kind ASC, id ASC`, using `deletions_user_rev_idx`) is deleted, the new id is stored, and `account_sync.tombstone_floor_rev` advances to at least the evicted `rev` so stale delta clients know to run a clean full pull. Updating an existing tombstone’s timestamp and revision does not evict another.
 
 ## Data model
 
@@ -218,6 +218,7 @@ erDiagram
   account_sync {
     int account_epoch
     int last_rev
+    int tombstone_floor_rev
   }
   texts {
     int rev
@@ -237,7 +238,7 @@ erDiagram
   }
 ```
 
-- `account_sync` — primary key `user_id`. Holds `account_epoch` (integer, default `1`) and `last_rev` (integer, default `0`). Locked `FOR UPDATE` at the start of every mutating sync, clear, or import transaction for that user so `rev` values commit in gap-free monotonic order per user with zero cross-user contention.
+- `account_sync` — primary key `user_id`. Holds `account_epoch` (integer, default `1`), `last_rev` (integer, default `0`), and `tombstone_floor_rev` (integer, default `0`, highest `rev` of any evicted tombstone in the current epoch, reset to `0` on Clear Data and Signed-In Import). Locked `FOR UPDATE` at the start of every mutating sync, clear, or import transaction for that user so `rev` values commit in gap-free monotonic order per user with zero cross-user contention.
 - `preferences` — one row per user. Language, label, highlighting, `updated_at`.
 - `deletions` — `(user_id, kind, id)` with `kind` in `text | lookup | context`, plus `deleted_at` and `rev`, indexed on `(user_id, rev)`.
 - `texts` — primary key `(user_id, id)`, indexed on `(user_id, rev)`. Includes `created_at`, `updated_at`, and `rev`. `CHECK` lengths. `BEFORE INSERT OR UPDATE OF title, language, language_label, content` trigger `texts_enforce_user_quota` locks that user and enforces the 20 MiB cap.
@@ -332,9 +333,12 @@ flowchart TD
   focusEvent["Window focus / visibilitychange"] --> enqueue
   enqueue --> pull["GET /api/sync?since=lastPulledRev"]
   pull --> epochCheck{"remote.accountEpoch == local.accountEpoch?"}
-  epochCheck -->|"no (Clear Data or Import)"| resetLocal["Drop clean synced rows, reset since=0, pull slices"]
-  epochCheck -->|"yes"| applySlice["Apply delta slice (clean rows + tombstones) & advance lastPulledRev"]
+  epochCheck -->|"no (Clear Data or Import)"| resetLocal["Drop clean synced rows, reset dirty base_rev=0, pull since=0"]
+  epochCheck -->|"yes"| floorCheck{"remote.resyncRequired?"}
+  floorCheck -->|"yes (since < tombstone_floor_rev)"| resetCompacted["Drop clean synced rows & synced tombstones, keep dirty base_rev, pull since=0&full=1"]
+  floorCheck -->|"no"| applySlice["Apply delta slice (clean rows + tombstones) & advance lastPulledRev"]
   resetLocal --> disambiguate["Disambiguate colliding local titles"]
+  resetCompacted --> disambiguate
   applySlice --> disambiguate
   disambiguate --> push["POST /api/sync (dirty texts, lookups, contexts, deletions, prefs)"]
   push --> serverTx["Lock account_sync FOR UPDATE, assign contiguous rev"]
@@ -343,7 +347,7 @@ flowchart TD
 
 In detail:
 
-1. **Delta pull slices (`GET /api/sync?since=<last_pulled_rev>`).** The browser reads `{ account_epoch, last_pulled_rev }` from `db.meta`. If the server’s `accountEpoch` differs from `local.account_epoch` (after Clear Account Data or a signed-in Import on another device), this browser deletes all clean synced rows (`Boolean(synced_at)`) and local tombstones, resets `base_rev = 0` on any offline dirty edits so unpushed work survives, resets clean preferences when `remote.preferences === null`, and pulls from `since = 0`. Otherwise it pulls only rows and tombstones with `rev > since`, up to `SYNC_BATCH` (500) of the lowest-`rev` items per slice across `texts`, `lookups`, `contexts`, and `deletions`.
+1. **Delta pull slices (`GET /api/sync?since=<last_pulled_rev>`).** The browser reads `{ account_epoch, last_pulled_rev }` from `db.meta`. If the server’s `accountEpoch` differs from `local.account_epoch` (after Clear Account Data or a signed-in Import on another device), this browser deletes all clean synced rows (`Boolean(synced_at)`) and local tombstones, resets `base_rev = 0` on any offline dirty edits so unpushed work survives, resets clean preferences when `remote.preferences === null`, and pulls from `since = 0`. If `accountEpoch` matches but `0 < since < tombstone_floor_rev` on a delta pull (`full` unset), the server returns `resyncRequired: true`: this browser deletes clean synced rows and clean synced tombstones while keeping dirty local rows (with their `base_rev` intact) and unsynced local deletions, then pulls from `since = 0` with `full=1` on continuation slices so live rows below `tombstone_floor_rev` page through cleanly. Otherwise it pulls only rows and tombstones with `rev > since`, up to `SYNC_BATCH` (500) of the lowest-`rev` items per slice across `texts`, `lookups`, `contexts`, and `deletions`.
 2. **Preferences.** Sign-in loads the signed-in user’s saved preference record, or a clean default when this browser has none. A dirty guest edit stays on the guest record and is left out of the upload. If the active record is clean, server preferences replace it (or reset it to clean defaults when `remote.preferences` is null). A dirty edit by this user is kept.
 3. **Applying a pull slice.** Each slice applies in one IndexedDB transaction: incoming rows overwrite or insert clean local rows (`base_rev = row.rev`, `synced_at = now`), while locally dirty rows (`synced_at === ""`) are left untouched for push resolution. Incoming tombstones delete clean local rows (skipping dirty texts with `base_rev > 0` so push can fork offline edits rather than losing them) and are stored as synced tombstones. `last_pulled_rev` advances to `remote.cursor` in the same transaction. If a later slice fails, applied slices stay and dirty local work is still pushed.
 4. **Title disambiguation.** Local titles are made distinct (`Untitled {language}`, then `" 2"`, `" 3"`, …). Synced rows come first, ordered by `created_at` and then id. Any renamed row sets `synced_at = ""` and bumps `updated_at` while preserving `base_rev`.
@@ -369,7 +373,7 @@ flowchart TD
 ```
 
 - **Preferences:** Sent only when dirty, carrying the `updatedAt` the client last saw. If a newer server row exists, `preferencesStatus` is `rejected`, and a dirty client advances its `updatedAt` to the server time so its next push can succeed. Otherwise `preferences` is upserted at the request’s server time.
-- **Deletions:** For each valid `(kind, id)`, deletes any live row and upserts `deletions` (`ON CONFLICT DO UPDATE SET deleted_at = EXCLUDED.deleted_at, rev = EXCLUDED.rev`). Past 30,000 tombstones per user, `deletions_enforce_user_cap` drops the oldest tombstone.
+- **Deletions:** For each valid `(kind, id)`, deletes any live row and upserts `deletions` (`ON CONFLICT DO UPDATE SET deleted_at = EXCLUDED.deleted_at, rev = EXCLUDED.rev`). Past 30,000 tombstones per user, `deletions_enforce_user_cap` drops the lowest-`rev` tombstone (`rev ASC, kind ASC, id ASC`) and raises `account_sync.tombstone_floor_rev` to at least the evicted `rev`.
 - **Texts (`decideTextPush`):** When the push includes texts, the handler asks Postgres for the user’s current UTF-8 byte total (`SUM(octet_length(...))`) and fetches full rows only for the ids in that batch; it loads the user’s other ids and titles (without `content`) only if a row actually needs to fork. Each item runs inside a savepoint so a quota or constraint failure rolls back only that item and records it in `rejected`. New ids insert at `nextRev()`. Identical retries (`sameTextFields`) accept at `stored.rev`. Normal edits (`baseRev === stored.rev`) and title-only edits (`sameTextBody` with a new `title`) update the existing row in place at `nextRev()`. Unedited creates (`baseRev === 0`) against a tombstone are listed in `suppressed` and dropped locally. True concurrent offline edits (`baseRev !== stored.rev` with changed body or language, or `baseRev > 0` against a tombstone) preserve `stored` and insert the incoming edit under a fresh UUID with a disambiguated title (`forked`); the client reconciles `oldId` to `canonical` (or tombstones it if deleted) and inserts the `forked` row, updating `activeId` if the user had `oldId` open.
 - **Lookups:** Tombstoned ids are suppressed. New ids insert at `nextRev()`. A stored `not_found` row pushed as `found` updates `status`, `lemma`, `chain`, and `rev = nextRev()` in place. Other existing ids accept idempotently at `stored.rev`.
 - **Contexts:** Deterministic `ctx_...` ids. If tombstoned with `deleted_at > createdAt`, suppressed; if `createdAt >= deleted_at`, the tombstone is deleted and the context inserts at `nextRev()`. Existing ids accept idempotently at `stored.rev`.
@@ -568,8 +572,11 @@ flowchart TD
   run["runAccountSync"] --> pull["GET /api/sync?since=last_pulled_rev"]
   pull --> epoch{"remote.accountEpoch == local.account_epoch?"}
   epoch -->|no| reset["drop clean synced rows, reset dirty base_rev=0, pull since=0"]
-  epoch -->|yes| apply["applyDeltaPullSlice (clean rows + tombstones, advance cursor)"]
+  epoch -->|yes| compacted{"remote.resyncRequired?"}
+  compacted -->|yes| resetFloor["drop clean rows & synced tombstones, pull since=0&full=1"]
+  compacted -->|no| apply["applyDeltaPullSlice (clean rows + tombstones, advance cursor)"]
   reset --> apply
+  resetFloor --> apply
   apply --> morePull{"done?"}
   morePull -->|no| pull
   morePull -->|yes| titles["disambiguateTextTitles"]
@@ -642,7 +649,7 @@ These are behaviors of the current code that are easy to miss from the product d
 
 **Personal text is stored in full when sync is on.** A signed-in user’s passages, clicked words, and surrounding sentences are in IndexedDB and in Postgres. Export writes that same material to a JSON file that the user downloads. Importing while signed in uploads it.
 
-**Delta pulls use a per-user revision cursor, and caps protect storage.** Each user can store 20 MiB of texts, 10,000 lookup rows, and 10,000 context rows. A new row or passage growth past a cap is refused in the browser and by a Postgres trigger without deleting older rows. Tombstones are kept up to 30,000 per user; past that, the oldest is dropped. `GET /api/sync?since=<rev>` returns delta pull slices of up to 500 changed items ordered by `rev`, so routine syncs after word clicks transfer only new revisions rather than re-scanning the library.
+**Delta pulls use a per-user revision cursor, and caps protect storage.** Each user can store 20 MiB of texts, 10,000 lookup rows, and 10,000 context rows. A new row or passage growth past a cap is refused in the browser and by a Postgres trigger without deleting older rows. Tombstones are kept up to 30,000 per user; past that, the lowest-`rev` tombstone is dropped and `account_sync.tombstone_floor_rev` advances to the evicted `rev` so any stale device (`0 < since < tombstone_floor_rev`) runs a clean full pull from `since = 0` instead of keeping deleted rows locally, while up-to-date devices continue normal delta pulls. `GET /api/sync?since=<rev>` returns delta pull slices of up to 500 changed items ordered by `rev`, so routine syncs after word clicks transfer only new revisions rather than re-scanning the library.
 
 **Edits update in place, and concurrent offline passage edits auto-fork.** Editing a passage’s title, language, or text updates the existing id in place when `base_rev` matches `stored.rev`, without spending a tombstone. Title-only edits update in place even when `base_rev` is stale, so automatic title disambiguation never duplicates passages. If two devices edit the same passage’s text or language offline (`base_rev !== stored.rev`), the server preserves `stored` and saves the incoming edit under a new UUID (`forked`), so neither edit is lost and no `conflict` row ever blocks sign-out. See [a-text-body-is-written-once.md](a-text-body-is-written-once.md).
 

@@ -252,7 +252,7 @@ export async function POST(request: Request): Promise<Response> {
 
       await tx
         .update(accountSync)
-        .set({ accountEpoch: nextEpoch, lastRev: currentRev })
+        .set({ accountEpoch: nextEpoch, lastRev: currentRev, tombstoneFloorRev: 0 })
         .where(eq(accountSync.userId, userId));
 
       return {
