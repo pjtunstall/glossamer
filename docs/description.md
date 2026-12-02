@@ -36,6 +36,24 @@ This document describes the code as it runs, including its limits, failure modes
 - Auth is [Better Auth](glossary.md#better-auth) with the Drizzle adapter, and [OAuth](glossary.md#oauth) only (`src/lib/auth.ts`). GitHub and Google are registered only when both the client id and the secret are set. The auth config has no email/password provider. `user.deleteUser` is enabled, and it succeeds only while the session is younger than `SESSION_FRESH_AGE_SECONDS` (10 minutes). Sessions are Better Auth cookies (`nextCookies()`). In production the process refuses to boot unless `BETTER_AUTH_URL` starts with `https://`.
 - Browser storage is [Dexie](glossary.md#dexie) on IndexedDB (`src/lib/db/schema.ts`), plus [`localStorage`](glossary.md#localstorage) for preferences. The active record is one key. The guest and each account also have a saved record.
 
+```mermaid
+flowchart LR
+  ui["Browser UI: AppShell"]
+  idb[("Dexie IndexedDB + localStorage")]
+  proxy["src/proxy.ts CSP nonce"]
+  routes["Route handlers"]
+  auth["Better Auth"]
+  neon[("Neon Postgres")]
+  wiktapi["Wiktapi"]
+
+  ui <--> idb
+  ui --> proxy --> routes
+  routes -->|define / languages| wiktapi
+  routes -->|sync / import / clear| neon
+  routes -->|/api/auth| auth
+  auth --> neon
+```
+
 There is no `middleware.ts`. Document requests go through `src/proxy.ts`, which sets the [CSP](glossary.md#csp) [nonce](glossary.md#nonce) for that request. The proxy does not enforce auth. Each route handler enforces auth itself, or it does not.
 
 | Route | Auth | What it does |
@@ -57,6 +75,21 @@ Every response sends `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame
 ## What the user can do
 
 In a landscape layout, definitions are on the left and the reader is on the right. In a portrait layout, the reader is on top, and definitions stay hidden until the header toggle or a word click opens them.
+
+```mermaid
+flowchart TD
+  paste["Paste / edit a text"] --> read["Read one page at a time"]
+  read --> click["Click a word or search"]
+  click --> def["Show definition beside the text"]
+  def -->|hit| hist["Append history + optional context"]
+  def -->|miss| miss["Show miss, store nothing"]
+  hist --> guest{"Signed in?"}
+  guest -->|no| local["Stay in guest IndexedDB"]
+  guest -->|yes| sync["Sync texts, lookups, contexts"]
+  local --> export["Export / import JSON"]
+  sync --> export
+  sync --> account["Sign out / clear data / close account"]
+```
 
 The first HTML is the header alone, with the mark spinning. It does not say that texts are loading, because the server cannot see IndexedDB, and a signed-in browser may hold newer rows than the account. A status sentence waits 200ms. If the shell is still up, it says “Checking for saved texts…”. It changes to “Loading saved texts…” only once a text has been read from this browser’s IndexedDB, or a pull slice has arrived that contains one. A load that finishes within those 200ms shows neither sentence. A library with no texts stays on the checking line until the shell is replaced by the app. The shell stays up through the session check and the local list. When this load is treated as a new sign-in, and there is nothing to ask about guest rows, the shell also stays up through the sync that follows. Once the app is showing, the same mark spins during a lookup, while the session or the language list is still loading, while a provider sign-in request is in flight, while sign-out is in progress, and while the choice about guest data is copying, discarding, or cancelling.
 
@@ -118,6 +151,20 @@ The text quota for each user is an estimate: `(char_length(title) + language + l
 
 `localStorage["glossamer.preferences"]` holds the active record: `{ language, languageLabel, highlighting, updatedAt,` [`dirty`](glossary.md#dirty) `, ownerId }`. `ownerId` is null for the guest. The guest record is also stored at `glossamer.preferences.guest`, and each account at `glossamer.preferences.user.{id}`. Sign-in loads that account’s saved record. When this browser has none, the account starts from the defaults, clean, so a guest edit is not copied and is not pushed. A stored record with no `ownerId` is kept for the guest. Sign-out saves the account record and restores the guest record. The first sign-out, with no guest record yet, copies the account’s language and highlighting into a clean guest record. Defaults are language `?` (“Any”), highlighting on, `dirty: false`, and `updatedAt: null`. `updatedAt` is the server time that this browser last accepted for that owner. A user edit sets `dirty` and leaves `updatedAt` unchanged. Reads during [SSR](glossary.md#ssr) return the defaults, so the server-rendered page does not depend on `localStorage`.
 
+```mermaid
+flowchart LR
+  active["localStorage glossamer.preferences"]
+  guestPref["glossamer.preferences.guest"]
+  userPref["glossamer.preferences.user.id"]
+  guestDb[("IndexedDB glossamer-guest")]
+  userDb[("IndexedDB glossamer-user-id")]
+
+  active <-->|sign-out / cancel| guestPref
+  active <-->|sign-in| userPref
+  guestPref -.-> guestDb
+  userPref -.-> userDb
+```
+
 The paste form’s `draftLanguage` and `draftLanguageLabel` are form state. A sync does not overwrite them while the form is open. Choosing a language, by click or Enter, writes the preference, and so does submitting the form. If a language search has a single hit, that row is highlighted, and the preference is not written.
 
 IndexedDB database name:
@@ -136,6 +183,16 @@ IndexedDB database name:
 | `meta` | Key `"state"`, `{ account_epoch, last_pulled_rev }` | No. Tracks the server epoch and delta-pull revision watermark. |
 | `definitions` | Key `[edition, language, headword]`, trimmed JSON, timestamps, `schema_version` | Yes. LRU above 100 MB. Never synced. |
 
+```mermaid
+flowchart LR
+  texts["texts"] --> sync["Synced when signed in"]
+  lookups["lookups"] --> sync
+  contexts["contexts"] --> sync
+  deletions["deletions"] --> sync
+  meta["meta epoch + last_pulled_rev"] --> sync
+  definitions["definitions"] --> localOnly["Local only, LRU 100 MB"]
+```
+
 Those caps apply to each database on its own. This origin keeps `glossamer-guest` and one `glossamer-user-{id}` database for every account that has signed in here. Nothing limits how many of those databases remain. Sign out, Clear data, and Close account empty the active database. Signing in as a different account leaves the previous one in place, and so does a session that ends without one of those three. Cancel on the guest prompt leaves the account database in place as well. Every database on the origin counts toward the browser’s storage quota.
 
 `synced_at` is `""` until the server accepts the current version of the row, and `base_rev` holds the last server `rev` accepted or pulled for that id (`0` before first sync). A refused text, lookup, or context keeps `sync_error` and is not sent again until that code is cleared. Passage and lookup ids are `crypto.randomUUID()` when created by the app; context ids are computed deterministically from normalized `(language, lemma, sentence)` via `contextId` (`"ctx_" + 43 base64url chars`). Import and sync accept an id when it is 1–64 characters of ASCII letters, digits, `_`, or `-` (imported contexts are normalized to their deterministic `contextId`). A lookup that the app inserts has `status: "found"`. `not_found` stays valid on a row that is already stored, and import and sync still accept it.
@@ -145,6 +202,39 @@ After the first successful recorded lookup, the app calls `navigator.storage.per
 ### Server
 
 App tables (`src/lib/server/schema/app.ts`), all keyed by the Better Auth user id:
+
+```mermaid
+erDiagram
+  user ||--|| account_sync : owns
+  user ||--o| preferences : owns
+  user ||--o{ texts : owns
+  user ||--o{ lookups : owns
+  user ||--o{ contexts : owns
+  user ||--o{ deletions : owns
+  user ||--o{ session : auth
+  user ||--o{ account : oauth
+
+  account_sync {
+    int account_epoch
+    bigint last_rev
+  }
+  texts {
+    bigint rev
+    text content
+  }
+  lookups {
+    bigint rev
+    text surface
+  }
+  contexts {
+    bigint rev
+    text lemma
+  }
+  deletions {
+    bigint rev
+    text kind
+  }
+```
 
 - `account_sync` — primary key `user_id`. Holds `account_epoch` (integer, default `1`) and `last_rev` (bigint, default `0`). Locked `FOR UPDATE` at the start of every mutating sync, clear, or import transaction for that user so `rev` values commit in gap-free monotonic order per user with zero cross-user contention.
 - `preferences` — one row per user. Language, label, highlighting, `updated_at`.
@@ -172,6 +262,24 @@ Definitions are not stored on the server. They can be rebuilt from Wiktapi.
 | Wiktapi | Server-side, from the define and languages routes | The looked-up word and optional `lang`. `User-Agent: Glossamer/0.1 (+https://github.com/pjtunstall/glossamer)`. |
 | Neon | Server-side | Whatever sync, account clear/import, and Better Auth write. |
 
+```mermaid
+flowchart LR
+  browser["Browser"]
+  origin["This origin"]
+  neon[("Neon")]
+  wiktapi["Wiktapi"]
+  oauth["OAuth provider"]
+
+  browser -->|"headword only /api/define"| origin
+  browser -->|"languages list"| origin
+  browser -->|"texts, lookups, contexts /api/sync"| origin
+  browser -->|"export JSON /api/account/import"| origin
+  browser -->|"session cookie clear/import"| origin
+  browser -->|"OAuth redirect"| oauth
+  origin -->|"word + optional lang"| wiktapi
+  origin -->|"synced rows + auth"| neon
+```
+
 Source texts, and the sentences around clicked words, are personal content. They are always stored in the browser. They are stored on the server when the user is signed in and sync succeeds. They are not sent to Wiktapi. Only the individual headword is.
 
 Wiktionary glosses, examples, [IPA](glossary.md#ipa), and inflection forms are shown in the panel and cached in IndexedDB. They are not written to Postgres.
@@ -179,6 +287,25 @@ Wiktionary glosses, examples, [IPA](glossary.md#ipa), and inflection forms are s
 ## Lookup behavior
 
 Candidate headwords (`normaliseHeadwords`) start with the [NFC](glossary.md#nfc) surface. Next is that string, lowercased in the language of the text ([`segmenterLocale`](glossary.md#segmenter)). Any uses the [root locale](glossary.md#root-locale) `und`, not the browser’s locale. For every language except Latin and Old English, those two forms are then requested again with [diacritics](glossary.md#diacritic) removed. The marked spelling is asked first. The unmarked spelling is asked only when the marked spelling returned no entry. For Latin (`la`) and Old English (`ang`), diacritics are removed before either form is requested. Wiktapi indexes those headwords without length marks, and the marked spelling is not requested. For Old English, the lowercase form is also requested with `ð` rewritten to `þ`. Eth stays in the request, because it is a letter. The first candidate that returns at least one entry wins. Highlighting and form-of deduplication use the same fold. With language Any (`?`), the define route omits Wiktapi’s `lang` filter and keeps entries for every language. Any follows the general rule, so a marked Latin or Old English spelling is requested as written and then without marks.
+
+```mermaid
+flowchart TD
+  surface["Clicked surface NFC"] --> lower["Lowercase in text locale"]
+  lower --> langKind{"Language?"}
+  langKind -->|"la / ang"| stripFirst["Strip diacritics before request"]
+  langKind -->|"other / Any"| marked["Request marked spelling"]
+  stripFirst --> try["Try candidates in order"]
+  marked -->|miss| unmarked["Request unmarked spelling"]
+  marked -->|hit| win["First non-empty entry wins"]
+  unmarked --> try
+  stripFirst -->|"ang also ð→þ"| try
+  try --> win
+  win --> formOf{"Single form-of / alt-of target?"}
+  formOf -->|"yes, depth < 3"| follow["Auto-follow next page"]
+  follow --> formOf
+  formOf -->|"several targets"| links["Show lemma links"]
+  formOf -->|"no / depth done"| settle["Settle lemma = last opened page"]
+```
 
 A hit is followed automatically when every `form_of` and `alt_of` across its entries names a single next word, up to three steps. If there are several targets, they become links, and the history row’s lemma stays null until the user opens one. Opening a link fetches that word and appends it. The app does not follow further on its own. The next targets stay as links, and the lemma recorded for the click is the word that was opened. If the link fails, the entries that are already open stay, and the error is shown on that link. If the chain is still a single form-of when the depth runs out, that further target stays in `pendingLemmas` as a link. The stored lemma is the last page that was opened. The history row stores that chain: the page titles, in order.
 
@@ -196,7 +323,24 @@ Removing a text deletes that text only. In the same transaction it writes a loca
 
 ## Sync rules
 
-Saving is local-first. The UI writes IndexedDB, then calls `runAccountSync` if there is a session. User data is synced on load, after a local write, when the browser comes online, when the tab regains focus or visibility (throttled to at most once every 10 seconds), and on sign out. Definition bodies are never synced. In detail:
+Saving is local-first. The UI writes IndexedDB, then calls `runAccountSync` if there is a session. User data is synced on load, after a local write, when the browser comes online, when the tab regains focus or visibility (throttled to at most once every 10 seconds), and on sign out. Definition bodies are never synced.
+
+```mermaid
+flowchart TD
+  localWrite["Local create / edit / delete in IndexedDB"] --> enqueue["Account queue + epoch gate"]
+  focusEvent["Window focus / visibilitychange"] --> enqueue
+  enqueue --> pull["GET /api/sync?since=lastPulledRev"]
+  pull --> epochCheck{"remote.accountEpoch == local.accountEpoch?"}
+  epochCheck -->|"no (Clear Data or Import)"| resetLocal["Drop clean synced rows, reset since=0, pull slices"]
+  epochCheck -->|"yes"| applySlice["Apply delta slice (clean rows + tombstones) & advance lastPulledRev"]
+  resetLocal --> disambiguate["Disambiguate colliding local titles"]
+  applySlice --> disambiguate
+  disambiguate --> push["POST /api/sync (dirty texts, lookups, contexts, deletions, prefs)"]
+  push --> serverTx["Lock account_sync FOR UPDATE, assign contiguous rev"]
+  serverTx --> ack["Mark accepted synced (base_rev=rev), apply any forked text IDs, advance cursor"]
+```
+
+In detail:
 
 1. **Delta pull slices (`GET /api/sync?since=<last_pulled_rev>`).** The browser reads `{ account_epoch, last_pulled_rev }` from `db.meta`. If the server’s `accountEpoch` differs from `local.account_epoch` (after Clear Account Data or a signed-in Import on another device), this browser deletes all clean synced rows (`Boolean(synced_at)`) and local tombstones, resets `base_rev = 0` on any offline dirty edits so unpushed work survives, resets clean preferences when `remote.preferences === null`, and pulls from `since = 0`. Otherwise it pulls only rows and tombstones with `rev > since`, up to `SYNC_BATCH` (500) of the lowest-`rev` items per slice across `texts`, `lookups`, `contexts`, and `deletions`.
 2. **Preferences.** Sign-in loads the signed-in user’s saved preference record, or a clean default when this browser has none. A dirty guest edit stays on the guest record and is left out of the upload. If the active record is clean, server preferences replace it (or reset it to clean defaults when `remote.preferences` is null). A dirty edit by this user is kept.
@@ -205,6 +349,21 @@ Saving is local-first. The UI writes IndexedDB, then calls `runAccountSync` if t
 5. **Push batches (`POST /api/sync`).** Dirty texts, lookups, contexts, tombstones, and dirty preferences are uploaded in batches of up to 500 per kind (with `texts` additionally capped at ~2 MiB per batch), up to 20 rounds per pass and up to 5 passes. A dirty row whose id already has a local tombstone is omitted. If the server returns `epochMismatch: true`, the pass restarts so pull resets to the new `accountEpoch` before pushing. Accepted rows are marked synced (`synced_at`, `base_rev = rev`) only if the local row was not modified again while the push was in flight. When `canAdvanceCursor` is true and pull had completed, `last_pulled_rev` advances directly to `pushResult.cursor` so the browser never echo-pulls its own writes; otherwise a trailing delta pull catches up any concurrent server revisions.
 
 Server push semantics (inside one transaction locking `account_sync FOR UPDATE`):
+
+```mermaid
+flowchart TD
+  pushText["Incoming dirty text"] --> exists{"Stored row for id?"}
+  exists -->|no| insert["Insert at nextRev"]
+  exists -->|yes| same{"sameTextFields?"}
+  same -->|yes| accept["Accept at stored.rev"]
+  same -->|no| base{"baseRev === stored.rev?"}
+  base -->|yes| inplace["Update in place at nextRev"]
+  base -->|no| titleOnly{"sameTextBody, title-only change?"}
+  titleOnly -->|yes| inplace
+  titleOnly -->|no| tomb{"baseRev === 0 against tombstone?"}
+  tomb -->|yes| suppress["suppressed, drop locally"]
+  tomb -->|no| fork["Keep stored, insert forked UUID"]
+```
 
 - **Preferences:** Sent only when dirty, carrying the `updatedAt` the client last saw. If a newer server row exists, `preferencesStatus` is `rejected`, and a dirty client advances its `updatedAt` to the server time so its next push can succeed. Otherwise `preferences` is upserted at the request’s server time.
 - **Deletions:** For each valid `(kind, id)`, deletes any live row and upserts `deletions` (`ON CONFLICT DO UPDATE SET deleted_at = EXCLUDED.deleted_at, rev = EXCLUDED.rev`). Past 30,000 tombstones per user, `deletions_enforce_user_cap` drops the oldest tombstone.
@@ -219,22 +378,25 @@ Another tab on this browser reloads its texts and history immediately via `Broad
 
 ## Auth lifecycle
 
-```text
-signed out  --OAuth-->  session
-                         |
-                         +-- guest DB has rows --> prompt (sync held)
-                         |     bring: copy into user DB (skip matching body+language), clear guest texts/lookups/contexts, sync
-                         |     discard: wipe guest DB (including its definition cache), sync
-                         |     cancel: drop in-flight account sync, sign out, leave guest DB and the local account DB
-                         |
-                         +-- no guest rows --> sync
-                         |
-signed in --sign out--> flush on the queue; if the flush fails, or parked rows remain, stay signed in
-                       if it succeeds, wipe user DB, signOut
-signed in --clear data--> stop in-flight sync from applying,
-                          DELETE /api/account/data in one transaction (bumps account_epoch, fresh session only),
-                          wipe user DB, record new meta cursor, reset preferences to defaults, stay signed in
-signed in --close account--> deleteUser first (cascade); wipe user DB and reset preferences only after that succeeds
+```mermaid
+flowchart TD
+  signedOut["Signed out"] -->|OAuth| session["Session"]
+  session --> guestRows{"Guest DB has rows?"}
+  guestRows -->|yes| prompt["SignInSyncDialog: sync held"]
+  guestRows -->|no| sync["runAccountSync"]
+  prompt -->|bring| bring["Copy into user DB, clear guest rows, sync"]
+  prompt -->|discard| discard["Wipe guest DB including definitions, sync"]
+  prompt -->|cancel| cancel["Advance client epoch, sign out, leave both DBs"]
+  bring --> sync
+  discard --> sync
+
+  signedIn["Signed in"] -->|sign out| flush["Flush pending rows on queue"]
+  flush -->|fail or parked| stay["Stay signed in, keep local rows"]
+  flush -->|ok| wipeOut["Wipe user DB, signOut"]
+  signedIn -->|clear data| clear["DELETE /api/account/data bumps account_epoch"]
+  clear --> wipeClear["Wipe user DB, reset prefs, stay signed in"]
+  signedIn -->|close account| close["deleteUser cascade first"]
+  close -->|ok| wipeClose["Wipe user DB, reset prefs"]
 ```
 
 Cancel on the guest prompt advances the client epoch, signs out without uploading, and leaves both databases in place, restoring the guest preference snapshot from when the prompt opened.
@@ -247,10 +409,40 @@ Bringing guest data in (`mergeGuestIntoActiveDb`) copies texts, lookups, and con
 
 `parseExportPayload` checks `version === 1` and validates every item and total cap (per-text 20,000 code points, 20 MiB total text estimate, 10,000 lookups, 10,000 contexts) before any database write. If a cap is exceeded, nothing is deleted or imported and the note names the limit. Invalid ids, bad statuses, and empty required fields are skipped and reported; valid contexts are normalized to deterministic `contextId`s and deduplicated by `(language, lemma, sentence)` keeping the earliest `created_at`.
 
+```mermaid
+flowchart TD
+  file["Export JSON file"] --> parse["parseExportPayload version 1 + caps"]
+  parse -->|cap exceeded| refuse["Nothing imported"]
+  parse -->|ok| signed{"Signed in?"}
+  signed -->|no| guestTx["One IndexedDB tx: clear texts/lookups/contexts/deletions, insert rows"]
+  guestTx --> keepDef["Leave definitions intact"]
+  signed -->|yes| confirm["User confirms replace"]
+  confirm --> api["POST /api/account/import"]
+  api --> serverTx["Lock account_sync, bump account_epoch, replace rows"]
+  serverTx -->|200| localTx["Replace local user stores + writeSyncMeta"]
+  localTx --> otherDevices["Other devices reset on next sync via epoch"]
+```
+
 - **Signed out (`importGuestData`):** Clears guest `texts`, `lookups`, `contexts`, and `deletions` and inserts the parsed rows in one IndexedDB transaction, leaving `definitions` intact.
 - **Signed in (`POST /api/account/import`):** After user confirmation, sends the raw export JSON to the server. In one Postgres transaction locking `account_sync FOR UPDATE`, the server increments `account_epoch`, deletes existing `texts`, `lookups`, `contexts`, and `deletions` (and `preferences` when absent from the file), inserts the imported rows in chunks with fresh contiguous `rev`s, and upserts `preferences` when provided. On 200, this browser wipes its local `texts`, `lookups`, `contexts`, and `deletions` and writes the synced rows plus `{ account_epoch, last_pulled_rev: cursor }` in one IndexedDB transaction. Any other signed-in device sees the new `accountEpoch` on its next sync and replaces its synced rows cleanly.
 
 ## Wiktapi proxy
+
+```mermaid
+flowchart TD
+  req["GET /api/define?word&lang"] --> validate{"Word / lang length ok?"}
+  validate -->|no| bad["HTTP 400, no token"]
+  validate -->|yes| inbound{"Inbound per-IP bucket?"}
+  inbound -->|refuse| r429["HTTP 429"]
+  inbound -->|ok| slot["acquireWiktapiSlot"]
+  slot -->|queue full / wait expired| r429
+  slot -->|token| fetch["GET Wiktapi /v1/en/word/…"]
+  fetch -->|timeout| t504["HTTP 504 no-store"]
+  fetch -->|redirect / oversize / bad JSON| t502["HTTP 502 no-store"]
+  fetch -->|404| empty["entries: [], HTTP 404 no-store"]
+  fetch -->|ok| trim["trimWordResponse"]
+  trim --> ok["HTTP 200 public cache headers"]
+```
 
 `fetchTrimmedWord` waits for a token bucket that is local to this process, then `GET {WIKTAPI_BASE_URL}/v1/en/word/{encodeURIComponent(word)}` with an optional `?lang=`. The base URL comes from the environment and must be an absolute URL without a trailing slash. The word is a single encoded path segment, so it cannot introduce extra path segments. `lang` is passed through as a query parameter. The define route does not check `lang` against the language list. Any is the only special case: a blank value or `?` omits `lang`. The route answers HTTP 400, and does not take a token, for an empty word, for a word longer than 500 code points, or for a language code other than Any that is longer than 32 code points.
 
@@ -263,6 +455,18 @@ The upstream fetch uses `redirect: "error"` and stops reading at `WIKTAPI_MAX_BO
 `/api/languages` keeps a copy in this process for `LANGUAGE_LIST_TTL_MS` (24 hours). Serving that copy takes no token. One refresh in flight takes one token from the same bucket as define, and other callers wait for that refresh. A failed refresh keeps the previous list. With no previous list, the Wiktapi error is returned. The list keeps a code when the code matches a conservative pattern for Latin tags, has at least one entry, and is not `unknown`, `mul`, `mult`, `inter`, or `conv`. Labels come from a small override table, then from `Intl.DisplayNames`, then from the Wiktapi name if that name looks like Latin text, and otherwise from the code itself.
 
 ## Rendering and page model
+
+```mermaid
+flowchart TD
+  content["Full passage"] --> sentences["Intl.Segmenter sentences"]
+  sentences --> pack["Pack into ~5000 code-point pages"]
+  pack --> page["Current page: absolute start + end"]
+  page --> words["segmentWords in text language"]
+  words --> buttons["Word buttons: data-word, data-start"]
+  buttons --> click["One click handler"]
+  click --> abs["page.start + data-start"]
+  abs --> lookup["Lookup + context sentence"]
+```
 
 `paginateText` splits the text on `Intl.Segmenter` sentences and packs those sentences into reader pages of about 5,000 code points. Each page starts where the previous page ended, so a gap between sentences, including a blank line, stays on one of the two pages. Offsets are absolute positions in the full text. A sentence longer than 5,000 code points is split on whitespace anyway, and that split never cuts a surrogate pair. `segmentWords` tokenises the current page in the language of the text (`und` when the language is Any). If `Segmenter` is missing, it falls back to a regex for Unicode letters. `lang` and `dir` are set on the page. `dir` is `rtl` for a fixed set of language codes: Arabic, Hebrew, Persian, Urdu, Yiddish, Pashto, Sindhi, Uyghur, Dhivehi, Central Kurdish, and Syriac. `data-script` selects a set of fonts that the app hosts itself (Literata for Latin, Cyrillic, and Greek; Noto for Arabic, Hebrew, Devanagari, and Thai). CJK uses fonts that are already on the device.
 
@@ -397,6 +601,19 @@ flowchart TD
 ## Rate limiting
 
 Limits sit in three places. The [Vercel Firewall](#vercel-firewall) has one Hobby rule, shared across the deployment. This app has token buckets that live in the process, one per serverless isolate. Better Auth has its own limiter on `/api/auth/*`, also per isolate. The numbers are in the [Configuration](#configuration) table (`SYNC_INBOUND_*`, `DEFINE_INBOUND_*`, `WIKTAPI_RATE_*`).
+
+```mermaid
+flowchart TD
+  client["Client request"] --> path{"Path?"}
+  path -->|"/api/define or /api/languages"| fw["Vercel Firewall: 120 / 60s / IP"]
+  fw --> defineIn["Inbound DEFINE bucket per isolate / IP"]
+  defineIn --> out["Outbound Wiktapi bucket per isolate"]
+  out --> upstream["Wiktapi"]
+  path -->|"/api/sync or /api/account/import"| syncIn["Inbound SYNC bucket per isolate / user"]
+  syncIn --> handler["Handler / Postgres"]
+  path -->|"/api/auth/*"| authLim["Better Auth limiter per isolate"]
+  authLim --> authH["Better Auth handlers"]
+```
 
 ### Inbound (this app)
 
