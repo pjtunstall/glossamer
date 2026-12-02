@@ -43,14 +43,6 @@ A tab in this browser reloads texts and history immediately after a sync, import
 
 [description.md](description.md) (sync rules).
 
-## Removing a text leaves that language’s history
-
-**Priority: low.** History belongs to the language. Deleting a passage leaves its lookups and context sentences, and that is the current model.
-
-Removing a text deletes that text and writes a tombstone. Lookup history and context sentences for that language stay, including ones from other texts. Deleting the last history row that used a lemma and sentence tombstones that context.
-
-[description.md](description.md) (lookup behavior, reviewer notes).
-
 ## The tombstone cap drops the oldest
 
 **Priority: low.** Resurrection needs more than 30,000 deletions and a client that still holds an unedited `base_rev = 0` create for that evicted id.
