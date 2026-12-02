@@ -86,15 +86,15 @@ describe.skipIf(!databaseUrl)("texts quota lock", () => {
     }
   }, 20_000);
 
-  it("enforces the 20 MB quota on in-place UPDATE without double-counting the row itself", async () => {
+  it("enforces the 20 MB UTF-8 quota on in-place UPDATE without double-counting the row itself", async () => {
     const pool = new pg.Pool({ connectionString: databaseUrl!, max: 1 });
     const client = await pool.connect();
     const userId = `quota-upd-${crypto.randomUUID()}`;
     const maxCharsPerRow = MAX_TEXT_CHARS;
-    const chunk = "x".repeat(maxCharsPerRow);
-    const fullCount = Math.floor(
-      (MAX_TEXTS_MB * 1024 * 1024) / ((maxCharsPerRow + 15) * 2),
-    );
+    // 4-byte astral char: 80,000 UTF-8 bytes per row, so ~262 rows fill 20 MiB.
+    const chunk = "🙂".repeat(maxCharsPerRow);
+    const rowBytes = maxCharsPerRow * 4 + 5 + 2 + 7; // 'Title' + 'en' + 'English'
+    const fullCount = Math.floor((MAX_TEXTS_MB * 1024 * 1024) / rowBytes);
     try {
       await client.query("BEGIN");
       await client.query(
@@ -123,15 +123,15 @@ describe.skipIf(!databaseUrl)("texts quota lock", () => {
 
       // Add a small row near the remaining headroom, then grow it past 20 MB via UPDATE.
       const sumRes = await client.query<{ bytes: string }>(
-        `select coalesce(sum((char_length(title) + char_length(language) + char_length(language_label) + char_length(content)) * 2), 0)::text as bytes
+        `select coalesce(sum(octet_length(title) + octet_length(language) + octet_length(language_label) + octet_length(content)), 0)::text as bytes
          from texts where user_id = $1`,
         [userId],
       );
       const used = Number(sumRes.rows[0]!.bytes);
-      const remainingChars = Math.floor(
-        (MAX_TEXTS_MB * 1024 * 1024 - used) / 2,
-      );
-      expect(remainingChars).toBeLessThan(MAX_TEXT_CHARS);
+      const remainingBytes = MAX_TEXTS_MB * 1024 * 1024 - used;
+      // 4-byte chars needed to exceed remainingBytes after 'T'+'en'+'en' (5 bytes).
+      const overChars = Math.floor((remainingBytes - 5) / 4) + 2;
+      expect(overChars).toBeLessThanOrEqual(MAX_TEXT_CHARS);
 
       await client.query(
         `insert into texts (id, user_id, title, language, language_label, content)
@@ -144,7 +144,7 @@ describe.skipIf(!databaseUrl)("texts quota lock", () => {
       try {
         await client.query(
           `update texts set content = $1 where user_id = $2 and id = 'edge'`,
-          ["b".repeat(Math.min(MAX_TEXT_CHARS, remainingChars + 10)), userId],
+          ["🙂".repeat(overChars), userId],
         );
       } catch (error) {
         failedCode = String((error as { message?: string }).message ?? "");

@@ -54,10 +54,10 @@ export const MAX_LOOKUP_SENTENCE_CHARS = CONTEXT_MAX * 2;
 /** Row / sync id max length (UUIDs are 36). */
 export const MAX_ID_CHARS = 64;
 
-/** Bytes-per-MB used for the soft texts quota estimate. */
+/** Bytes per MiB used for byte-based caps and batch sizing. */
 export const BYTES_PER_MB = 1024 * 1024;
 
-/** Max estimated bytes of saved texts per user ({@link MAX_TEXTS_MB}). */
+/** Max UTF-8 bytes of saved texts per user ({@link MAX_TEXTS_MB}). */
 export const MAX_TEXTS_BYTES = MAX_TEXTS_MB * BYTES_PER_MB;
 
 /**

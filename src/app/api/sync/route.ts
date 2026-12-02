@@ -477,19 +477,69 @@ export async function POST(request: Request): Promise<Response> {
     // 2. Texts (insert, in-place update, or concurrent-edit auto-fork)
     const textBatch = (body.texts ?? []).slice(0, SYNC_BATCH);
     if (textBatch.length > 0) {
-      const userTexts = await tx
-        .select()
-        .from(texts)
-        .where(eq(texts.userId, userId));
-      const storedById = new Map(userTexts.map((row) => [row.id, row]));
+      const candidateTextIds = Array.from(
+        new Set(
+          textBatch
+            .map((item) => item?.id)
+            .filter((id): id is string => isValidId(id)),
+        ),
+      );
       let usedBytes = 0;
-      const takenTitles = new Set<string>();
-      const takenTextIds = new Set<string>();
-      for (const row of userTexts) {
-        usedBytes += estimateTextBytes(row);
-        allocateUniqueTitle(row.title, takenTitles, row.languageLabel);
-        takenTextIds.add(row.id);
+      const storedById = new Map<string, typeof texts.$inferSelect>();
+      if (candidateTextIds.length > 0) {
+        const [usageRow] = await tx
+          .select({
+            bytes: sql<number>`coalesce(sum(octet_length(${texts.title}) + octet_length(${texts.language}) + octet_length(${texts.languageLabel}) + octet_length(${texts.content})), 0)::int`,
+          })
+          .from(texts)
+          .where(eq(texts.userId, userId));
+        usedBytes = Number(usageRow?.bytes ?? 0);
+
+        const existingTexts = await tx
+          .select()
+          .from(texts)
+          .where(
+            and(eq(texts.userId, userId), inArray(texts.id, candidateTextIds)),
+          );
+        for (const row of existingTexts) {
+          storedById.set(row.id, row);
+        }
       }
+
+      // Loaded lazily only if a row actually hits the concurrent-edit fork path,
+      // and without reading `content`.
+      let forkContext: {
+        takenTitles: Set<string>;
+        takenTextIds: Set<string>;
+      } | null = null;
+      const noteTakenText = (
+        id: string,
+        title: string,
+        languageLabel: string,
+      ) => {
+        if (!forkContext) return;
+        forkContext.takenTextIds.add(id);
+        allocateUniqueTitle(title, forkContext.takenTitles, languageLabel);
+      };
+      const ensureForkContext = async () => {
+        if (forkContext) return forkContext;
+        const metaRows = await tx
+          .select({
+            id: texts.id,
+            title: texts.title,
+            languageLabel: texts.languageLabel,
+          })
+          .from(texts)
+          .where(eq(texts.userId, userId));
+        const takenTitles = new Set<string>();
+        const takenTextIds = new Set<string>();
+        for (const row of metaRows) {
+          allocateUniqueTitle(row.title, takenTitles, row.languageLabel);
+          takenTextIds.add(row.id);
+        }
+        forkContext = { takenTitles, takenTextIds };
+        return forkContext;
+      };
 
       for (const item of textBatch) {
         const normalised = normalizeTextFields(item ?? {});
@@ -573,12 +623,7 @@ export async function POST(request: Request): Promise<Response> {
               return row!;
             });
             storedById.set(inserted.id, inserted);
-            takenTextIds.add(inserted.id);
-            allocateUniqueTitle(
-              inserted.title,
-              takenTitles,
-              inserted.languageLabel,
-            );
+            noteTakenText(inserted.id, inserted.title, inserted.languageLabel);
             usedBytes += addBytes;
             accepted.texts.push({ id: inserted.id, rev: inserted.rev });
           } catch (error) {
@@ -635,9 +680,9 @@ export async function POST(request: Request): Promise<Response> {
               return row!;
             });
             storedById.set(updatedRow.id, updatedRow);
-            allocateUniqueTitle(
+            noteTakenText(
+              updatedRow.id,
               updatedRow.title,
-              takenTitles,
               updatedRow.languageLabel,
             );
             usedBytes = usedBytes - oldBytes + newBytes;
@@ -659,6 +704,7 @@ export async function POST(request: Request): Promise<Response> {
         }
 
         // Concurrent edit or edit against a tombstoned id: preserve both by forking.
+        const { takenTitles, takenTextIds } = await ensureForkContext();
         let forkedId = crypto.randomUUID();
         while (takenTextIds.has(forkedId) || deadTexts.has(forkedId)) {
           forkedId = crypto.randomUUID();

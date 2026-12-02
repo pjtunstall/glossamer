@@ -15,15 +15,15 @@ import {
 } from "./validateLimits";
 
 describe("estimateTextBytes", () => {
-  it("matches the Postgres quota estimate: code-point lengths times two", () => {
+  it("matches the Postgres quota: exact UTF-8 byte lengths across the four fields", () => {
     expect(
       estimateTextBytes({
-        title: "🙂",
-        language: "é",
-        languageLabel: "ü",
-        content: "🙂",
+        title: "🙂", // 4 bytes
+        language: "en", // 2 bytes
+        languageLabel: "é", // 2 bytes
+        content: "漢𐌰", // 3 + 4 = 7 bytes
       }),
-    ).toBe(8);
+    ).toBe(15);
   });
 });
 

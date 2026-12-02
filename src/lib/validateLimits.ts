@@ -11,7 +11,7 @@ import {
   MAX_TEXTS_BYTES,
   MAX_TITLE_CHARS,
 } from "@/lib/config";
-import { charLength, truncateChars } from "@/lib/charLength";
+import { charLength, truncateChars, utf8ByteLength } from "@/lib/charLength";
 import {
   type LimitFailure,
   invalidContextMessage,
@@ -23,8 +23,8 @@ import {
 } from "@/lib/limitMessages";
 
 /**
- * Quota estimate matching the Postgres trigger:
- * sum of `char_length(...)` fields × 2.
+ * UTF-8 byte size matching the Postgres quota trigger:
+ * sum of `octet_length(...)` across the four text fields.
  */
 export function estimateTextBytes(parts: {
   title: string;
@@ -33,11 +33,10 @@ export function estimateTextBytes(parts: {
   content: string;
 }): number {
   return (
-    (charLength(parts.title) +
-      charLength(parts.language) +
-      charLength(parts.languageLabel) +
-      charLength(parts.content)) *
-    2
+    utf8ByteLength(parts.title) +
+    utf8ByteLength(parts.language) +
+    utf8ByteLength(parts.languageLabel) +
+    utf8ByteLength(parts.content)
   );
 }
 

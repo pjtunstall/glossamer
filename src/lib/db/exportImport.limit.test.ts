@@ -33,8 +33,9 @@ describe("importGuestData size limits", () => {
   });
 
   it("refuses a file over the total text cap without deleting stored passages", async () => {
-    const content = "x".repeat(MAX_TEXT_CHARS);
-    const count = Math.ceil((MAX_TEXTS_MB * 1024 * 1024) / (content.length * 2)) + 1;
+    // 4-byte astral characters count as 4 UTF-8 bytes each, matching Postgres octet_length.
+    const content = "🙂".repeat(MAX_TEXT_CHARS);
+    const count = Math.ceil((MAX_TEXTS_MB * 1024 * 1024) / (MAX_TEXT_CHARS * 4)) + 1;
     const result = await importGuestData(db, {
       version: 1,
       texts: Array.from({ length: count }, (_, index) =>

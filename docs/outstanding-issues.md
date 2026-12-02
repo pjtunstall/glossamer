@@ -15,7 +15,6 @@ Priority is how soon the item is worth changing.
 - [Two open devices meet on the next sync](#two-open-devices-meet-on-the-next-sync) — low
 - [Removing a text leaves that language’s history](#removing-a-text-leaves-that-languages-history) — low
 - [The tombstone cap drops the oldest](#the-tombstone-cap-drops-the-oldest) — low
-- [The text cap is a shared estimate](#the-text-cap-is-a-shared-estimate) — low
 - [Highlighting marks the clicked surface](#highlighting-marks-the-clicked-surface) — low
 - [The parchment background is undecided](#the-parchment-background-is-undecided) — low
 
@@ -52,11 +51,3 @@ Past 30,000 tombstones for one user, the oldest is dropped and that id can be in
 A pull slice that has already passed its client epoch check can still apply once before a concurrent local teardown; the tombstone stops later pulls and removes the row on the server.
 
 [description.md](description.md) (configuration, sync rules, reviewer notes). [reviews/fable/progress.md](reviews/fable/progress.md) (S9).
-
-## The text cap is a shared estimate
-
-**Priority: low.** Browser and Postgres use the same estimate. A four-byte character counts as two, so the cap is looser than 20 MB, and the two sides still agree.
-
-The 20 MB text cap counts Unicode code points times two, on the browser and in Postgres. It is not the byte size of the UTF-8 string. A character that occupies four bytes still counts as two. Fable’s C8 is unchanged.
-
-[description.md](description.md) (configuration). [reviews/fable/progress.md](reviews/fable/progress.md) (C8).

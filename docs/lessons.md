@@ -16,6 +16,7 @@ Drawn from the reviews under `docs/reviews`: correctness, security, React, style
   - [Limit the shared work first](#limit-the-shared-work-first)
   - [The database enforces the limit](#the-database-enforces-the-limit)
   - [Count and order the same way on both sides](#count-and-order-the-same-way-on-both-sides)
+  - [Ask the database for the summary, not the rows](#ask-the-database-for-the-summary-not-the-rows)
 - [What the screen shows](#what-the-screen-shows)
   - [Store the chain that was shown](#store-the-chain-that-was-shown)
   - [Set the next paint before it happens](#set-the-next-paint-before-it-happens)
@@ -255,13 +256,41 @@ Storage limits count Unicode [code points](glossary.md#code-point). Page length,
 
 Sync pages are ordered with the byte-wise collation `"C"`. Ids are limited to an alphabet where that order matches JavaScript’s string comparison.
 
-The text quota uses one formula on both sides: code points times two. A character that occupies four bytes is still counted as two. The figure is a shared estimate of size. A passage heavy with emoji can stay under the cap and still weigh more than the name “20 MB” suggests.
+The text quota counts exact UTF-8 bytes on both sides: `utf8ByteLength` in the browser and `octet_length` in Postgres. Earlier, both sides multiplied Unicode code points by two. They agreed with each other, but a four-byte character (such as emoji or Gothic script) was charged two bytes, so a user could store up to twice the stated 20 MB limit. Measuring real UTF-8 bytes keeps both sides aligned and makes the “20 MB” label honest.
 
 Headwords, highlighting, and form-of matches fold case in the language of the text.
 
 #### Lesson
 
-Share one count of code points. Cut on a boundary between code points. Start the next page where the previous page ended, so the gap between sentences survives the break. Sort with a collation that matches JavaScript for the ids that this app accepts. Otherwise the client treats a cursor that is still valid as if it were stuck. The “20 MB” cap is that shared estimate, code points times two. Fold case in the language of the text. In a Turkish locale the browser folds `I` to `ı`, and the click then asks for a different headword.
+Share one count of code points. Cut on a boundary between code points. Start the next page where the previous page ended, so the gap between sentences survives the break. Sort with a collation that matches JavaScript for the ids that this app accepts. Otherwise the client treats a cursor that is still valid as if it were stuck. If a cap is stated in megabytes, measure real UTF-8 bytes on both sides rather than a rough character multiple. Fold case in the language of the text. In a Turkish locale the browser folds `I` to `ı`, and the click then asks for a different headword.
+
+### Ask the database for the summary, not the rows
+
+Do not fetch or decompress full text bodies when a summary or a header gives the answer.
+
+#### Context
+
+When a user saves or edits a passage, `POST /api/sync` checks whether the change fits inside the user’s 20 MiB quota, compares incoming rows with what the server already stores, and picks a unique id and title if a concurrent offline edit has to fork. Postgres also runs the `texts_enforce_user_quota` trigger on every insert and content-changing update.
+
+#### Issue
+
+When a push included even one text, the handler loaded every text row for that user — including the full `content` column — across the network into the server process. For a user near the 20 MiB cap, editing a single passage pulled the entire library from Neon just to sum its byte size in JavaScript and collect existing titles in case a fork happened.
+
+Inside Postgres, the quota trigger had the same problem one layer lower. Because it summed `char_length`, Postgres had to fetch compressed passages from its TOAST storage, decompress them, and scan every byte to count characters — on every single insert or edit.
+
+#### Solution
+
+`POST /api/sync` now splits that work into three small pieces:
+
+1. Ask Postgres for one integer: the user’s current total via `SUM(octet_length(...))`.
+2. Fetch full rows only for the ids present in the incoming batch.
+3. Load the rest of the user’s ids and titles — without `content` — only if an item actually hits the rare fork path.
+
+The Postgres trigger switched from `char_length` to `octet_length`. Because Postgres stores each column’s uncompressed byte length in its row or TOAST header, `octet_length` reads that integer directly without fetching TOAST chunks, decompressing text, or scanning bytes.
+
+#### Lesson
+
+Let the database compute totals, fetch full rows only for the ids this request touches, and load metadata for rare paths lazily and without large columns. Inside Postgres, prefer operations that read length headers (such as `octet_length`) over operations that must decompress and scan every stored value (such as `char_length`).
 
 ## What the screen shows
 

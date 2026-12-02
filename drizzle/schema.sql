@@ -42,8 +42,8 @@ $$;
 -- Texts quota: lock this user's check until the transaction ends, so two
 -- writes cannot both read the old sum. Enforced on both INSERT and size-changing
 -- UPDATE by summing all other rows (`id <> NEW.id`). Lock class 1 is texts;
--- 2 is lookups; 3 is contexts. MAX_TEXTS_MB = 20. Same estimate as the app:
--- (title + language + language_label + content) char lengths * 2.
+-- 2 is lookups; 3 is contexts. MAX_TEXTS_MB = 20. Same UTF-8 byte sum as the
+-- app: octet_length of title + language + language_label + content.
 CREATE OR REPLACE FUNCTION texts_enforce_user_quota() RETURNS trigger AS $$
 DECLARE
   max_bytes integer := 20 * 1024 * 1024;
@@ -53,16 +53,15 @@ BEGIN
   PERFORM pg_advisory_xact_lock(1, hashtext(NEW.user_id));
 
   SELECT COALESCE(SUM(
-    (char_length(title) + char_length(language) + char_length(language_label) + char_length(content)) * 2
+    octet_length(title) + octet_length(language) + octet_length(language_label) + octet_length(content)
   ), 0)::integer
   INTO other_bytes
   FROM texts
   WHERE user_id = NEW.user_id AND id <> NEW.id;
 
-  new_bytes := (
-    char_length(NEW.title) + char_length(NEW.language) +
-    char_length(NEW.language_label) + char_length(NEW.content)
-  ) * 2;
+  new_bytes :=
+    octet_length(NEW.title) + octet_length(NEW.language) +
+    octet_length(NEW.language_label) + octet_length(NEW.content);
 
   IF other_bytes + new_bytes > max_bytes THEN
     RAISE EXCEPTION 'TEXTS_QUOTA_EXCEEDED'

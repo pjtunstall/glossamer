@@ -11,9 +11,8 @@ Implemented from `docs/reviews/fable/security.md` and `docs/reviews/fable/correc
 - **C5.** The import note follows the sync result. It claims the account was replaced only when the upload finished without a parked row or a failed download.
 - **C6.** `isTimeoutError` matches `TimeoutError` only.
 - **C7.** A sync that stops because it hit the 20-round cap starts another pass, up to five. Sign out uses the same helper, then one extra flush if rows were written during it.
+- **C8.** The 20 MiB text quota now sums exact UTF-8 bytes on both sides (`utf8ByteLength` in the app, `octet_length` in Postgres via `drizzle/0013_texts_quota_octet_length.sql`), so 3- and 4-byte characters are charged their true UTF-8 byte weight.
 - **C9.** The too-long text error reports code points, not UTF-16 units.
-
-C8 (the quota counts code points, not UTF-8 bytes) is unchanged. `docs/description.md` already says the quota is not a byte size.
 
 ## Security
 
