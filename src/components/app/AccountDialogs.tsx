@@ -5,7 +5,6 @@ import {
   ReauthDialog,
   SignInSyncDialog,
 } from "@/components/SyncDialogs";
-import { SESSION_FRESH_AGE_SECONDS } from "@/lib/config";
 import type { AccountModel } from "./useAccount";
 import type { LibraryModel } from "./useLibrary";
 
@@ -16,7 +15,6 @@ type AccountDialogsProps = {
 
 export function AccountDialogs({ library, account }: AccountDialogsProps) {
   const activeText = library.activeText;
-  const freshMinutes = SESSION_FRESH_AGE_SECONDS / 60;
 
   return (
     <>
@@ -60,7 +58,7 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
       <ConfirmDialog
         open={account.showClearAccountPrompt}
         title="Clear account data?"
-        body={`This removes texts, lookup history, and context sentences from your account and from this browser, and returns preferences to their defaults. Other signed-in devices remove their synced copies the next time they sync. Your sign-in stays open.`}
+        body="This removes all texts, lookup history, and context sentences from your account, and returns preferences to their defaults. Your sign-in stays open."
         confirmLabel="Clear account data"
         danger
         onConfirm={() => {
@@ -71,7 +69,7 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
       <ConfirmDialog
         open={account.showCloseAccountPrompt}
         title="Close account?"
-        body={`This permanently deletes your Glossamer account and clears its data from the browser.`}
+        body="This permanently deletes your Glossamer account and all data saved in it."
         confirmLabel="Close account"
         danger
         onConfirm={() => {
@@ -95,7 +93,7 @@ export function AccountDialogs({ library, account }: AccountDialogsProps) {
         title="Remove this text?"
         body={
           activeText
-            ? `“${activeText.title}” will be removed from this browser${library.isSignedIn ? " and your account" : ""}. Lookup history and context sentences for this language stay, including ones from other texts.`
+            ? `“${activeText.title}” will be removed from ${library.isSignedIn ? "your account" : "this browser"}. Lookup history and context sentences for this language stay, including ones from other texts.`
             : "This text will be removed."
         }
         confirmLabel="Remove text"

@@ -13,3 +13,20 @@ export function sessionIsFresh(
   if (Number.isNaN(created)) return false;
   return now - created < SESSION_FRESH_AGE_SECONDS * 1000;
 }
+
+/**
+ * The account and this session were created together. A later sign-in has a
+ * new session and an older user, so the guest-library prompt is not offered
+ * again.
+ */
+export function isNewAccountSession(
+  userCreatedAt: Date | string | number | null | undefined,
+  sessionCreatedAt: Date | string | number | null | undefined,
+  slackMs = 60_000,
+): boolean {
+  if (userCreatedAt == null || sessionCreatedAt == null) return false;
+  const userCreated = new Date(userCreatedAt).getTime();
+  const sessionCreated = new Date(sessionCreatedAt).getTime();
+  if (Number.isNaN(userCreated) || Number.isNaN(sessionCreated)) return false;
+  return Math.abs(sessionCreated - userCreated) <= slackMs;
+}

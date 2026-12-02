@@ -131,9 +131,10 @@ export function AuthControls({
             <BrandMark className="sign-in-dialog__mark brand__mark brand__mark--busy-reverse" />
           ) : null}
           <p className="sync-dialog__body">
-            Signing in starts saving your data (texts, lookup history, and
-            context sentences) to your account. You can choose whether to sync
-            data from before you sign in with your account.
+            If you already have an account, data saved in this browser stays
+            here till you sign out. If this is the first time you're signing in,
+            you can choose whether to bring in data from the browser or discard
+            it.
           </p>
         </div>
         <div className="sign-in-dialog__actions">

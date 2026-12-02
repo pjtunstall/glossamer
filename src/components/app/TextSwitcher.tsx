@@ -1,11 +1,11 @@
 "use client";
 
-import type { TextRow } from "@/lib/db/types";
+import type { TextItem } from "@/lib/store/types";
 import { useId, useLayoutEffect, useRef, useState, type ToggleEvent } from "react";
 import { ChevronIcon } from "./icons";
 
 type TextSwitcherProps = {
-  texts: TextRow[];
+  texts: TextItem[];
   activeId: string | null;
   showForm: boolean;
   label: string;

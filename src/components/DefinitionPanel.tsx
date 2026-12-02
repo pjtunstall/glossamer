@@ -1,10 +1,10 @@
 "use client";
 
 import { AnimatedEllipsis } from "@/components/AnimatedEllipsis";
-import type { LookupRow } from "@/lib/db/types";
 import { isAnyLanguage } from "@/lib/languages/types";
 import { isFormOfSense } from "@/lib/lookup/lemmas";
 import type { LookupResult } from "@/lib/lookup/runLookup";
+import type { LookupItem } from "@/lib/store/types";
 import { foldForLanguage, stripDiacritics } from "@/lib/text/words";
 import type {
   TrimmedEntry,
@@ -18,7 +18,7 @@ type DefinitionPanelProps = {
   languageLabel: string;
   lookup: LookupResult | null;
   loading: boolean;
-  history: LookupRow[];
+  history: LookupItem[];
   /** Prefill for the not-found alternative form (last attempt, if any). */
   tryAlternativeSeed?: string | null;
   /** Header search: show the word lookup form over the current panel view. */
@@ -28,8 +28,8 @@ type DefinitionPanelProps = {
   onTryAlternative: (word: string) => void;
   /** Lookup typed from the header search (not tied to a clicked word). */
   onWordSearch: (word: string) => void;
-  onSelectHistory: (row: LookupRow) => void;
-  onDeleteHistory: (row: LookupRow) => void;
+  onSelectHistory: (row: LookupItem) => void;
+  onDeleteHistory: (row: LookupItem) => void;
   onBackToHistory: () => void;
   /** Restore the definition view left when opening history, if any. */
   onBackToPrevious?: (() => void) | null;
@@ -471,9 +471,9 @@ function HistoryList({
   onDeleteHistory,
   onBackToPrevious,
 }: {
-  history: LookupRow[];
-  onSelectHistory: (row: LookupRow) => void;
-  onDeleteHistory: (row: LookupRow) => void;
+  history: LookupItem[];
+  onSelectHistory: (row: LookupItem) => void;
+  onDeleteHistory: (row: LookupItem) => void;
   onBackToPrevious?: (() => void) | null;
 }) {
   const previousControl = onBackToPrevious ? (

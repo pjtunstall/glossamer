@@ -1,30 +1,13 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 
 export function useStorageNote() {
-  const [storageNote, setStorageNoteState] = useState<string | null>(null);
-  const [noteRetry, setNoteRetry] = useState(false);
-  const noteRetryRef = useRef(false);
-
-  function setStorageNote(message: string | null) {
-    setStorageNoteState(message);
-    noteRetryRef.current = false;
-    setNoteRetry(false);
-  }
-
-  function showParkedNote(message: string) {
-    setStorageNoteState(message);
-    noteRetryRef.current = true;
-    setNoteRetry(true);
-  }
+  const [storageNote, setStorageNote] = useState<string | null>(null);
 
   return {
     storageNote,
-    noteRetry,
-    noteRetryRef,
     setStorageNote,
-    showParkedNote,
   };
 }
 

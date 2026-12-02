@@ -27,34 +27,34 @@ export function AppShell({ oauth }: AppShellProps) {
   const library = useLibrary({ note, chrome, remoteLibrary });
   const panelSplit = usePanelSplit(library.showForm);
   const lookup = useLookup({
+    store: library.store,
+    storeRef: library.storeRef,
     activeText: library.activeText,
     activeId: library.activeId,
     activeIdRef: library.activeIdRef,
     currentPage: library.currentPage,
-    performSync: library.performSync,
-    releaseParkedNote: library.releaseParkedNote,
     setStorageNote: note.setStorageNote,
     setDefsOpen: chrome.setDefsOpen,
     setShowWordSearch: chrome.setShowWordSearch,
   });
+
   useLayoutEffect(() => {
     remoteLibrary.current = {
       onTextMissing: lookup.onTextMissing,
       onHistory: lookup.onHistory,
     };
   }, [lookup.onTextMissing, lookup.onHistory]);
+
   const account = useAccount({
+    storeRef: library.storeRef,
     setStorageNote: note.setStorageNote,
-    showParkedNote: note.showParkedNote,
-    reloadTextsFromDb: library.reloadTextsFromDb,
-    syncNow: library.syncNow,
+    reloadTextsFromStore: library.reloadTextsFromStore,
     applyPreferencesToUi: library.applyPreferencesToUi,
     setTexts: library.setTexts,
     setActiveId: library.setActiveId,
     setShowForm: library.setShowForm,
     setShowSignInSyncPrompt: library.setShowSignInSyncPrompt,
     setSignInGuestCounts: library.setSignInGuestCounts,
-    signInPrefSnapshotRef: library.signInPrefSnapshotRef,
     clearLookup: lookup.clearLookup,
     isSignedIn: library.isSignedIn,
     libraryReady: library.ready,
@@ -89,10 +89,6 @@ export function AppShell({ oauth }: AppShellProps) {
       {library.storageNote ? (
         <StorageBanner
           note={library.storageNote}
-          retry={library.noteRetry}
-          onRetry={() => {
-            void library.retryParked();
-          }}
           onDismiss={() => library.setStorageNote(null)}
         />
       ) : null}

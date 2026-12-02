@@ -1,7 +1,7 @@
 "use client";
 
 import { WIKTAPI_RATE_PER_MINUTE } from "@/lib/config";
-import { textLimitLabel } from "@/lib/formatSyncLimit";
+import { textLimitLabel } from "@/lib/textLimit";
 import { useMemo } from "react";
 
 export function InfoNotice() {
@@ -23,11 +23,12 @@ export function InfoNotice() {
       </p>
       <p>
         When not signed in, everything is stored only in this browser. A text
-        may be up to {limitLabel}. After you sign in, changes are saved to your
-        account. If this browser still has data from before sign-in, you can
-        bring it into the account once or discard it. Signing out clears account
-        data from this browser; it stays on the server. The language you last
-        used stays on this browser.
+        may be up to {limitLabel}. When signed in, your texts, lookup history,
+        context sentences, and preferences are saved directly to your account.
+        The first time you create an account, if this browser already has
+        saved data, you can bring it into the account or discard it. Signing
+        in to an account you already have does not ask. Signing out returns to
+        this browser&apos;s guest library without touching your account.
       </p>
       <p>
         From the menu, <strong>Clear data</strong> wipes browser storage when

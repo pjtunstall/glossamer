@@ -1,5 +1,6 @@
 import { charLength } from "@/lib/charLength";
 import { MAX_CONTEXTS, MAX_LOOKUPS } from "@/lib/config";
+import { contextId } from "@/lib/contextId";
 import {
   importContextsCapMessage,
   importLookupsCapMessage,
@@ -8,10 +9,8 @@ import {
 } from "@/lib/limitMessages";
 import { clampLookupChain } from "@/lib/lookup/chain";
 import { normalizePalette, type PaletteId } from "@/lib/palette";
-import { editPreferences, readPreferences } from "@/lib/preferences";
 import { admitsRows } from "@/lib/rowCap";
-import { contextId } from "@/lib/sync/contextId";
-import { canonicalContexts } from "@/lib/sync/contextRules";
+import type { ContextItem, LookupItem, TextItem } from "@/lib/store/types";
 import {
   clampContextSentence,
   clampEdition,
@@ -25,19 +24,7 @@ import {
   isValidId,
   quotaWouldExceed,
 } from "@/lib/validateLimits";
-import type { GlossamerDB } from "./schema";
 import { allocateUniqueTitle } from "./titles";
-import type { ContextRow, GuestExport, LookupRow, TextRow } from "./types";
-
-function stripTransientFields<
-  T extends { sync_error?: string; base_rev?: number },
->(row: T): T {
-  if (!row.sync_error && row.base_rev === undefined) return row;
-  const next = { ...row };
-  delete next.sync_error;
-  delete next.base_rev;
-  return next;
-}
 
 export type ImportSkip = {
   kind: "text" | "lookup" | "context";
@@ -45,33 +32,10 @@ export type ImportSkip = {
   reason: string;
 };
 
-export async function exportGuestData(db: GlossamerDB): Promise<GuestExport> {
-  const [texts, lookups, contexts] = await Promise.all([
-    db.texts.toArray(),
-    db.lookups.toArray(),
-    db.contexts.toArray(),
-  ]);
-  const prefs = readPreferences();
-
-  return {
-    version: 1,
-    exported_at: new Date().toISOString(),
-    preferences: {
-      language: prefs.language,
-      languageLabel: prefs.languageLabel,
-      highlighting: prefs.highlighting,
-      palette: prefs.palette,
-    },
-    texts: texts.map(stripTransientFields),
-    lookups: lookups.map(stripTransientFields),
-    contexts: contexts.map(stripTransientFields),
-  };
-}
-
 export type ParsedImportData = {
-  texts: TextRow[];
-  lookups: LookupRow[];
-  contexts: ContextRow[];
+  texts: TextItem[];
+  lookups: LookupItem[];
+  contexts: ContextItem[];
   preferences: {
     language?: string;
     languageLabel?: string;
@@ -85,20 +49,15 @@ export type ParseImportResult =
   | { ok: true; value: ParsedImportData }
   | { ok: false; error: string };
 
-export type ImportResult =
-  | {
-      ok: true;
-      texts: number;
-      lookups: number;
-      contexts: number;
-      textIds: string[];
-      lookupIds: string[];
-      contextIds: string[];
-      skipped: ImportSkip[];
-    }
-  | { ok: false; error: string };
-
-function isTextRow(value: unknown): value is TextRow {
+function isTextRecord(value: unknown): value is {
+  id: string;
+  title: string;
+  language: string;
+  languageLabel?: string;
+  content: string;
+  created_at: number;
+  updated_at?: number;
+} {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
   return (
@@ -111,7 +70,17 @@ function isTextRow(value: unknown): value is TextRow {
   );
 }
 
-function isLookupRow(value: unknown): value is LookupRow {
+function isLookupRecord(value: unknown): value is {
+  id: string;
+  language: string;
+  edition?: string;
+  surface: string;
+  sentence?: string;
+  lemma?: string | null;
+  status: "found" | "not_found";
+  looked_up_at: number;
+  chain?: unknown;
+} {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
   return (
@@ -124,7 +93,13 @@ function isLookupRow(value: unknown): value is LookupRow {
   );
 }
 
-function isContextRow(value: unknown): value is ContextRow {
+function isContextRecord(value: unknown): value is {
+  id: string;
+  language: string;
+  lemma: string;
+  sentence: string;
+  created_at: number;
+} {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
   return (
@@ -137,16 +112,51 @@ function isContextRow(value: unknown): value is ContextRow {
   );
 }
 
+function keepOldestContexts<
+  T extends {
+    sourceId: string;
+    language: string;
+    lemma: string;
+    sentence: string;
+    created_at: number;
+  },
+>(rows: readonly T[]): T[] {
+  const best = new Map<string, T>();
+  for (const row of rows) {
+    const key = `${row.language}\0${row.lemma}\0${row.sentence}`;
+    const current = best.get(key);
+    if (
+      !current ||
+      row.created_at < current.created_at ||
+      (row.created_at === current.created_at && row.sourceId < current.sourceId)
+    ) {
+      best.set(key, row);
+    }
+  }
+  return [...best.values()];
+}
+
 /**
- * Pure validation + normalization for an export JSON payload.
- * Shared by guest/local import and `POST /api/account/import`.
+ * Validate and normalize a version-1 export file.
+ * Shared by guest import and `POST /api/account/import`.
  */
 export function parseExportPayload(raw: unknown): ParseImportResult {
   if (!raw || typeof raw !== "object") {
     return { ok: false, error: "Invalid file: expected a JSON object." };
   }
 
-  const data = raw as Partial<GuestExport>;
+  const data = raw as {
+    version?: unknown;
+    texts?: unknown;
+    lookups?: unknown;
+    contexts?: unknown;
+    preferences?: {
+      language?: unknown;
+      languageLabel?: unknown;
+      highlighting?: unknown;
+      palette?: unknown;
+    };
+  };
   if (data.version !== 1) {
     return { ok: false, error: "Unsupported export version." };
   }
@@ -160,7 +170,7 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
 
   const taken = new Set<string>();
   const seenTextIds = new Set<string>();
-  const texts: TextRow[] = [];
+  const texts: TextItem[] = [];
   const skipped: ImportSkip[] = [];
   let totalBytes = 0;
 
@@ -169,11 +179,11 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
       text && typeof text === "object" && "id" in text
         ? String((text as { id?: unknown }).id ?? "")
         : "";
-    if (!isTextRow(text) || !isValidId(text.id)) {
+    if (!isTextRecord(text) || !isValidId(text.id)) {
       skipped.push({
         kind: "text",
         id: rawId,
-        reason: !isTextRow(text) ? "missing required fields" : "invalid id",
+        reason: !isTextRecord(text) ? "missing required fields" : "invalid id",
       });
       continue;
     }
@@ -206,7 +216,7 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
       typeof text.updated_at === "number" && Number.isFinite(text.updated_at)
         ? text.updated_at
         : text.created_at;
-    const row: TextRow = {
+    const row: TextItem = {
       id: text.id,
       title: allocateUniqueTitle(text.title, taken, languageLabel),
       language,
@@ -214,8 +224,6 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
       content,
       created_at: text.created_at,
       updated_at: updatedAt,
-      synced_at: "",
-      base_rev: 0,
     };
     totalBytes += estimateTextBytes(row);
     const quota = quotaWouldExceed(totalBytes);
@@ -227,13 +235,13 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
   }
 
   const seenLookupIds = new Set<string>();
-  const lookups: LookupRow[] = [];
+  const lookups: LookupItem[] = [];
   for (const row of data.lookups) {
     const rawId =
       row && typeof row === "object" && "id" in row
         ? String((row as { id?: unknown }).id ?? "")
         : "";
-    if (!isLookupRow(row)) {
+    if (!isLookupRecord(row)) {
       skipped.push({
         kind: "lookup",
         id: rawId,
@@ -256,6 +264,7 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
       continue;
     }
     seenLookupIds.add(row.id);
+    const chain = clampLookupChain(row.chain);
     lookups.push({
       id: row.id,
       language,
@@ -269,26 +278,18 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
       lemma: row.lemma ? clampLemma(row.lemma) : null,
       status: row.status,
       looked_up_at: row.looked_up_at,
-      synced_at: "",
-      base_rev: 0,
-      ...(() => {
-        const chain = clampLookupChain(row.chain);
-        return chain.length > 0 ? { chain } : {};
-      })(),
+      ...(chain.length > 0 ? { chain } : {}),
     });
   }
 
-  type RawContextCandidate = {
-    sourceId: string;
-    row: ContextRow;
-  };
-  const candidates: RawContextCandidate[] = [];
+  type ContextCandidate = ContextItem & { sourceId: string };
+  const candidates: ContextCandidate[] = [];
   for (const row of data.contexts) {
     const rawId =
       row && typeof row === "object" && "id" in row
         ? String((row as { id?: unknown }).id ?? "")
         : "";
-    if (!isContextRow(row)) {
+    if (!isContextRecord(row)) {
       skipped.push({
         kind: "context",
         id: rawId,
@@ -313,32 +314,20 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
     }
     candidates.push({
       sourceId: row.id,
-      row: {
-        id: contextId(language, lemma, sentence),
-        language,
-        lemma,
-        sentence,
-        created_at: row.created_at,
-        synced_at: "",
-        base_rev: 0,
-      },
+      id: contextId(language, lemma, sentence),
+      language,
+      lemma,
+      sentence,
+      created_at: row.created_at,
     });
   }
 
-  const keptSourceIds = new Set(
-    canonicalContexts(
-      candidates.map((item) => ({
-        id: item.sourceId,
-        language: item.row.language,
-        lemma: item.row.lemma,
-        sentence: item.row.sentence,
-        createdAt: item.row.created_at,
-      })),
-    ).map((item) => item.id),
+  const kept = new Set(
+    keepOldestContexts(candidates).map((item) => item.sourceId),
   );
-  const uniqueContexts: ContextRow[] = [];
+  const uniqueContexts: ContextItem[] = [];
   for (const item of candidates) {
-    if (!keptSourceIds.has(item.sourceId)) {
+    if (!kept.has(item.sourceId)) {
       skipped.push({
         kind: "context",
         id: item.sourceId,
@@ -346,7 +335,13 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
       });
       continue;
     }
-    uniqueContexts.push(item.row);
+    uniqueContexts.push({
+      id: item.id,
+      language: item.language,
+      lemma: item.lemma,
+      sentence: item.sentence,
+      created_at: item.created_at,
+    });
   }
 
   if (!admitsRows(0, lookups.length, MAX_LOOKUPS)) {
@@ -383,53 +378,5 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
       preferences: parsedPrefs,
       skipped,
     },
-  };
-}
-
-export async function importGuestData(
-  db: GlossamerDB,
-  raw: unknown,
-): Promise<ImportResult> {
-  const parsed = parseExportPayload(raw);
-  if (!parsed.ok) return parsed;
-
-  const { texts, lookups, contexts, preferences, skipped } = parsed.value;
-
-  await db.transaction(
-    "rw",
-    [db.texts, db.lookups, db.contexts, db.deletions, db.meta],
-    async () => {
-      await Promise.all([
-        db.texts.clear(),
-        db.lookups.clear(),
-        db.contexts.clear(),
-        db.deletions.clear(),
-        db.meta.clear(),
-      ]);
-      if (texts.length > 0) await db.texts.bulkPut(texts);
-      if (lookups.length > 0) await db.lookups.bulkPut(lookups);
-      if (contexts.length > 0) await db.contexts.bulkPut(contexts);
-    },
-  );
-
-  if (preferences) {
-    const prefs = readPreferences();
-    editPreferences({
-      language: preferences.language ?? prefs.language,
-      languageLabel: preferences.languageLabel ?? prefs.languageLabel,
-      highlighting: preferences.highlighting ?? prefs.highlighting,
-      palette: preferences.palette ?? prefs.palette,
-    });
-  }
-
-  return {
-    ok: true,
-    texts: texts.length,
-    lookups: lookups.length,
-    contexts: contexts.length,
-    textIds: texts.map((row) => row.id),
-    lookupIds: lookups.map((row) => row.id),
-    contextIds: contexts.map((row) => row.id),
-    skipped,
   };
 }

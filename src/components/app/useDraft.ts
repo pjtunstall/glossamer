@@ -6,13 +6,13 @@ import {
   type LanguageOption,
 } from "@/lib/languages/types";
 import { useLanguages } from "@/lib/languages/useLanguages";
-import { editPreferences, type LocalPreferences } from "@/lib/preferences";
+import type { UserPreferences } from "@/lib/store/types";
 import { useId, useState, type KeyboardEvent } from "react";
 import { languageFromEnter } from "./languageFromEnter";
 
 type UseDraftOptions = {
-  initialPrefs: LocalPreferences;
-  onLanguageCommitted: () => void;
+  initialPrefs: UserPreferences;
+  onLanguageCommitted: (language: string, languageLabel: string) => void;
 };
 
 export function useDraft({ initialPrefs, onLanguageCommitted }: UseDraftOptions) {
@@ -40,7 +40,7 @@ export function useDraft({ initialPrefs, onLanguageCommitted }: UseDraftOptions)
   const selected = findByCode(draftLanguage);
   const shownLanguageLabel = selected?.label ?? draftLanguageLabel;
 
-  function applyLanguage(prefs: LocalPreferences, replaceDraft: boolean) {
+  function applyLanguage(prefs: UserPreferences, replaceDraft: boolean) {
     if (!replaceDraft) return;
     setDraftLanguage(prefs.language);
     setDraftLanguageLabel(prefs.languageLabel || prefs.language);
@@ -50,11 +50,7 @@ export function useDraft({ initialPrefs, onLanguageCommitted }: UseDraftOptions)
     setDraftLanguage(language.code);
     setDraftLanguageLabel(language.label);
     setLanguageQuery(language.label);
-    editPreferences({
-      language: language.code,
-      languageLabel: language.label,
-    });
-    onLanguageCommitted();
+    onLanguageCommitted(language.code, language.label);
   }
 
   function handleLanguageKeyDown(event: KeyboardEvent<HTMLInputElement>) {

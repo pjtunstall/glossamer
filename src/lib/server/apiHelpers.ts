@@ -1,0 +1,154 @@
+import { normalizePalette, type PaletteId } from "@/lib/palette";
+import { allowAccountRequest } from "@/lib/server/inboundLimit";
+import { readJsonLimited, RequestBodyError } from "@/lib/server/readJson";
+import { mutationOriginAllowed } from "@/lib/server/sameOrigin";
+import type { contexts, lookups, preferences, texts } from "@/lib/server/schema";
+import { getSessionUserId } from "@/lib/server/session";
+import { NextResponse } from "next/server";
+
+export type ApiText = {
+  id: string;
+  title: string;
+  language: string;
+  languageLabel: string;
+  content: string;
+  created_at: number;
+  updated_at: number;
+};
+
+export type ApiLookup = {
+  id: string;
+  language: string;
+  edition: string;
+  surface: string;
+  sentence: string;
+  lemma: string | null;
+  status: "found" | "not_found";
+  looked_up_at: number;
+  chain?: string[];
+};
+
+export type ApiContext = {
+  id: string;
+  language: string;
+  lemma: string;
+  sentence: string;
+  created_at: number;
+};
+
+export type ApiPreferences = {
+  language: string;
+  languageLabel: string;
+  highlighting: boolean;
+  palette: PaletteId;
+};
+
+export function privateJson(body: unknown, status = 200): Response {
+  return NextResponse.json(body, {
+    status,
+    headers: { "Cache-Control": "private, no-store" },
+  });
+}
+
+export async function requireAccountAuth(
+  request: Request,
+  options?: { mutate?: boolean },
+): Promise<{ ok: true; userId: string } | { ok: false; response: Response }> {
+  if (options?.mutate && !mutationOriginAllowed(request)) {
+    return { ok: false, response: privateJson({ error: "Forbidden" }, 403) };
+  }
+  const userId = await getSessionUserId();
+  if (!userId) {
+    return { ok: false, response: privateJson({ error: "Unauthorized" }, 401) };
+  }
+  if (!(await allowAccountRequest(userId))) {
+    return {
+      ok: false,
+      response: privateJson(
+        { error: "Too many requests. Try again in a moment." },
+        429,
+      ),
+    };
+  }
+  return { ok: true, userId };
+}
+
+export async function readJsonObject(
+  request: Request,
+  maxBytes: number,
+): Promise<
+  | { ok: true; data: Record<string, unknown> }
+  | { ok: false; response: Response }
+> {
+  try {
+    const parsed = await readJsonLimited(request, maxBytes);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, response: privateJson({ error: "Invalid JSON" }, 400) };
+    }
+    return { ok: true, data: parsed as Record<string, unknown> };
+  } catch (error) {
+    if (error instanceof RequestBodyError) {
+      return {
+        ok: false,
+        response: privateJson({ error: error.message }, error.status),
+      };
+    }
+    return { ok: false, response: privateJson({ error: "Invalid JSON" }, 400) };
+  }
+}
+
+export function serializePreferences(
+  row: typeof preferences.$inferSelect | undefined,
+): ApiPreferences | null {
+  if (!row) return null;
+  return {
+    language: row.language,
+    languageLabel: row.languageLabel,
+    highlighting: row.highlighting,
+    palette: normalizePalette(row.palette),
+  };
+}
+
+export function serializeText(row: typeof texts.$inferSelect): ApiText {
+  return {
+    id: row.id,
+    title: row.title,
+    language: row.language,
+    languageLabel: row.languageLabel,
+    content: row.content,
+    created_at: row.createdAt.getTime(),
+    updated_at: row.updatedAt.getTime(),
+  };
+}
+
+export function serializeLookup(row: typeof lookups.$inferSelect): ApiLookup {
+  return {
+    id: row.id,
+    language: row.language,
+    edition: row.edition,
+    surface: row.surface,
+    sentence: row.sentence,
+    lemma: row.lemma,
+    status: row.status === "not_found" ? "not_found" : "found",
+    looked_up_at: row.lookedUpAt.getTime(),
+    ...(row.chain && row.chain.length > 0 ? { chain: row.chain } : {}),
+  };
+}
+
+export function serializeContext(row: typeof contexts.$inferSelect): ApiContext {
+  return {
+    id: row.id,
+    language: row.language,
+    lemma: row.lemma,
+    sentence: row.sentence,
+    created_at: row.createdAt.getTime(),
+  };
+}
+
+export function chunkArray<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}

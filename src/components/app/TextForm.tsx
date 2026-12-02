@@ -1,8 +1,8 @@
 "use client";
 
 import { MAX_TITLE_CHARS } from "@/lib/config";
-import { truncateTitle } from "@/lib/db/texts";
-import { textLimitLabel } from "@/lib/formatSyncLimit";
+import { truncateTitle } from "@/lib/db/titles";
+import { textLimitLabel } from "@/lib/textLimit";
 import { useId, useMemo, type FormEvent } from "react";
 import type { DraftModel } from "./useDraft";
 
@@ -106,8 +106,8 @@ export function TextForm({
         />
         <p className="field__hint" id="storage-hint">
           {!isSignedIn
-            ? `Stored only in this browser (max ${limitLabel}). Browsers may clear storage after a period without visits. Use Export to keep a backup, or sign in.`
-            : `Saved to your account (max ${limitLabel}).`}
+            ? `Stored only in this browser. Up to ${limitLabel}. Browsers may clear storage after a period without visits. Use Export to keep a backup, or sign in.`
+            : `Saved to your account. Up to ${limitLabel}.`}
         </p>
         {draft.formError ? (
           <p className="field__hint" id="text-content-error" role="alert">

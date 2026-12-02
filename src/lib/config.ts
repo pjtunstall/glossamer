@@ -24,9 +24,6 @@ export const MAX_TITLE_CHARS = 48;
  */
 export const MAX_TEXT_CHARS = 20_000;
 
-/** @deprecated Use {@link MAX_TEXT_CHARS}; kept as an alias for sync code. */
-export const SYNC_TEXT_CHARS = MAX_TEXT_CHARS;
-
 /** Maximum total size of saved texts per user, in megabytes. */
 export const MAX_TEXTS_MB = 20;
 
@@ -93,15 +90,15 @@ export const LOOKUP_STRIP_DIACRITICS_LANGS = ["ang", "la"] as const;
  */
 export const LOOKUP_ETH_TO_THORN_LANG = "ang";
 
-/** Maximum rows per request when saving history to the server. */
-export const SYNC_BATCH = 500;
+/** Maximum rows written in one database statement during import or merge. */
+export const WRITE_BATCH = 500;
 
 /**
- * Shared cap on `/api/sync` and `/api/account/import` for one user.
+ * Shared cap on signed-in account writes for one user.
  * A full library fits in the burst. The counters live in Redis.
  */
-export const SYNC_INBOUND_BURST = 100;
-export const SYNC_INBOUND_PER_MINUTE = 120;
+export const ACCOUNT_INBOUND_BURST = 100;
+export const ACCOUNT_INBOUND_PER_MINUTE = 120;
 
 /**
  * Per-isolate cap on `/api/define` and `/api/languages` for one client address.
@@ -111,29 +108,8 @@ export const SYNC_INBOUND_PER_MINUTE = 120;
 export const DEFINE_INBOUND_BURST = 30;
 export const DEFINE_INBOUND_PER_MINUTE = 60;
 
-/** Largest sync upload body this server will buffer. */
-export const SYNC_MAX_BODY_BYTES = 48 * 1024 * 1024;
-
-/**
- * Max tombstones kept per user. A further delete drops the lowest-`rev`
- * tombstone so the new id is still recorded, and advances
- * `account_sync.tombstone_floor_rev` so stale delta clients run a clean full
- * pull instead of keeping deleted rows locally.
- *
- * An evicted id can still be reinserted by a stale `base_rev = 0` push, which
- * we accept as a bounded trade-off:
- * - Unlikely in practice: passage edits update in place rather than writing
- *   tombstones, so crossing 30,000 deletions takes heavy long-term use, and
- *   resurrecting a random-UUID text or lookup also requires another device to
- *   have lost its create ACK and stayed unsynced across 30,000 later deletes
- *   (or, for deterministic context ids, an independent offline create of the
- *   same triple that stayed unsynced across 30,000 later deletes).
- * - Acceptable when it does happen: tombstones are strictly per-user, so this
- *   is not an authorization boundary; capping the table bounds storage;
- *   refusing deletes at the cap would trap users against the row/byte quotas;
- *   and rejecting old offline creates would risk silently dropping real work.
- */
-export const MAX_DELETIONS = 30_000;
+/** Largest account import or merge body this server will buffer. */
+export const ACCOUNT_MAX_BODY_BYTES = 48 * 1024 * 1024;
 
 /** Close-account is accepted only while the session is younger than this. */
 export const SESSION_FRESH_AGE_SECONDS = 600;
@@ -159,7 +135,7 @@ export const WIKTAPI_RATE_WAIT_MS = 5_000;
 
 /**
  * Largest Wiktapi response body this server will buffer. A larger body is
- * refused before it is parsed. Sync downloads are not subject to this cap.
+ * refused before it is parsed.
  */
 export const WIKTAPI_MAX_BODY_BYTES = 8 * 1024 * 1024;
 
@@ -170,18 +146,15 @@ export const WIKTAPI_MAX_BODY_BYTES = 8 * 1024 * 1024;
 export const LOOKUP_FETCH_TIMEOUT_MS = 20_000;
 
 /**
- * One attempt for a sync download page, a sync upload, an account import,
- * or an account-data deletion. The request aborts when this elapses.
- * A background sync may repeat a timed-out or unreachable pull or push once.
- * Import, account-data deletion, and sign-out do not.
+ * One attempt for an account API request. The request aborts when this elapses.
  */
-export const SYNC_FETCH_TIMEOUT_MS = 30_000;
+export const API_FETCH_TIMEOUT_MS = 30_000;
 
 /**
- * Pause before that one background retry. Skipped when the browser is offline.
- * HTTP 429 is not retried.
+ * Short pause before retrying a transient account API failure (network error,
+ * timeout, or 5xx) once while online. 4xx/429 and offline states skip retry.
  */
-export const SYNC_RETRY_DELAY_MS = 3_000;
+export const API_RETRY_DELAY_MS = 1_500;
 
 /** Bump when the trimmed definition shape changes (forces refetch). */
 export const DEFINITION_SCHEMA_VERSION = 1;

@@ -1,0 +1,293 @@
+import type { AccountImportResponse } from "@/app/api/account/import/route";
+import type { AccountMergeResponse } from "@/app/api/account/merge/route";
+import { apiFetchJson, type ApiFetchOptions } from "./apiFetch";
+import { cacheBootPreferences } from "./guestPreferences";
+import type {
+  BootstrapResult,
+  CreateTextInput,
+  ImportLibraryOutput,
+  LibraryStore,
+  PromoteLookupOutput,
+  RecordLookupInput,
+  RecordLookupOutput,
+  UpdateTextInput,
+} from "./LibraryStore";
+import type {
+  ExportPayload,
+  GuestSnapshot,
+  LookupItem,
+  StoreResult,
+  TextItem,
+  UserPreferences,
+} from "./types";
+
+export type AccountStoreOptions = Pick<
+  ApiFetchOptions,
+  "fetchImpl" | "isOnline" | "sleep" | "timeoutMs" | "retryDelayMs"
+> & {
+  storage?: Storage | null;
+};
+
+/**
+ * Signed-in `LibraryStore` talking directly to Neon-backed API routes.
+ * Transient network/timeout/5xx failures are retried once automatically while
+ * online; client-generated UUIDs keep `POST /api/texts` and `POST /api/lookups`
+ * idempotent across retries.
+ */
+export function createAccountStore(
+  userId: string,
+  options: AccountStoreOptions = {},
+): LibraryStore {
+  const netOpts: ApiFetchOptions = {
+    fetchImpl: options.fetchImpl,
+    isOnline: options.isOnline,
+    sleep: options.sleep,
+    timeoutMs: options.timeoutMs,
+    retryDelayMs: options.retryDelayMs,
+  };
+  const storage = options.storage;
+
+  return {
+    kind: "account",
+    userId,
+
+    async bootstrap(): Promise<StoreResult<BootstrapResult>> {
+      const res = await apiFetchJson<BootstrapResult>("/api/bootstrap", {
+        ...netOpts,
+        method: "GET",
+      });
+      if (res.ok && res.value.preferences) {
+        cacheBootPreferences(res.value.preferences, storage);
+      }
+      return res;
+    },
+
+    async listTexts(): Promise<StoreResult<TextItem[]>> {
+      const res = await apiFetchJson<{ texts: TextItem[] }>("/api/texts", {
+        ...netOpts,
+        method: "GET",
+      });
+      return res.ok ? { ok: true, value: res.value.texts } : res;
+    },
+
+    async createText(input: CreateTextInput): Promise<StoreResult<TextItem>> {
+      // Mint the UUID once before retrying so retries are idempotent on the server.
+      const id = input.id ?? crypto.randomUUID();
+      const res = await apiFetchJson<{ text: TextItem }>("/api/texts", {
+        ...netOpts,
+        method: "POST",
+        body: {
+          id,
+          title: input.title,
+          language: input.language,
+          languageLabel: input.languageLabel,
+          content: input.content,
+        },
+      });
+      return res.ok ? { ok: true, value: res.value.text } : res;
+    },
+
+    async updateText(
+      id: string,
+      patch: UpdateTextInput,
+    ): Promise<StoreResult<TextItem>> {
+      const res = await apiFetchJson<{ text: TextItem }>(
+        `/api/texts/${encodeURIComponent(id)}`,
+        {
+          ...netOpts,
+          method: "PATCH",
+          body: patch,
+        },
+      );
+      return res.ok ? { ok: true, value: res.value.text } : res;
+    },
+
+    async deleteText(id: string): Promise<StoreResult<void>> {
+      const res = await apiFetchJson<{ ok: true }>(
+        `/api/texts/${encodeURIComponent(id)}`,
+        {
+          ...netOpts,
+          method: "DELETE",
+        },
+      );
+      return res.ok ? { ok: true, value: undefined } : res;
+    },
+
+    async listLookups(language: string): Promise<StoreResult<LookupItem[]>> {
+      const res = await apiFetchJson<{ lookups: LookupItem[] }>(
+        `/api/lookups?lang=${encodeURIComponent(language)}`,
+        {
+          ...netOpts,
+          method: "GET",
+        },
+      );
+      return res.ok ? { ok: true, value: res.value.lookups } : res;
+    },
+
+    async recordLookup(
+      input: RecordLookupInput,
+    ): Promise<StoreResult<RecordLookupOutput>> {
+      const id = input.id ?? crypto.randomUUID();
+      return apiFetchJson<RecordLookupOutput>("/api/lookups", {
+        ...netOpts,
+        method: "POST",
+        body: {
+          id,
+          language: input.language,
+          surface: input.surface,
+          sentence: input.sentence,
+          lemma: input.lemma,
+          status: input.status,
+          ...(input.chain && input.chain.length > 0
+            ? { chain: input.chain }
+            : {}),
+        },
+      });
+    },
+
+    async promoteLookup(
+      id: string,
+      next: { lemma: string | null; chain: string[] },
+    ): Promise<StoreResult<PromoteLookupOutput>> {
+      return apiFetchJson<PromoteLookupOutput>(
+        `/api/lookups/${encodeURIComponent(id)}`,
+        {
+          ...netOpts,
+          method: "PATCH",
+          body: next,
+        },
+      );
+    },
+
+    async deleteLookup(id: string): Promise<StoreResult<void>> {
+      const res = await apiFetchJson<{ ok: true }>(
+        `/api/lookups/${encodeURIComponent(id)}`,
+        {
+          ...netOpts,
+          method: "DELETE",
+        },
+      );
+      return res.ok ? { ok: true, value: undefined } : res;
+    },
+
+    async listContexts(
+      language: string,
+      lemma: string,
+    ): Promise<StoreResult<string[]>> {
+      const res = await apiFetchJson<{ contexts: string[] }>(
+        `/api/contexts?lang=${encodeURIComponent(language)}&lemma=${encodeURIComponent(lemma)}`,
+        {
+          ...netOpts,
+          method: "GET",
+        },
+      );
+      return res.ok ? { ok: true, value: res.value.contexts } : res;
+    },
+
+    async savePreferences(
+      patch: Partial<UserPreferences>,
+    ): Promise<StoreResult<UserPreferences>> {
+      const res = await apiFetchJson<{ preferences: UserPreferences }>(
+        "/api/preferences",
+        {
+          ...netOpts,
+          method: "PUT",
+          body: patch,
+        },
+      );
+      if (res.ok && res.value.preferences) {
+        cacheBootPreferences(res.value.preferences, storage);
+      }
+      return res.ok ? { ok: true, value: res.value.preferences } : res;
+    },
+
+    async exportData(): Promise<StoreResult<ExportPayload>> {
+      return apiFetchJson<ExportPayload>("/api/account/export", {
+        ...netOpts,
+        method: "GET",
+      });
+    },
+
+    async importData(raw: unknown): Promise<StoreResult<ImportLibraryOutput>> {
+      const res = await apiFetchJson<AccountImportResponse>(
+        "/api/account/import",
+        {
+          ...netOpts,
+          method: "POST",
+          body: raw,
+          retry: false,
+        },
+      );
+      if (!res.ok) return res;
+      if (!res.value.ok) {
+        return {
+          ok: false,
+          error: { code: "db_constraint", message: res.value.error },
+        };
+      }
+      if (res.value.preferences) {
+        cacheBootPreferences(res.value.preferences, storage);
+      }
+      return {
+        ok: true,
+        value: {
+          counts: res.value.counts,
+          preferences: res.value.preferences,
+          skipped: res.value.skipped,
+        },
+      };
+    },
+  };
+}
+
+/** Merge local guest IndexedDB data into the signed-in account. */
+export async function mergeGuestIntoAccount(
+  snapshot: GuestSnapshot,
+  options: AccountStoreOptions = {},
+): Promise<
+  StoreResult<{
+    counts: { texts: number; lookups: number; contexts: number };
+    reassigned: { texts: number; lookups: number };
+  }>
+> {
+  const res = await apiFetchJson<AccountMergeResponse>("/api/account/merge", {
+    fetchImpl: options.fetchImpl,
+    isOnline: options.isOnline,
+    sleep: options.sleep,
+    timeoutMs: options.timeoutMs,
+    retryDelayMs: options.retryDelayMs,
+    method: "POST",
+    body: snapshot,
+    retry: true,
+  });
+  if (!res.ok) return res;
+  if (!res.value.ok) {
+    return {
+      ok: false,
+      error: { code: "db_constraint", message: res.value.error },
+    };
+  }
+  return {
+    ok: true,
+    value: {
+      counts: res.value.counts,
+      reassigned: res.value.reassigned,
+    },
+  };
+}
+
+/** Wipe all app data on the server for the signed-in user (requires fresh session). */
+export async function deleteAllAccountData(
+  options: AccountStoreOptions = {},
+): Promise<StoreResult<void>> {
+  const res = await apiFetchJson<{ ok: true }>("/api/account/data", {
+    fetchImpl: options.fetchImpl,
+    isOnline: options.isOnline,
+    sleep: options.sleep,
+    timeoutMs: options.timeoutMs,
+    retryDelayMs: options.retryDelayMs,
+    method: "DELETE",
+    retry: false,
+  });
+  return res.ok ? { ok: true, value: undefined } : res;
+}

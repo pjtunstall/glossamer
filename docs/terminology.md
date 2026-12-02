@@ -75,11 +75,11 @@ Targets are gathered across every entry on the response. A page that has one for
 
 ### Overview
 
-“Page” is used for several different things in this app, and the sync docs pair it with “batch” in a way that is easy to misread.
+“Page” is used for three different things in this app (the retired `/api/sync` pagination slices were removed when moving to direct server CRUD).
 
-A reader page is a chunk of a saved passage, about `PAGE_SIZE` code points, with previous and next controls. The site itself is a web page. A Wiktionary lookup opens a dictionary page: one response title and its entries. Sync then reuses “page” for one `GET /api/sync` response: up to 500 rows of each kind, with cursors, until `page.<kind>.done` is true. OpenAPI says “One page per pull; one batch per push.” A batch is one `POST /api/sync` body of pending changes, also capped at 500 items per array. Both caps are the same number, `SYNC_BATCH`, so the shared constant does not mark the different jobs.
+A reader page is a chunk of a saved passage, about `PAGE_SIZE` code points, with previous and next controls. The site itself is a web page. A Wiktionary lookup opens a dictionary page: one response title and its entries.
 
-The glossary already needs “page” for the reader and for Wiktionary. Sync needs two names that cannot be mistaken for either. The suggestions below are a starting point. This file does not rename the glossary, OpenAPI, or the code.
+The suggestions below are a starting point for disambiguating those three roles. This file does not rename the glossary, OpenAPI, or the code.
 
 ### Concepts
 
@@ -91,8 +91,5 @@ The glossary already needs “page” for the reader and for Wiktionary. Sync ne
 | The HTML document this origin serves | page (home page, this page, error page) | document |
 | One Wiktapi response: a title and its entries | page; sometimes `entry` for the whole response | word response |
 | The title of that response | page title | response title |
-| One `GET /api/sync` response: a cursor slice of account rows | page (`page.<kind>.done`, pull page) | pull slice |
-| One `POST /api/sync` body of pending changes | batch | push batch |
-| The shared cap of 500 rows on a pull slice or a push batch | `SYNC_BATCH` | keep one constant, or split into `SYNC_PULL_LIMIT` and `SYNC_PUSH_LIMIT` if the caps ever differ |
+| The shared cap of 500 rows per SQL insert statement during import or merge | `WRITE_BATCH` | `WRITE_BATCH` |
 | Define results kept only for the current load of the app | session cache (“this page load”) | session cache (drop “page load”) |
-| A stored record that an id was deleted, so an omitted pull-slice row is not treated as gone | tombstone | tombstone (clear enough; keep) |

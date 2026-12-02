@@ -16,9 +16,7 @@ type TextEditDraft = {
 
 /**
  * How a save of an open text should be stored.
- * Unchanged drafts do nothing; any edit (title, language, or content) updates
- * the existing row in place and marks it dirty (`synced_at: ""`) while keeping
- * its `base_rev`.
+ * Unchanged drafts do nothing. Any edit updates the existing row in place.
  */
 export function textEditKind(
   original: TextEditSnapshot,

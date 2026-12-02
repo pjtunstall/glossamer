@@ -1,9 +1,13 @@
-import type { DbScope } from "@/lib/db/scope";
-import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
-import { finishChain, linkOpenFailure, lookupFailureResult, stepChain } from "./chain";
-import { collectLemmas } from "./lemmas";
-import { DefineError, fetchDefine, type FetchDefineOptions } from "./fetchDefine";
 import { normaliseHeadwords } from "@/lib/text/words";
+import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
+import {
+  finishChain,
+  linkOpenFailure,
+  lookupFailureResult,
+  stepChain,
+} from "./chain";
+import { DefineError, fetchDefine, type FetchDefineOptions } from "./fetchDefine";
+import { collectLemmas } from "./lemmas";
 
 export type LookupStatus = "found" | "not_found" | "error";
 
@@ -27,13 +31,12 @@ export type LookupResult = {
 };
 
 async function fetchFirstHit(
-  scope: DbScope,
   surface: string,
   lang: string,
   options?: FetchDefineOptions,
 ): Promise<TrimmedWordResponse | null> {
   for (const headword of normaliseHeadwords(surface, lang)) {
-    const response = await fetchDefine(scope, headword, lang, options);
+    const response = await fetchDefine(headword, lang, options);
     // Keep Wiktapi's page title as `word` (history/context key). Entry
     // display prefers each sense's canonical form in DefinitionPanel.
     if (response.entries.length > 0) return response;
@@ -46,13 +49,12 @@ async function fetchFirstHit(
  * chain up to FORM_OF_MAX_DEPTH, leave multiple lemmas as pending links.
  */
 export async function runLookup(
-  scope: DbScope,
   surface: string,
   lang: string,
   options?: FetchDefineOptions,
 ): Promise<LookupResult> {
   try {
-    const first = await fetchFirstHit(scope, surface, lang, options);
+    const first = await fetchFirstHit(surface, lang, options);
     if (!first) {
       return {
         surface,
@@ -89,7 +91,7 @@ export async function runLookup(
       }
 
       const nextWord = lemmas[0]!;
-      const next = await fetchFirstHit(scope, nextWord, lang, options);
+      const next = await fetchFirstHit(nextWord, lang, options);
       if (!next) {
         pendingLemmas = [nextWord];
         lemma = null;
@@ -136,18 +138,14 @@ export async function runLookup(
 
 /** Open one pending lemma link and append it to the current lookup. */
 export async function openLemmaLink(
-  scope: DbScope,
   current: LookupResult,
   lemmaWord: string,
   lang: string,
 ): Promise<LookupResult> {
   try {
-    const response = await fetchFirstHit(scope, lemmaWord, lang);
+    const response = await fetchFirstHit(lemmaWord, lang);
     if (!response) {
-      return linkOpenFailure(
-        current,
-        `No entry found for “${lemmaWord}”.`,
-      );
+      return linkOpenFailure(current, `No entry found for “${lemmaWord}”.`);
     }
 
     const opened = [...current.opened, response];

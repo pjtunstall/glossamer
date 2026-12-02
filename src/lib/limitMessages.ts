@@ -1,5 +1,5 @@
 import { MAX_CONTEXTS, MAX_LOOKUPS, MAX_TEXTS_MB } from "@/lib/config";
-import { textLimitLabel } from "@/lib/formatSyncLimit";
+import { textLimitLabel } from "@/lib/textLimit";
 
 /** Machine-readable limit failure codes (API + local storage). */
 export type LimitCode =

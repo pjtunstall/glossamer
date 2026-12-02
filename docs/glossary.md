@@ -1,14 +1,16 @@
 # Glossary
 
-Terms in the [lessons](lessons.md) and the [description](description.md), in the sense this app uses.
+Terms in the [description](description.md) and historical [lessons](lessons.md), in the sense this app uses.
+
+*(Note: Several entries marked "Archived offline-sync" refer to the multi-device offline sync protocol preserved on git tag `archive/offline-sync-v1` and discussed in [lessons.md](lessons.md).)*
 
 ### Account epoch
 
-A per-user generation counter (`account_epoch` in `account_sync`) bumped on the server whenever Clear Account Data or a signed-in Import replaces the account. When another browser sees a newer `accountEpoch` during a [pull](#pull), it drops its previously synced clean rows, resets its revision cursor to `0`, and downloads the new generation while keeping any unsynced local edits.
+*(Archived offline-sync.)* A per-user generation counter (`account_epoch` in `account_sync`) bumped on the server whenever Clear Account Data or a signed-in Import replaced the account in the retired sync engine.
 
 ### Advisory lock
 
-A Postgres lock taken under a number the application chooses, held until the transaction ends. A second insert or update for the same user cannot pass the quota check while the first transaction holds the lock.
+A Postgres lock taken under a number the application chooses, held until the transaction ends. A second insert or update for the same user cannot pass the quota or row-cap check while the first transaction holds the lock.
 
 ### Alt-of
 
@@ -24,7 +26,7 @@ The response header that tells browsers and shared caches whether to store the b
 
 ### Cascade
 
-Postgres deletes rows that point at a row just deleted. Deleting the auth user removes that user’s sessions, OAuth account row, `account_sync` row, preferences, texts, lookups, contexts, and tombstones. Clear data deletes the app rows in one transaction, increments [account epoch](#account-epoch), and leaves the user, the sessions, and the OAuth account row in place.
+Postgres deletes rows that point at a row just deleted. Deleting the auth user removes that user’s sessions, OAuth account row, preferences, texts, lookups, and contexts. Clear data deletes the app rows (`texts`, `lookups`, `contexts`, `preferences`) in one transaction and leaves the user, the sessions, and the OAuth account row in place.
 
 ### Clickjacking
 
@@ -36,7 +38,7 @@ One Unicode character, matching `char_length` in Postgres. A letter is one. Many
 
 ### Context sentence
 
-The sentence around a clicked word, stored once per `(language, lemma, sentence)` under a deterministic SHA-256 id (`ctx_<base64url>`). Deleting the last history row that used it removes the row and writes a tombstone; looking up a word in that sentence again clears the tombstone and restores the context. Deleting a text does not remove its contexts.
+The sentence around a clicked word, stored once per `(language, lemma, sentence)` under a deterministic NFC SHA-256 id (`ctx_<base64url>`). Deleting the last history row that used it removes the context row in the same transaction. Deleting a text does not remove its contexts.
 
 ### CSP
 
@@ -44,7 +46,7 @@ Content-Security-Policy. A response header telling the browser what it may load 
 
 ### CSRF
 
-A change made to the account by a request from another site, using this browser’s session cookie. This app does not send its own CSRF token. The cookie’s [SameSite](#samesite) value of `Lax`, and the [Origin](#origin) check on account routes, are what stop that request.
+A change made to the account by a request from another site, using this browser’s session cookie. This app does not send its own CSRF token. The cookie’s [SameSite](#samesite) value of `Lax`, and the [Origin](#origin) check on state-changing account routes, are what stop that request.
 
 ### Dexie
 
@@ -52,11 +54,11 @@ The library the browser code uses to open [IndexedDB](#indexeddb).
 
 ### Diacritic
 
-A mark attached to a letter, such as an accent or a macron. Unicode calls the decomposed form a combining mark. Latin and Old English lookups also try the [headword](#headword) with these marks removed. Language Any does not, so a word Wiktionary stores without the mark can miss.
+A mark attached to a letter, such as an accent or a macron. Unicode calls the decomposed form a combining mark. Latin and Old English lookups request the [headword](#headword) with these marks removed. Language Any tries the marked spelling first, then without marks.
 
 ### Dirty
 
-A local preference or row (`synced_at === ""`) edited since the server last accepted it. A [pull](#pull) leaves dirty local rows and preferences alone so an older download cannot overwrite an unpushed edit; the subsequent [push](#push) reconciles them using `base_rev`.
+*(Archived offline-sync.)* A local preference or row (`synced_at === ""`) edited since the server last accepted it in the retired sync engine.
 
 ### Drizzle
 
@@ -64,11 +66,11 @@ The library that builds this app’s SQL. Values from the request are parameters
 
 ### Effect
 
-A function React runs after the browser has painted the update. The right place for a subscription such as “the browser came online.” Late for anything the frame just painted had to already show. See [paint](#paint) and [useLayoutEffect](#uselayouteffect).
+A function React runs after the browser has painted the update. The right place for a subscription such as window focus or `BroadcastChannel`. Late for anything the frame just painted had to already show. See [paint](#paint) and [useLayoutEffect](#uselayouteffect).
 
 ### Epoch
 
-A client-side counter bumped when the signed-in user changes, or when sign-out, cancel, clear, or close account starts. In-flight client work that captured an older epoch stops before applying its download or sending a further upload. Distinct from the server-stored [account epoch](#account-epoch).
+*(Archived offline-sync.)* A client-side counter bumped when the signed-in user changed in the retired sync engine.
 
 ### Form-of
 
@@ -76,7 +78,7 @@ A Wiktionary link from an inflected word to the entry it belongs to, such as fro
 
 ### Fresh session
 
-A sign-in younger than ten minutes. Close account and clear data both require one. When the window has passed, the app starts an OAuth confirm and finishes the action after a fresh session returns.
+A sign-in younger than ten minutes (`SESSION_FRESH_AGE_SECONDS`). Close account and clear account data both require one. When the window has passed, the app starts an OAuth confirm and finishes the action after a fresh session returns.
 
 ### Headword
 
@@ -88,11 +90,11 @@ HTTP Strict-Transport-Security. A response header that tells the browser to keep
 
 ### IndexedDB
 
-The database in the browser. Guest rows live in one database, and each account’s rows live in another. The app talks to it through [Dexie](#dexie).
+The database in the browser, accessed through [Dexie](#dexie). Glossamer opens two local databases: `glossamer-guest` (holding guest texts, lookups, and contexts when signed out) and `glossamer-definitions` (the shared 100 MB [LRU](#lru) cache of public Wiktionary definitions used by both guest and signed-in sessions). Signed-in personal data is stored directly on the server rather than mirrored in IndexedDB.
 
 ### IPA
 
-The International Phonetic Alphabet. Pronunciations in a definition are shown in it, cached in [IndexedDB](#indexeddb), and not written to Postgres.
+The International Phonetic Alphabet. Pronunciations in a definition are shown in it, cached locally in `glossamer-definitions`, and not written to Postgres.
 
 ### Isolate
 
@@ -106,21 +108,25 @@ The project that extracts Wiktionary into structured data. [Wiktapi](https://api
 
 The dictionary page a lookup settled on. The word the user clicked may be an inflected form of that page.
 
+### LibraryStore
+
+The client storage interface (`src/lib/store/LibraryStore.ts`) with two implementations: `GuestStore` (backed by `glossamer-guest` IndexedDB and `localStorage`) when signed out, and `AccountStore` (talking directly to the server’s CRUD and account routes) when signed in.
+
 ### localStorage
 
-One small store for the whole origin. The active preference record is `glossamer.preferences`. The guest and each account have their own saved record, and a dirty edit belongs to the owner who made it.
+One small store for the whole origin. `glossamer.preferences.guest` stores guest preferences (`language`, `languageLabel`, `highlighting`, `palette`), while `glossamer.preferences` caches the active palette so the boot script can apply the theme before hydration without a flash.
 
 ### LRU
 
-Least recently used. Past the cap on the local definition cache, the entries touched longest ago are dropped. Texts, lookups, and contexts are not dropped to make room.
+Least recently used. Past the 100 MB cap on `glossamer-definitions`, the cached definitions touched longest ago are dropped. Texts, lookups, and contexts are never evicted to make room.
 
 ### Neon
 
-The hosted Postgres where account rows live. [Sync](#sync) and [Better Auth](#better-auth) write it from the server. The browser never opens the connection.
+The hosted Postgres where signed-in account rows and Better Auth tables live. Route handlers write it from the server; the browser never opens the connection.
 
 ### NFC
 
-Unicode Normalization Form C. A character is stored composed, so `é` is one [code point](#code-point) rather than `e` plus a [diacritic](#diacritic). [Headword](#headword) candidates start from the clicked word in this form.
+Unicode Normalization Form C. A character is stored composed, so `é` is one [code point](#code-point) rather than `e` plus a [diacritic](#diacritic). [Headword](#headword) candidates and deterministic [context sentence](#context-sentence) ids normalize strings to NFC.
 
 ### Nonce
 
@@ -136,7 +142,7 @@ Sign-in by sending the browser to GitHub or Google and accepting the identity th
 
 ### Origin
 
-The scheme, host, and port a request claims to come from, such as `https://example.com`. Account changes reject an Origin header that is present and is neither this request’s own URL nor the configured auth URL. A request with no Origin header is allowed.
+The scheme, host, and port a request claims to come from, such as `https://example.com`. State-changing account routes reject an Origin header that is present and is neither this request’s own URL nor `BETTER_AUTH_URL`. A request with no Origin header is allowed.
 
 ### Paint
 
@@ -144,15 +150,15 @@ The moment the browser shows a frame. An update made in an [effect](#effect) app
 
 ### Parked row
 
-A local row the server refused for a non-limit validation or constraint error. Later [push batches](#push-batch) skip it until the user deletes it or asks to try again. Sign-out will not discard it on the way out.
+*(Archived offline-sync.)* A local row the server refused during background sync in the retired sync engine.
 
 ### Pool
 
-The handful of database connections one server process is allowed to hold. App traffic uses [Neon](#neon)’s pooled connection string through a `pg` pool in that process. A public route that takes one and keeps it leaves sync and account routes waiting.
+The handful of database connections one server process is allowed to hold. App traffic uses [Neon](#neon)’s pooled connection string through a `pg` pool in that process.
 
 ### Popover
 
-An HTML element the browser itself shows, places against a trigger, and dismisses. The text list uses one, so the first frame is already next to the button that opened it.
+An HTML element the browser itself shows, places against a trigger, and dismisses. The text list and header menu use popovers, so the first frame is already next to the button that opened it.
 
 ### Prerender
 
@@ -160,23 +166,23 @@ HTML built before the request that will receive it. This home page is not preren
 
 ### Pull
 
-The download half of [sync](#sync). `GET /api/sync?since=<rev>` returns [pull slices](#pull-slice) of rows and tombstones whose [revision](#revision) is newer than the client’s `last_pulled_rev` cursor.
+*(Archived offline-sync.)* A delta download slice (`GET /api/sync`) from the retired multi-device offline sync engine.
 
 ### Pull slice
 
-One response from `GET /api/sync?since=<rev>`, carrying up to ~500 of the lowest-[revision](#revision) changes across texts, lookups, contexts, and tombstones, plus `cursor` and `done`.
+*(Archived offline-sync.)* One cursor-bounded `GET /api/sync` response in the retired offline sync engine.
 
 ### Push
 
-The upload half of [sync](#sync). `POST /api/sync` sends [push batches](#push-batch) of dirty texts, lookups, contexts, tombstones, and preferences.
+*(Archived offline-sync.)* Uploading locally dirty rows (`POST /api/sync`) in the retired offline sync engine.
 
 ### Push batch
 
-One `POST /api/sync` payload, capped at 500 items per kind (and ~2 MiB of text bodies per round so multi-passage uploads stay nimble).
+*(Archived offline-sync.)* One `POST /api/sync` upload payload in the retired offline sync engine.
 
 ### Revision
 
-A per-user monotonic integer (`rev`) assigned while holding `FOR UPDATE` on `account_sync`. Every insert, in-place update, auto-fork, and tombstone advances `last_rev` contiguously, allowing clients to pull deltas since `last_pulled_rev` and detect concurrent edits via `base_rev`.
+*(Archived offline-sync.)* A per-user monotonic `rev` counter from the retired multi-device offline sync engine.
 
 ### Root locale
 
@@ -184,7 +190,7 @@ The locale `und`, for undetermined language. Case folding for Any uses it, rathe
 
 ### SameSite
 
-A cookie attribute that decides when the browser attaches the cookie to a request from another site. `Lax` withholds the session cookie on a cross-site form post. `None` would send it, which is why those routes also check [Origin](#origin).
+A cookie attribute that decides when the browser attaches the cookie to a request from another site. `Lax` withholds the session cookie on a cross-site form post. `None` would send it, which is why state-changing routes also check [Origin](#origin).
 
 ### Segmenter
 
@@ -192,7 +198,7 @@ A cookie attribute that decides when the browser attaches the cookie to a reques
 
 ### Session cache
 
-Define results kept for this page load. Separate from the IndexedDB copy of definitions, and separate from any HTTP cache. Misses are left out of it.
+Define results kept in memory for this page load. Separate from the `glossamer-definitions` IndexedDB cache, and separate from any HTTP cache. Misses are left out of it.
 
 ### SSR
 
@@ -212,7 +218,7 @@ Two [UTF-16](#utf-16) units that are one [code point](#code-point). Many emoji a
 
 ### Sync
 
-Keeping texts, lookup history, context sentences, preferences, and tombstones aligned between this browser and the account using per-user [revisions](#revision) and [account epochs](#account-epoch). See [pull](#pull) and [push](#push).
+*(Archived offline-sync.)* The retired local-first protocol (`archive/offline-sync-v1`) that mirrored account rows in per-user IndexedDB databases using revisions and tombstones. Replaced by direct server CRUD via [LibraryStore](#librarystore).
 
 ### Token bucket
 
@@ -220,7 +226,7 @@ A limiter with a small stock of permits that refills over time, plus a burst for
 
 ### Tombstone
 
-A row recording that an id was deleted at a given [revision](#revision). Other devices pulling that revision remove their local copy, and stale creates for that id are suppressed. Context sentences whose deterministic id is looked up again at or after `deleted_at` clear the tombstone and re-insert cleanly.
+*(Archived offline-sync.)* A deletion record in the retired sync engine. Under direct server CRUD, deletions remove rows directly in Postgres (or in `glossamer-guest` when signed out).
 
 ### upgrade-insecure-requests
 

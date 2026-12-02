@@ -1,23 +1,29 @@
 "use client";
 
 import { BrandMark } from "@/components/BrandMark";
-import type { GuestDataCounts } from "@/lib/db/mergeGuest";
 import { useEffect, useId, useRef } from "react";
+
+export type GuestDataCounts = {
+  texts: number;
+  lookups: number;
+  contexts: number;
+};
 
 type SignInSyncDialogProps = {
   open: boolean;
   guestCounts: GuestDataCounts;
-  /** Merge guest IndexedDB into the account, then sync. */
+  /** Merge guest IndexedDB into the account. */
   onBring: () => void;
-  /** Discard guest data and sync the account as-is. */
+  /** Discard guest data and use the account as-is. */
   onDiscard: () => void;
   /** Esc / backdrop: cancel sign-in; leave guest data untouched. */
   onCancel: () => void;
 };
 
 /**
- * On sign-in when this browser still has guest data: bring it into the
- * account or discard it. Esc cancels sign-in and keeps the guest data.
+ * First sign-in only, when this browser still has guest data: bring it into
+ * the new account or discard it. Esc cancels sign-in and keeps the guest data.
+ * Signing in to an account that already exists does not open this dialog.
  */
 export function SignInSyncDialog({
   open,

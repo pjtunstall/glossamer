@@ -1,8 +1,10 @@
 import { LOOKUP_FETCH_TIMEOUT_MS } from "@/lib/config";
-import { getDefinition, putDefinition } from "@/lib/db/definitions";
-import { scopeWritable, type DbScope } from "@/lib/db/scope";
-import { fetchWithDeadline, isTimeoutError } from "@/lib/net/fetchWithDeadline";
+import {
+  getCachedDefinition,
+  putCachedDefinition,
+} from "@/lib/db/definitionsDb";
 import { readSessionCache, storeDefineInSession } from "@/lib/lookup/chain";
+import { fetchWithDeadline, isTimeoutError } from "@/lib/net/fetchWithDeadline";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 
 export class DefineError extends Error {
@@ -31,7 +33,6 @@ export function clearDefineCache(): void {
 }
 
 export async function fetchDefine(
-  scope: DbScope,
   word: string,
   lang: string,
   options?: FetchDefineOptions,
@@ -43,9 +44,11 @@ export async function fetchDefine(
   }
 
   try {
-    const stored = await getDefinition(scope.db, lang, word);
+    const stored = await getCachedDefinition(lang, word);
     if (stored) {
-      if (storeDefineInSession(stored.entries.length)) sessionCache.set(key, stored);
+      if (storeDefineInSession(stored.entries.length)) {
+        sessionCache.set(key, stored);
+      }
       return stored;
     }
   } catch {
@@ -88,9 +91,9 @@ export async function fetchDefine(
   const data = (await response.json()) as TrimmedWordResponse;
   if (storeDefineInSession(data.entries.length)) sessionCache.set(key, data);
 
-  if (data.entries.length > 0 && scopeWritable(scope)) {
+  if (data.entries.length > 0) {
     try {
-      await putDefinition(scope.db, lang, data, word);
+      await putCachedDefinition(lang, data, word);
     } catch {
       // Cache write failed — still return the network result.
     }

@@ -1,6 +1,6 @@
 # Lessons
 
-Drawn from the reviews under `docs/reviews`: correctness, security, React, style, and the later independent pass by Fable.
+Drawn from the earlier reviews (`archive/offline-sync-v1`): correctness, security, React, style, and the later independent pass by Fable. *(Note: "The sync protocol" section below documents lessons learned while building the offline-first multi-device sync engine, which has since been archived on tag `archive/offline-sync-v1` in favor of direct server CRUD; see [description.md](description.md).)*
 
 ## Contents
 
@@ -540,4 +540,4 @@ The issues list still reads as open work. If a later pass starts from that list 
 
 #### Lesson
 
-Write the decision and the reason in [Left on purpose](reviews.md#left-on-purpose). Under the issue, leave a note that states the decision and links there. A note that exists only in the plan that produced it is the note that gets missed.
+Write the decision and the reason in a shared "Left on purpose" or outstanding-issues section ([outstanding-issues.md](outstanding-issues.md)). Under the issue, leave a note that states the decision and links there. A note that exists only in the plan that produced it is the note that gets missed.

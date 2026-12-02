@@ -1,26 +1,17 @@
 "use client";
 
-import { addContextIfNew, listContextsForLemma } from "@/lib/db/contexts";
-import {
-  addLookup,
-  deleteLookup,
-  listLookupsForLanguage,
-  promoteNotFoundLookup,
-} from "@/lib/db/lookups";
-import { captureScope, scopeWritable, type DbScope } from "@/lib/db/scope";
-import type { LookupRow } from "@/lib/db/types";
-import { requestPersistentStorage } from "@/lib/storagePersist";
-import { syncAcceptsNewWork } from "@/lib/sync/epoch";
-import { contextSentenceForOffset } from "@/lib/text/contextSentence";
-import type { Page } from "@/lib/text/paginate";
+import { announceLibraryChange } from "@/lib/db/tabSignal";
+import { reopenHistoryLookup } from "@/lib/lookup/reopenHistory";
 import {
   openLemmaLink,
   runLookup,
   type LookupResult,
 } from "@/lib/lookup/runLookup";
-import { reopenHistoryLookup } from "@/lib/lookup/reopenHistory";
-import { getActiveUserId } from "@/lib/db/schema";
-import type { TextRow } from "@/lib/db/types";
+import { requestPersistentStorage } from "@/lib/storagePersist";
+import type { LibraryStore } from "@/lib/store/LibraryStore";
+import type { LookupItem, TextItem } from "@/lib/store/types";
+import { contextSentenceForOffset } from "@/lib/text/contextSentence";
+import type { Page } from "@/lib/text/paginate";
 import {
   useEffect,
   useLayoutEffect,
@@ -32,30 +23,30 @@ import {
 } from "react";
 
 type LookupRequest = {
-  scope: DbScope;
+  store: LibraryStore;
   textId: string;
   requestId: number;
 };
 
 type UseLookupOptions = {
-  activeText: TextRow | null;
+  store: LibraryStore;
+  storeRef: RefObject<LibraryStore>;
+  activeText: TextItem | null;
   activeId: string | null;
   activeIdRef: RefObject<string | null>;
   currentPage: Page | null;
-  performSync: (quiet?: boolean) => Promise<void>;
-  releaseParkedNote: (db: DbScope["db"]) => Promise<void>;
   setStorageNote: (message: string | null) => void;
   setDefsOpen: Dispatch<SetStateAction<boolean>>;
   setShowWordSearch: Dispatch<SetStateAction<boolean>>;
 };
 
 export function useLookup({
+  store,
+  storeRef,
   activeText,
   activeId,
   activeIdRef,
   currentPage,
-  performSync,
-  releaseParkedNote,
   setStorageNote,
   setDefsOpen,
   setShowWordSearch,
@@ -70,7 +61,7 @@ export function useLookup({
   const [tryAlternativeSeed, setTryAlternativeSeed] = useState<string | null>(
     null,
   );
-  const [history, setHistory] = useState<LookupRow[]>([]);
+  const [history, setHistory] = useState<LookupItem[]>([]);
   const [seenActiveId, setSeenActiveId] = useState(activeId);
   if (activeId !== seenActiveId) {
     setSeenActiveId(activeId);
@@ -92,24 +83,22 @@ export function useLookup({
   function beginLookup(textId: string): LookupRequest {
     lookupRequestRef.current += 1;
     return {
-      scope: captureScope(),
+      store: storeRef.current,
       textId,
       requestId: lookupRequestRef.current,
     };
   }
 
-  function lookupIsCurrent(request: {
-    textId: string;
-    requestId: number;
-  }): boolean {
+  function lookupIsCurrent(request: LookupRequest): boolean {
     return (
       lookupRequestRef.current === request.requestId &&
-      activeIdRef.current === request.textId
+      activeIdRef.current === request.textId &&
+      storeRef.current === request.store
     );
   }
 
   async function recordLookup(
-    scope: DbScope,
+    targetStore: LibraryStore,
     input: {
       language: string;
       surface: string;
@@ -120,34 +109,26 @@ export function useLookup({
     },
   ): Promise<string[]> {
     try {
-      const saved = await addLookup(scope.db, input);
+      const saved = await targetStore.recordLookup(input);
+      if (storeRef.current !== targetStore) return [];
       if (!saved.ok) {
         setStorageNote(saved.error.message);
         return [];
       }
-      if (input.lemma) {
-        const context = await addContextIfNew(scope.db, {
-          language: input.language,
-          lemma: input.lemma,
-          sentence: input.sentence,
-        });
-        if (!context.ok) setStorageNote(context.error.message);
+      if (saved.value.contextError) {
+        setStorageNote(saved.value.contextError);
       }
-      await requestPersistentStorage();
-      if (
-        scope.userId &&
-        scope.userId === getActiveUserId() &&
-        syncAcceptsNewWork()
-      ) {
-        void performSync(true);
+      setHistory((current) => {
+        const without = current.filter(
+          (item) => item.id !== saved.value.lookup.id,
+        );
+        return [saved.value.lookup, ...without];
+      });
+      announceLibraryChange(targetStore.userId);
+      if (targetStore.kind === "guest") {
+        await requestPersistentStorage();
       }
-      if (!input.lemma) return [];
-      const rows = await listContextsForLemma(
-        scope.db,
-        input.language,
-        input.lemma,
-      );
-      return rows.map((row) => row.sentence);
+      return saved.value.contexts;
     } catch {
       // Storage failure shouldn’t block the definition view.
       return [];
@@ -176,8 +157,8 @@ export function useLookup({
     }
 
     let contexts: string[] = [];
-    if (scopeWritable(request.scope)) {
-      contexts = await recordLookup(request.scope, {
+    if (storeRef.current === request.store) {
+      contexts = await recordLookup(request.store, {
         language: input.language,
         surface: input.surface,
         sentence: input.sentence,
@@ -212,7 +193,7 @@ export function useLookup({
     setTryAlternativeSeed(null);
     setLookupLoading(true);
     const request = beginLookup(activeText.id);
-    const result = await runLookup(request.scope, word, activeText.language);
+    const result = await runLookup(word, activeText.language);
     await settleLookup(request, {
       language: activeText.language,
       surface: word,
@@ -227,12 +208,7 @@ export function useLookup({
     const request = beginLookup(activeText.id);
     const surface = lookup.surface;
     const sentence = lastSentence;
-    const result = await openLemmaLink(
-      request.scope,
-      lookup,
-      word,
-      activeText.language,
-    );
+    const result = await openLemmaLink(lookup, word, activeText.language);
     if (result.linkError) {
       if (!lookupIsCurrent(request)) return;
       setLookupLoading(false);
@@ -249,16 +225,12 @@ export function useLookup({
 
   async function handleRetry() {
     if (!lastClicked || !activeText || !currentPage) return;
-    // Retry without a precise offset — reuse last sentence if any.
     setTryAlternativeSeed(null);
     setLookupLoading(true);
     const request = beginLookup(activeText.id);
-    const result = await runLookup(
-      request.scope,
-      lastClicked,
-      activeText.language,
-      { bypassSession: true },
-    );
+    const result = await runLookup(lastClicked, activeText.language, {
+      bypassSession: true,
+    });
     await settleLookup(request, {
       language: activeText.language,
       surface: lastClicked,
@@ -276,7 +248,7 @@ export function useLookup({
     setTryAlternativeSeed(trimmed);
     setLookupLoading(true);
     const request = beginLookup(activeText.id);
-    const result = await runLookup(request.scope, trimmed, activeText.language, {
+    const result = await runLookup(trimmed, activeText.language, {
       bypassSession: true,
     });
     await settleLookup(request, {
@@ -298,7 +270,7 @@ export function useLookup({
     setTryAlternativeSeed(trimmed);
     setLookupLoading(true);
     const request = beginLookup(activeText.id);
-    const result = await runLookup(request.scope, trimmed, activeText.language, {
+    const result = await runLookup(trimmed, activeText.language, {
       bypassSession: true,
     });
     await settleLookup(request, {
@@ -309,7 +281,7 @@ export function useLookup({
     });
   }
 
-  async function handleSelectHistory(row: LookupRow) {
+  async function handleSelectHistory(row: LookupItem) {
     if (!activeText) return;
     setShowWordSearch(false);
     setLastClicked(row.surface);
@@ -317,51 +289,42 @@ export function useLookup({
     setTryAlternativeSeed(null);
     setLookupLoading(true);
     const request = beginLookup(activeText.id);
+
     if (row.status === "not_found") {
-      const result = await runLookup(request.scope, row.surface, row.language, {
+      const result = await runLookup(row.surface, row.language, {
         bypassSession: true,
       });
       if (!lookupIsCurrent(request)) return;
-      if (result.status === "found" && scopeWritable(request.scope)) {
-        const promoted = await promoteNotFoundLookup(request.scope.db, row.id, {
+      let contexts: string[] = [];
+      if (result.status === "found" && storeRef.current === request.store) {
+        const promoted = await request.store.promoteLookup(row.id, {
           lemma: result.lemma,
           chain: result.opened.map((entry) => entry.word),
         });
-        if (promoted && result.lemma) {
-          const context = await addContextIfNew(request.scope.db, {
-            language: row.language,
-            lemma: result.lemma,
-            sentence: row.sentence,
-          });
-          if (!context.ok && lookupIsCurrent(request)) {
-            setStorageNote(context.error.message);
+        if (!lookupIsCurrent(request)) return;
+        if (!promoted.ok) {
+          setStorageNote(promoted.error.message);
+        } else {
+          if (promoted.value.contextError) {
+            setStorageNote(promoted.value.contextError);
           }
-        }
-        const historyRows = await listLookupsForLanguage(
-          request.scope.db,
-          activeText.language,
-        );
-        if (lookupIsCurrent(request)) setHistory(historyRows);
-        if (promoted && request.scope.userId && syncAcceptsNewWork()) {
-          void performSync(true);
+          contexts = promoted.value.contexts;
+          setHistory((current) =>
+            current.map((item) =>
+              item.id === promoted.value.lookup.id
+                ? promoted.value.lookup
+                : item,
+            ),
+          );
+          announceLibraryChange(request.store.userId);
         }
       }
-      if (!lookupIsCurrent(request)) return;
-      const contexts =
-        result.lemma && result.status === "found"
-          ? (
-              await listContextsForLemma(
-                request.scope.db,
-                row.language,
-                result.lemma,
-              )
-            ).map((context) => context.sentence)
-          : [];
       setLookup({ ...result, contexts });
       setLookupLoading(false);
       return;
     }
-    const result = await reopenHistoryLookup(request.scope, row, {
+
+    const result = await reopenHistoryLookup(request.store, row, {
       bypassSession: true,
     });
     if (!lookupIsCurrent(request)) return;
@@ -369,20 +332,20 @@ export function useLookup({
     setLookupLoading(false);
   }
 
-  async function handleDeleteHistory(row: LookupRow) {
-    const scope = captureScope();
+  async function handleDeleteHistory(row: LookupItem) {
+    const targetStore = storeRef.current;
     try {
-      await deleteLookup(scope.db, row.id);
-      await releaseParkedNote(scope.db);
-      if (
-        scope.userId &&
-        getActiveUserId() === scope.userId &&
-        syncAcceptsNewWork()
-      ) {
-        void performSync(true);
+      const res = await targetStore.deleteLookup(row.id);
+      if (storeRef.current !== targetStore) return;
+      if (!res.ok) {
+        setStorageNote(res.error.message);
+        return;
       }
+      announceLibraryChange(targetStore.userId);
     } catch {
-      // Still drop from UI if the row is already gone.
+      if (storeRef.current !== targetStore) return;
+      setStorageNote("Could not remove that history item.");
+      return;
     }
     setHistory((current) => current.filter((item) => item.id !== row.id));
   }
@@ -416,24 +379,30 @@ export function useLookup({
   useEffect(() => {
     if (!activeText) return;
     let cancelled = false;
-    const db = captureScope().db;
-    const userId = getActiveUserId();
+    const targetStore = store;
+    const language = activeText.language;
+
     async function loadHistory() {
       try {
-        const rows = await listLookupsForLanguage(db, activeText!.language);
-        if (!cancelled && getActiveUserId() === userId) setHistory(rows);
+        const res = await targetStore.listLookups(language);
+        if (cancelled || storeRef.current !== targetStore) return;
+        if (res.ok) {
+          setHistory(res.value);
+        } else {
+          setHistory([]);
+        }
       } catch {
-        if (!cancelled && getActiveUserId() === userId) setHistory([]);
+        if (!cancelled && storeRef.current === targetStore) setHistory([]);
       }
     }
+
     void loadHistory();
     return () => {
       cancelled = true;
     };
-    // Reload when the open text or the visible lookup changes. The row object
-    // identity is not part of that.
+    // Reload when the store, open text, or its language changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeText?.id, activeText?.language, lookup]);
+  }, [store, activeText?.id, activeText?.language]);
 
   if (!activeText && history.length > 0) {
     setHistory([]);

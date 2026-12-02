@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { allowSyncRequest, createKeyedLimiter, requestClientKey } from "./inboundLimit";
+import { allowAccountRequest, createKeyedLimiter, requestClientKey } from "./inboundLimit";
 import type { TokenRedis } from "./sharedBucket";
 
 describe("createKeyedLimiter", () => {
@@ -15,7 +15,7 @@ describe("createKeyedLimiter", () => {
   });
 });
 
-describe("allowSyncRequest", () => {
+describe("allowAccountRequest", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -34,20 +34,20 @@ describe("allowSyncRequest", () => {
 
   it("grants and refuses from the shared reply, one key per user", async () => {
     const redis = scripted([1, 0]);
-    await expect(allowSyncRequest("user-a", redis)).resolves.toBe(true);
+    await expect(allowAccountRequest("user-a", redis)).resolves.toBe(true);
     redis.eval = async (_script, keyList) => {
       redis.keys.push(keyList[0] ?? "");
       return [0, 500];
     };
-    await expect(allowSyncRequest("user-b", redis)).resolves.toBe(false);
-    expect(redis.keys).toEqual(["rl:sync:user-a", "rl:sync:user-b"]);
+    await expect(allowAccountRequest("user-b", redis)).resolves.toBe(false);
+    expect(redis.keys).toEqual(["rl:account:user-a", "rl:account:user-b"]);
   });
 
   it("allows the request when the store is missing or fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const down = scripted(new Error("down"));
-    await expect(allowSyncRequest("user-a", down)).resolves.toBe(true);
-    await expect(allowSyncRequest("user-a", null)).resolves.toBe(true);
+    await expect(allowAccountRequest("user-a", down)).resolves.toBe(true);
+    await expect(allowAccountRequest("user-a", null)).resolves.toBe(true);
   });
 });
 

@@ -9,14 +9,12 @@ import {
   MAX_SURFACE_CHARS,
   MAX_TEXT_CHARS,
   MAX_TITLE_CHARS,
-  SYNC_TEXT_CHARS,
 } from "@/lib/config";
 import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
   index,
-  integer,
   pgTable,
   primaryKey,
   text,
@@ -31,23 +29,7 @@ function lim(n: number) {
 }
 
 /**
- * Per-user sync state: generation epoch (incremented on Clear Data and
- * Signed-In Import), monotonic revision watermark (`last_rev`), and the
- * highest `rev` of any evicted tombstone (`tombstone_floor_rev`).
- * Locking this row with `FOR UPDATE` serializes sync writes for one user
- * so `rev` values commit in contiguous order without cross-user contention.
- */
-export const accountSync = pgTable("account_sync", {
-  userId: text("user_id")
-    .primaryKey()
-    .references(() => user.id, { onDelete: "cascade" }),
-  accountEpoch: integer("account_epoch").notNull().default(1),
-  lastRev: integer("last_rev").notNull().default(0),
-  tombstoneFloorRev: integer("tombstone_floor_rev").notNull().default(0),
-});
-
-/**
- * Per-user preferences (language, highlighting, palette). Synced while signed in.
+ * Per-user preferences (language, highlighting, palette).
  * `userId` matches Better Auth's `user.id`.
  */
 export const preferences = pgTable(
@@ -81,40 +63,6 @@ export const preferences = pgTable(
 );
 
 /**
- * Ids the user has deleted. Kept so a delayed create of the same id cannot
- * restore the row, and so other devices receive the deletion in delta pulls.
- * At most 30,000 rows per user (`MAX_DELETIONS`). A further insert drops the
- * lowest-`rev` tombstone first and advances `account_sync.tombstone_floor_rev`
- * (`drizzle/0014_tombstone_floor_rev.sql`).
- */
-export const deletions = pgTable(
-  "deletions",
-  {
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    kind: text("kind").notNull(),
-    id: text("id").notNull(),
-    deletedAt: timestamp("deleted_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    rev: integer("rev").notNull().default(0),
-  },
-  (table) => [
-    primaryKey({ columns: [table.userId, table.kind, table.id] }),
-    index("deletions_user_rev_idx").on(table.userId, table.rev),
-    check(
-      "deletions_kind",
-      sql`${table.kind} in ('text', 'lookup', 'context')`,
-    ),
-    check(
-      "deletions_id_len",
-      sql`char_length(${table.id}) <= ${lim(MAX_ID_CHARS)}`,
-    ),
-  ],
-);
-
-/**
  * Source texts. Content length must be ≤ {@link MAX_TEXT_CHARS}
  * (same as the paste limit). The quota trigger takes a per-user advisory
  * lock before insert or size-changing update, then sums all other rows.
@@ -136,12 +84,10 @@ export const texts = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
-    syncedAt: timestamp("synced_at", { withTimezone: true }),
-    rev: integer("rev").notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.id] }),
-    index("texts_user_rev_idx").on(table.userId, table.rev),
+    index("texts_user_created_idx").on(table.userId, table.createdAt),
     check("texts_id_len", sql`char_length(${table.id}) <= ${lim(MAX_ID_CHARS)}`),
     check(
       "texts_title_len",
@@ -181,12 +127,14 @@ export const lookups = pgTable(
     lookedUpAt: timestamp("looked_up_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
-    syncedAt: timestamp("synced_at", { withTimezone: true }),
-    rev: integer("rev").notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.id] }),
-    index("lookups_user_rev_idx").on(table.userId, table.rev),
+    index("lookups_user_lang_looked_up_idx").on(
+      table.userId,
+      table.language,
+      table.lookedUpAt,
+    ),
     check(
       "lookups_id_len",
       sql`char_length(${table.id}) <= ${lim(MAX_ID_CHARS)}`,
@@ -232,12 +180,9 @@ export const contexts = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
-    syncedAt: timestamp("synced_at", { withTimezone: true }),
-    rev: integer("rev").notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.id] }),
-    index("contexts_user_rev_idx").on(table.userId, table.rev),
     uniqueIndex("contexts_user_lang_lemma_sentence").on(
       table.userId,
       table.language,
@@ -262,5 +207,3 @@ export const contexts = pgTable(
     ),
   ],
 );
-
-export { SYNC_TEXT_CHARS };

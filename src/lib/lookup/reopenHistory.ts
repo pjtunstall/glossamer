@@ -1,7 +1,6 @@
-import { listContextsForLemma } from "@/lib/db/contexts";
-import type { DbScope } from "@/lib/db/scope";
-import type { LookupRow } from "@/lib/db/types";
-import { foldForLanguage } from "@/lib/text/words";
+import type { LibraryStore } from "@/lib/store/LibraryStore";
+import type { LookupItem } from "@/lib/store/types";
+import { foldForLanguage, normaliseHeadwords } from "@/lib/text/words";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 import {
   chainReopenRequests,
@@ -12,16 +11,14 @@ import {
 import { DefineError, fetchDefine, type FetchDefineOptions } from "./fetchDefine";
 import { collectLemmas } from "./lemmas";
 import type { LookupResult } from "./runLookup";
-import { normaliseHeadwords } from "@/lib/text/words";
 
 async function fetchFirstHit(
-  scope: DbScope,
   surface: string,
   lang: string,
   options?: FetchDefineOptions,
 ): Promise<TrimmedWordResponse | null> {
   for (const headword of normaliseHeadwords(surface, lang)) {
-    const response = await fetchDefine(scope, headword, lang, options);
+    const response = await fetchDefine(headword, lang, options);
     if (response.entries.length > 0) return response;
   }
   return null;
@@ -37,8 +34,8 @@ export type HistoryReopenResult = LookupResult & {
  * fetches that lemma, and a direct form-of target when it is the same word.
  */
 export async function reopenHistoryLookup(
-  scope: DbScope,
-  row: LookupRow,
+  store: LibraryStore,
+  row: LookupItem,
   options?: FetchDefineOptions,
 ): Promise<HistoryReopenResult> {
   try {
@@ -47,11 +44,11 @@ export async function reopenHistoryLookup(
 
     if (plan.kind === "chain") {
       for (const title of chainReopenRequests(plan.titles)) {
-        const hit = await fetchFirstHit(scope, title, row.language, options);
+        const hit = await fetchFirstHit(title, row.language, options);
         if (hit) opened.push(hit);
       }
     } else {
-      const first = await fetchFirstHit(scope, row.surface, row.language, options);
+      const first = await fetchFirstHit(row.surface, row.language, options);
       if (first) opened.push(first);
       const extras = legacyReopenRequests({
         surfaceWord: first?.word ?? row.surface,
@@ -60,7 +57,7 @@ export async function reopenHistoryLookup(
         fold: (value) => foldForLanguage(value, row.language),
       });
       for (const title of extras) {
-        const hit = await fetchFirstHit(scope, title, row.language, options);
+        const hit = await fetchFirstHit(title, row.language, options);
         if (hit) opened.push(hit);
       }
     }
@@ -87,8 +84,8 @@ export async function reopenHistoryLookup(
     const lemma = row.lemma;
     let contexts: string[] = [];
     if (lemma) {
-      const rows = await listContextsForLemma(scope.db, row.language, lemma);
-      contexts = rows.map((context) => context.sentence);
+      const res = await store.listContexts(row.language, lemma);
+      if (res.ok) contexts = res.value;
     }
 
     return {
