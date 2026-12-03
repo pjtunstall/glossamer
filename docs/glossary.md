@@ -1,12 +1,12 @@
 # Glossary
 
-Terms in the [description](description.md) and historical [lessons](lessons.md), in the sense this app uses.
+Terms in [description](description.md), other docs, or discussions during work on this project, in the sense this app uses.
 
-*(Note: Several entries marked "Archived offline-sync" refer to the multi-device offline sync protocol preserved on git tag `archive/offline-sync-v1` and discussed in [lessons.md](lessons.md).)*
+_(Note: Entries marked "Archived offline-sync" refer to the multi-device offline sync protocol preserved on git tag `archive/offline-sync-v1`. Entries marked "Archived lessons.md" are referred to only in `docs/lessons.md` on that tag, and not in [description](description.md).)_
 
 ### Account epoch
 
-*(Archived offline-sync.)* A per-user generation counter (`account_epoch` in `account_sync`) bumped on the server whenever Clear Account Data or a signed-in Import replaced the account in the retired sync engine.
+_(Archived offline-sync.)_ A per-user generation counter (`account_epoch` in `account_sync`) bumped on the server whenever Clear Account Data or a signed-in Import replaced the account in the retired sync engine.
 
 ### Advisory lock
 
@@ -30,7 +30,7 @@ Postgres deletes rows that point at a row just deleted. Deleting the auth user r
 
 ### Clickjacking
 
-A click meant for someone else’s page landing on a button in this app, usually because the app was shown in a transparent frame. A framing policy is what prevents it. See [CSP](#csp).
+_(Archived lessons.md)_ A click meant for someone else’s page landing on a button in this app, usually because the app was shown in a transparent frame. A framing policy is what prevents it. See [CSP](#csp).
 
 ### Code point
 
@@ -58,7 +58,7 @@ A mark attached to a letter, such as an accent or a macron. Unicode calls the de
 
 ### Dirty
 
-*(Archived offline-sync.)* A local preference or row (`synced_at === ""`) edited since the server last accepted it in the retired sync engine.
+_(Archived offline-sync.)_ _(Archived lessons.md)_ A local preference or row (`synced_at === ""`) edited since the server last accepted it in the retired sync engine.
 
 ### Drizzle
 
@@ -66,11 +66,11 @@ The library that builds this app’s SQL. Values from the request are parameters
 
 ### Effect
 
-A function React runs after the browser has painted the update. The right place for a subscription such as window focus or `BroadcastChannel`. Late for anything the frame just painted had to already show. See [paint](#paint) and [useLayoutEffect](#uselayouteffect).
+_(Archived lessons.md)_ A function React runs after the browser has painted the update. The right place for a subscription such as window focus or `BroadcastChannel`. Late for anything the frame just painted had to already show. See [paint](#paint) and [useLayoutEffect](#uselayouteffect).
 
 ### Epoch
 
-*(Archived offline-sync.)* A client-side counter bumped when the signed-in user changed in the retired sync engine.
+_(Archived offline-sync.)_ _(Archived lessons.md)_ A client-side counter bumped when the signed-in user changed in the retired sync engine.
 
 ### Form-of
 
@@ -146,11 +146,11 @@ The scheme, host, and port a request claims to come from, such as `https://examp
 
 ### Paint
 
-The moment the browser shows a frame. An update made in an [effect](#effect) appears on a later frame. An update made while rendering is in the frame about to be shown.
+_(Archived lessons.md)_ The moment the browser shows a frame. An update made in an [effect](#effect) appears on a later frame. An update made while rendering is in the frame about to be shown.
 
 ### Parked row
 
-*(Archived offline-sync.)* A local row the server refused during background sync in the retired sync engine.
+_(Archived offline-sync.)_ _(Archived lessons.md)_ A local row the server refused during background sync in the retired sync engine.
 
 ### Pool
 
@@ -158,7 +158,7 @@ The handful of database connections one server process is allowed to hold. App t
 
 ### Popover
 
-An HTML element the browser itself shows, places against a trigger, and dismisses. The text list and header menu use popovers, so the first frame is already next to the button that opened it.
+_(Archived lessons.md)_ An HTML element the browser itself shows, places against a trigger, and dismisses. The text list and header menu use popovers, so the first frame is already next to the button that opened it.
 
 ### Prerender
 
@@ -166,23 +166,23 @@ HTML built before the request that will receive it. The home page and the not-fo
 
 ### Pull
 
-*(Archived offline-sync.)* A delta download slice (`GET /api/sync`) from the retired multi-device offline sync engine.
+_(Archived offline-sync.)_ _(Archived lessons.md)_ A delta download slice (`GET /api/sync`) from the retired multi-device offline sync engine.
 
 ### Pull slice
 
-*(Archived offline-sync.)* One cursor-bounded `GET /api/sync` response in the retired offline sync engine.
+_(Archived offline-sync.)_ One cursor-bounded `GET /api/sync` response in the retired offline sync engine.
 
 ### Push
 
-*(Archived offline-sync.)* Uploading locally dirty rows (`POST /api/sync`) in the retired offline sync engine.
+_(Archived offline-sync.)_ _(Archived lessons.md)_ Uploading locally dirty rows (`POST /api/sync`) in the retired offline sync engine.
 
 ### Push batch
 
-*(Archived offline-sync.)* One `POST /api/sync` upload payload in the retired offline sync engine.
+_(Archived offline-sync.)_ One `POST /api/sync` upload payload in the retired offline sync engine.
 
 ### Revision
 
-*(Archived offline-sync.)* A per-user monotonic `rev` counter from the retired multi-device offline sync engine.
+_(Archived offline-sync.)_ A per-user monotonic `rev` counter from the retired multi-device offline sync engine.
 
 ### Root locale
 
@@ -190,7 +190,7 @@ The locale `und`, for undetermined language. Case folding for Any uses it, rathe
 
 ### SameSite
 
-A cookie attribute that decides when the browser attaches the cookie to a request from another site. `Lax` withholds the session cookie on a cross-site form post. `None` would send it, which is why state-changing routes also check [Origin](#origin).
+_(Archived lessons.md)_ A cookie attribute that decides when the browser attaches the cookie to a request from another site. `Lax` withholds the session cookie on a cross-site form post. `None` would send it, which is why state-changing routes also check [Origin](#origin).
 
 ### Segmenter
 
@@ -218,7 +218,7 @@ Two [UTF-16](#utf-16) units that are one [code point](#code-point). Many emoji a
 
 ### Sync
 
-*(Archived offline-sync.)* The retired local-first protocol (`archive/offline-sync-v1`) that mirrored account rows in per-user IndexedDB databases using revisions and tombstones. Replaced by direct server CRUD via [LibraryStore](#librarystore).
+_(Archived offline-sync.)_ The retired local-first protocol (`archive/offline-sync-v1`) that mirrored account rows in per-user IndexedDB databases using revisions and tombstones. Replaced by direct server CRUD via [LibraryStore](#librarystore).
 
 ### Token bucket
 
@@ -226,7 +226,7 @@ A limiter with a small stock of permits that refills over time, plus a burst for
 
 ### Tombstone
 
-*(Archived offline-sync.)* A deletion record in the retired sync engine. Under direct server CRUD, deletions remove rows directly in Postgres (or in `glossamer-guest` when signed out).
+_(Archived offline-sync.)_ A deletion record in the retired sync engine. Under direct server CRUD, deletions remove rows directly in Postgres (or in `glossamer-guest` when signed out).
 
 ### upgrade-insecure-requests
 
@@ -234,7 +234,7 @@ A [CSP](#csp) directive. The browser rewrites `http` URLs on the page to `https`
 
 ### useLayoutEffect
 
-A React hook that runs after the document updates and before the browser paints. Used for values the next click or message will read, and for placing a menu in browsers that cannot anchor it with CSS.
+_(Archived lessons.md)_ A React hook that runs after the document updates and before the browser paints. Used for values the next click or message will read, and for placing a menu in browsers that cannot anchor it with CSS.
 
 ### UTF-16
 
