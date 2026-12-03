@@ -92,8 +92,8 @@ In a landscape layout, definitions are on the left and the reader is on the righ
 ```mermaid
 flowchart TD
   paste["Paste / edit a text"] --> read["Read one page at a time"]
-  read --> click["Click a word or search"]
-  click --> def["Show definition beside the text"]
+  read --> pick["Click a word or search"]
+  pick --> def["Show definition beside the text"]
   def -->|hit| hist["Save lookup + optional context via LibraryStore"]
   def -->|miss| miss["Show miss, store nothing"]
   hist --> guest{"Signed in?"}
@@ -113,6 +113,7 @@ The first HTML is the header alone, with the mark spinning. A status sentence wa
 **Read and look up.** Each word-like token is a button. A click resolves the word against Wiktionary and shows the entry. A hit appends a history row for that language (`store.recordLookup`). A miss is shown and is not stored. The history list is the default definitions view. Clicking a history row shows it again and does not add a row. A trash control deletes that history row (`store.deleteLookup`). The Highlight item in the menu marks every case-insensitive match of the last clicked [surface](glossary.md#surface) on the current page. A header search looks up a typed word in the language of the open text, with an empty context sentence. A search that misses is not stored either.
 
 **Account.** Sign in is GitHub, Google, or both, whichever credentials exist. Once signed in, the header shows the provider avatar when `user.image` is an `https` URL on `avatars.githubusercontent.com` or a `googleusercontent.com` host. That image’s accessible name is the account name, or the email when the name is empty, and its tooltip is the email. Any other stored image, or an image that fails to load, shows the name instead. A compact layout still hides the name and keeps the avatar. The sign-in dialog says “Choose a provider.” `GET /api/bootstrap` always runs first. When this session created the account (`isNewAccountSession`: the user row and the session are within 60 seconds of each other) and `glossamer-guest` holds saved rows, a dialog (`SignInSyncDialog`) asks whether to bring them in. Signing in to an older account does not ask; guest rows stay in this browser for the next time you are signed out:
+
 - **Bring into account:** uploads the guest texts, lookups, and contexts to `POST /api/account/merge`, clears `glossamer-guest`, and loads the merged account library.
 - **Leave in browser:** stays signed in and does not touch `glossamer-guest`. Esc does the same. Sign out returns to those rows. Clear data, from the menu while signed out, is what deletes them.
 
@@ -355,6 +356,7 @@ flowchart TD
 ```
 
 Bringing guest data in (`POST /api/account/merge` backed by `planGuestMerge` in `src/lib/server/mergeGuest.ts`) merges guest `texts`, `lookups`, and `contexts` in a single Postgres transaction under per-user advisory locks `(1, 2, 3)`:
+
 - Existing rows with the same `id` and identical fields are skipped idempotently.
 - Guest `texts` or `lookups` whose `id` collides with a different row in the account receive a fresh UUID so both copies are preserved.
 - Incoming text titles are disambiguated against existing account titles (`allocateUniqueTitle`).
@@ -418,8 +420,8 @@ flowchart TD
   pack --> page["Current page: absolute start + end"]
   page --> words["segmentWords in text language"]
   words --> buttons["Word buttons: data-word, data-start"]
-  buttons --> click["One click handler"]
-  click --> abs["page.start + data-start"]
+  buttons --> handler["One click handler"]
+  handler --> abs["page.start + data-start"]
   abs --> lookup["Lookup + context sentence"]
 ```
 
@@ -467,7 +469,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  click["ReaderPage click"] --> word["handleWordClick"]
+  reader["ReaderPage click"] --> word["handleWordClick"]
   word --> sentence["contextSentenceForOffset"]
   word --> run["runLookup"]
   run --> norm["normaliseHeadwords"]

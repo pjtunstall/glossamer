@@ -13,9 +13,6 @@ Priority is how soon the item is worth changing.
 - [Clarify terminology](#clarify-terminology) — high
 - [Clarify documentation](#clarify-documentation) — high
 - [Two open devices refresh on focus, not live push](#two-open-devices-refresh-on-focus-not-live-push) — low
-- [Removing a text leaves that language’s history](#removing-a-text-leaves-that-languages-history) — low
-- [Highlighting marks the clicked surface](#highlighting-marks-the-clicked-surface) — low
-- [The parchment background is undecided](#the-parchment-background-is-undecided) — low
 
 ## Clarify terminology
 

@@ -82,8 +82,7 @@ export function TextForm({
           onKeyDown={draft.handleLanguageKeyDown}
         />
         <p className="field__hint" id="language-hint">
-          Type a name or code. Press Enter or click a result to choose it. A
-          single match is only highlighted.
+          Type a name or code. Press Enter or click a result to choose it.
         </p>
       </div>
 

@@ -5,7 +5,6 @@
 - [What is this?](#what-is-this)
 - [What is it made of?](#what-is-it-made-of)
 - [How does it work?](#how-does-it-work)
-- [What lessons has it taught?](#what-lessons-has-it-taught)
 
 ## What is this?
 
@@ -30,7 +29,3 @@ Alternatively, you can sign in with GitHub or Google. When signed in, your libra
 ## How does it work?
 
 [docs/description.md](docs/description.md)
-
-## What lessons has it taught?
-
-[docs/lessons.md](docs/lessons.md)
