@@ -59,6 +59,7 @@ export type GuestSnapshot = {
 export type StoreErrorCode =
   | LimitCode
   | "not_found"
+  | "conflict"
   | "unauthorized"
   | "forbidden"
   | "rate_limited"
@@ -69,6 +70,8 @@ export type StoreErrorCode =
 export type StoreError = {
   code: StoreErrorCode;
   message: string;
+  /** Current passage when a save lost a version check. */
+  text?: TextItem;
 };
 
 export type StoreResult<T> =

@@ -1,4 +1,5 @@
 import { EDITION } from "@/lib/config";
+import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import { contextId } from "@/lib/contextId";
 import { dbConstraintMessage } from "@/lib/limitMessages";
 import { clampLookupChain } from "@/lib/lookup/chain";
@@ -164,6 +165,10 @@ export async function POST(request: Request): Promise<Response> {
       return privateJson({ error: dbConstraintMessage() }, 500);
     }
 
+    await emitLibraryChange(auth.userId, {
+      scope: "lookups",
+      language: result.row.language,
+    });
     return privateJson(
       {
         lookup: serializeLookup(result.row),

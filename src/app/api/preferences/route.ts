@@ -1,4 +1,5 @@
 import { normalizePalette } from "@/lib/palette";
+import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import {
   privateJson,
   readJsonObject,
@@ -11,6 +12,20 @@ import { clampLanguage, clampLanguageLabel } from "@/lib/validateLimits";
 import { eq } from "drizzle-orm";
 
 const MAX_PREFS_BODY_BYTES = 16 * 1024;
+
+export async function GET(request: Request): Promise<Response> {
+  const auth = await requireAccountAuth(request);
+  if (!auth.ok) return auth.response;
+
+  const db = getSql();
+  const [row] = await db
+    .select()
+    .from(preferences)
+    .where(eq(preferences.userId, auth.userId))
+    .limit(1);
+
+  return privateJson({ preferences: serializePreferences(row) });
+}
 
 export async function PUT(request: Request): Promise<Response> {
   const auth = await requireAccountAuth(request, { mutate: true });
@@ -83,5 +98,6 @@ export async function PUT(request: Request): Promise<Response> {
     })
     .returning();
 
+  await emitLibraryChange(auth.userId, { scope: "preferences" });
   return privateJson({ preferences: serializePreferences(saved) });
 }

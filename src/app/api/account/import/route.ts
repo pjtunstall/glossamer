@@ -1,4 +1,5 @@
 import { ACCOUNT_MAX_BODY_BYTES, WRITE_BATCH } from "@/lib/config";
+import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import { parseExportPayload, type ImportSkip } from "@/lib/db/exportImport";
 import { dbConstraintMessage } from "@/lib/limitMessages";
 import { normalizePalette } from "@/lib/palette";
@@ -175,6 +176,7 @@ export async function POST(request: Request): Promise<Response> {
       return { preferences: prefsPayload };
     });
 
+    await emitLibraryChange(auth.userId, { scope: "library" });
     return privateJson({
       ok: true,
       counts: {

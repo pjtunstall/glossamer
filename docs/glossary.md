@@ -108,6 +108,10 @@ The project that extracts Wiktionary into structured data. [Wiktapi](https://api
 
 The dictionary page a lookup settled on. The word the user clicked may be an inflected form of that page.
 
+### Library event
+
+A short Redis notice that a signed-in library write committed. It names `texts`, `lookups` (with a language), `preferences`, or `library`. It does not carry the passage. Other signed-in tabs receive it on `GET /api/realtime` and reload those rows over HTTP. This is not [sync](#sync).
+
 ### LibraryStore
 
 The client storage interface (`src/lib/store/LibraryStore.ts`) with two implementations: `GuestStore` (backed by `glossamer-guest` IndexedDB and `localStorage`) when signed out, and `AccountStore` (talking directly to the server’s CRUD and account routes) when signed in.
@@ -218,7 +222,7 @@ Two [UTF-16](#utf-16) units that are one [code point](#code-point). Many emoji a
 
 ### Sync
 
-_(Archived offline-sync.)_ The retired local-first protocol (`archive/offline-sync-v1`) that mirrored account rows in per-user IndexedDB databases using revisions and tombstones. Replaced by direct server CRUD via [LibraryStore](#librarystore).
+_(Archived offline-sync.)_ The retired local-first protocol (`archive/offline-sync-v1`) that mirrored account rows in per-user IndexedDB databases using revisions and tombstones. Replaced by direct server CRUD via [LibraryStore](#librarystore). A signed-in change on another device arrives as a [library event](#library-event), not through this protocol.
 
 ### Token bucket
 

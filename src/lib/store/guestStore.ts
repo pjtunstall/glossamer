@@ -503,6 +503,10 @@ export function createGuestStore(options: GuestStoreOptions = {}): LibraryStore 
       return { ok: true, value: undefined };
     },
 
+    async readPreferences(): Promise<StoreResult<UserPreferences | null>> {
+      return { ok: true, value: readGuestPreferences(storage) };
+    },
+
     async listContexts(
       language: string,
       lemma: string,

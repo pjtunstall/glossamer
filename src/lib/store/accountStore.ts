@@ -102,15 +102,30 @@ export function createAccountStore(
       return res.ok ? { ok: true, value: res.value.text } : res;
     },
 
-    async deleteText(id: string): Promise<StoreResult<void>> {
+    async deleteText(
+      id: string,
+      updatedAt?: number,
+    ): Promise<StoreResult<void>> {
       const res = await apiFetchJson<{ ok: true }>(
         `/api/texts/${encodeURIComponent(id)}`,
         {
           ...netOpts,
           method: "DELETE",
+          body: { updated_at: updatedAt },
         },
       );
       return res.ok ? { ok: true, value: undefined } : res;
+    },
+
+    async readPreferences(): Promise<StoreResult<UserPreferences | null>> {
+      const res = await apiFetchJson<{ preferences: UserPreferences | null }>(
+        "/api/preferences",
+        {
+          ...netOpts,
+          method: "GET",
+        },
+      );
+      return res.ok ? { ok: true, value: res.value.preferences } : res;
     },
 
     async listLookups(language: string): Promise<StoreResult<LookupItem[]>> {

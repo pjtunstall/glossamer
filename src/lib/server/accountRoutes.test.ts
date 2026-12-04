@@ -70,6 +70,10 @@ vi.mock("next/headers", () => ({
   headers: vi.fn(async () => new Headers()),
 }));
 
+vi.mock("@/lib/realtime/libraryEvents", () => ({
+  emitLibraryChange: vi.fn(async () => undefined),
+}));
+
 import { GET as getBootstrap } from "@/app/api/bootstrap/route";
 import { GET as getContexts } from "@/app/api/contexts/route";
 import {
@@ -212,6 +216,7 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
       jsonReq(`http://localhost/api/texts/${created2.id}`, "PATCH", {
         title: "Poem",
         content: "Updated second poem.",
+        updated_at: created2.updated_at,
       }),
       { params: Promise.resolve({ id: created2.id }) },
     );
@@ -223,6 +228,7 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
     const missingPatch = await patchText(
       jsonReq("http://localhost/api/texts/does-not-exist", "PATCH", {
         title: "Missing",
+        updated_at: 0,
       }),
       { params: Promise.resolve({ id: "does-not-exist" }) },
     );
@@ -238,15 +244,73 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
 
     // DELETE is idempotent.
     const del1 = await deleteText(
-      jsonReq(`http://localhost/api/texts/${created2.id}`, "DELETE"),
+      jsonReq(`http://localhost/api/texts/${created2.id}`, "DELETE", {
+        updated_at: patched.updated_at,
+      }),
       { params: Promise.resolve({ id: created2.id }) },
     );
     expect(del1.status).toBe(200);
     const del2 = await deleteText(
-      jsonReq(`http://localhost/api/texts/${created2.id}`, "DELETE"),
+      jsonReq(`http://localhost/api/texts/${created2.id}`, "DELETE", {
+        updated_at: patched.updated_at,
+      }),
       { params: Promise.resolve({ id: created2.id }) },
     );
     expect(del2.status).toBe(200);
+  }, 20_000);
+
+  it("refuses a text write based on an older updated_at", async () => {
+    const id = crypto.randomUUID();
+    const created = await postText(
+      jsonReq("http://localhost/api/texts", "POST", {
+        id,
+        title: "Version",
+        language: "en",
+        content: "first",
+      }),
+    );
+    expect(created.status).toBe(201);
+    const text = (await created.json()).text as { updated_at: number; content: string };
+
+    const stale = await patchText(
+      jsonReq(`http://localhost/api/texts/${id}`, "PATCH", {
+        content: "stale",
+        updated_at: text.updated_at - 1,
+      }),
+      { params: Promise.resolve({ id }) },
+    );
+    expect(stale.status).toBe(409);
+    const conflict = await stale.json();
+    expect(conflict.code).toBe("conflict");
+    expect(conflict.text.content).toBe("first");
+
+    const saved = await patchText(
+      jsonReq(`http://localhost/api/texts/${id}`, "PATCH", {
+        content: "second",
+        updated_at: text.updated_at,
+      }),
+      { params: Promise.resolve({ id }) },
+    );
+    expect(saved.status).toBe(200);
+    const next = (await saved.json()).text as { updated_at: number; content: string };
+    expect(next.content).toBe("second");
+    expect(next.updated_at).not.toBe(text.updated_at);
+
+    const staleDelete = await deleteText(
+      jsonReq(`http://localhost/api/texts/${id}`, "DELETE", {
+        updated_at: text.updated_at,
+      }),
+      { params: Promise.resolve({ id }) },
+    );
+    expect(staleDelete.status).toBe(409);
+
+    const removed = await deleteText(
+      jsonReq(`http://localhost/api/texts/${id}`, "DELETE", {
+        updated_at: next.updated_at,
+      }),
+      { params: Promise.resolve({ id }) },
+    );
+    expect(removed.status).toBe(200);
   }, 20_000);
 
   it("handles lookups POST (idempotent + context), promotion PATCH, and orphan-aware DELETE", async () => {

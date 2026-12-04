@@ -5,6 +5,7 @@
 - [What is this?](#what-is-this)
 - [What is it made of?](#what-is-it-made-of)
 - [How does it work?](#how-does-it-work)
+- [Credits](#credits)
 
 ## What is this?
 
@@ -21,7 +22,7 @@ Alternatively, you can sign in with GitHub or Google. When signed in, your libra
 - [Tailwind CSS](https://tailwindcss.com)
 - [Dexie](https://dexie.org) / IndexedDB (guest storage and shared local definition cache)
 - [Neon](https://neon.tech) Postgres via [Drizzle](https://orm.drizzle.team) (signed-in account storage)
-- [Redis](https://redis.io) via [Upstash](https://upstash.com) (shared rate limiting)
+- [Redis](https://redis.io) via [Upstash](https://upstash.com) (shared rate limiting and event-stream for cross-device synchronization)
 - [Better Auth](https://www.better-auth.com) (GitHub and Google OAuth)
 - [Wiktapi](https://api.wiktapi.dev) (Wiktionary definitions)
 - [Vitest](https://vitest.dev)
@@ -29,3 +30,9 @@ Alternatively, you can sign in with GitHub or Google. When signed in, your libra
 ## How does it work?
 
 [docs/description.md](docs/description.md)
+
+## Credits
+
+Definitions come from [Wiktionary](https://en.wiktionary.org/) via Alex Lichter's own hosting of his open-source [Wiktapi](https://api.wiktapi.dev) API. Wiktapi serves Wiktionary data processed by [Kaikki](glossary.md#kaikki). All Wiktionary data is made available under the [Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/) licence (CC BY-SA 4.0).
+
+The [documetation rules for agents](.cursor/rules/documentation.mdc) are based on Clark, Martin, and Mahowald (2026): [Why is AI-generated language so hard to understand](https://arxiv.org/html/2610.29162v1).

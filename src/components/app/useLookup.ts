@@ -62,6 +62,7 @@ export function useLookup({
     null,
   );
   const [history, setHistory] = useState<LookupItem[]>([]);
+  const lookupRef = useRef(lookup);
   const [seenActiveId, setSeenActiveId] = useState(activeId);
   if (activeId !== seenActiveId) {
     setSeenActiveId(activeId);
@@ -79,6 +80,26 @@ export function useLookup({
   useLayoutEffect(() => {
     lookupRequestRef.current += 1;
   }, [activeId]);
+
+  useLayoutEffect(() => {
+    lookupRef.current = lookup;
+  }, [lookup]);
+
+  function onHistory(rows: LookupItem[]) {
+    setHistory(rows);
+    const lemma = lookupRef.current?.lemma;
+    const language = activeText?.language;
+    if (!lemma || !language) return;
+    const targetStore = storeRef.current;
+    void targetStore.listContexts(language, lemma).then((res) => {
+      if (!res.ok || storeRef.current !== targetStore) return;
+      setLookup((current) =>
+        current && current.lemma === lemma
+          ? { ...current, contexts: res.value }
+          : current,
+      );
+    });
+  }
 
   function beginLookup(textId: string): LookupRequest {
     lookupRequestRef.current += 1;
@@ -426,7 +447,7 @@ export function useLookup({
     backToPrevious: stashedLookup ? backToPrevious : null,
     clearLookup,
     onTextMissing,
-    onHistory: setHistory,
+    onHistory,
     clearTryAlternativeSeed,
   };
 }

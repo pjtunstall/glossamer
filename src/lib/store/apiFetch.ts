@@ -1,7 +1,7 @@
 import { API_FETCH_TIMEOUT_MS, API_RETRY_DELAY_MS } from "@/lib/config";
 import type { LimitCode } from "@/lib/limitMessages";
 import { fetchWithDeadline, isTimeoutError } from "@/lib/net/fetchWithDeadline";
-import type { StoreError, StoreErrorCode, StoreResult } from "./types";
+import type { StoreError, StoreErrorCode, StoreResult, TextItem } from "./types";
 
 const KNOWN_LIMIT_CODES = new Set<string>([
   "text_too_long",
@@ -64,6 +64,34 @@ function offlineError(): StoreError {
   };
 }
 
+function textFromPayload(
+  payload: Record<string, unknown> | null,
+): TextItem | undefined {
+  const text = payload?.text;
+  if (!text || typeof text !== "object" || Array.isArray(text)) return undefined;
+  const row = text as Partial<TextItem>;
+  if (
+    typeof row.id !== "string" ||
+    typeof row.title !== "string" ||
+    typeof row.language !== "string" ||
+    typeof row.languageLabel !== "string" ||
+    typeof row.content !== "string" ||
+    typeof row.created_at !== "number" ||
+    typeof row.updated_at !== "number"
+  ) {
+    return undefined;
+  }
+  return {
+    id: row.id,
+    title: row.title,
+    language: row.language,
+    languageLabel: row.languageLabel,
+    content: row.content,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
 function errorFromStatus(
   status: number,
   payload: Record<string, unknown> | null,
@@ -90,6 +118,13 @@ function errorFromStatus(
     return {
       code: "not_found",
       message: serverMessage ?? "Not found.",
+    };
+  }
+  if (status === 409) {
+    return {
+      code: "conflict",
+      message: serverMessage ?? "This passage was changed on another device.",
+      text: textFromPayload(payload),
     };
   }
   if (status === 429) {

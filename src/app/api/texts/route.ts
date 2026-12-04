@@ -1,4 +1,5 @@
 import { allocateUniqueTitle } from "@/lib/db/titles";
+import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import {
   dbConstraintMessage,
   invalidIdMessage,
@@ -147,6 +148,7 @@ export async function POST(request: Request): Promise<Response> {
         400,
       );
     }
+    await emitLibraryChange(auth.userId, { scope: "texts" });
     return privateJson(
       { text: serializeText(result.row) },
       result.created ? 201 : 200,

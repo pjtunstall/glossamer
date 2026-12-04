@@ -1,4 +1,5 @@
 import { contextId } from "@/lib/contextId";
+import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import { dbConstraintMessage, invalidIdMessage } from "@/lib/limitMessages";
 import { clampLookupChain } from "@/lib/lookup/chain";
 import {
@@ -133,6 +134,10 @@ export async function PATCH(
       return privateJson({ error: "Not found" }, 404);
     }
 
+    await emitLibraryChange(auth.userId, {
+      scope: "lookups",
+      language: result.row.language,
+    });
     return privateJson({
       lookup: serializeLookup(result.row),
       promoted: result.promoted,
@@ -168,12 +173,14 @@ export async function DELETE(
   }
 
   const db = getSql();
+  let removedLanguage: string | null = null;
   await db.transaction(async (tx) => {
     const [removed] = await tx
       .delete(lookups)
       .where(and(eq(lookups.userId, auth.userId), eq(lookups.id, id)))
       .returning();
 
+    if (removed) removedLanguage = removed.language;
     if (!removed?.lemma) return;
     const ctxSentence = clampContextSentence(removed.sentence);
     if (!ctxSentence) return;
@@ -206,5 +213,11 @@ export async function DELETE(
       );
   });
 
+  if (removedLanguage) {
+    await emitLibraryChange(auth.userId, {
+      scope: "lookups",
+      language: removedLanguage,
+    });
+  }
   return privateJson({ ok: true });
 }

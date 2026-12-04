@@ -18,6 +18,14 @@ import { textTooLongMessage } from "@/lib/limitMessages";
 import { clearDefineCache } from "@/lib/lookup/fetchDefine";
 import { isNewAccountSession } from "@/lib/sessionFresh";
 import { applyPalette, type PaletteId } from "@/lib/palette";
+import { useRealtime } from "@upstash/realtime/client";
+import {
+  isLibraryChanged,
+  PASSAGE_CHANGED,
+  reloadForLibraryEvent,
+  userChannel,
+  type LibraryChanged,
+} from "@/lib/realtime/libraryChannel";
 import { createAccountStore } from "@/lib/store/accountStore";
 import {
   adoptLegacyGuestPalette,
@@ -58,7 +66,11 @@ type UseLibraryOptions = {
 const FOCUS_REFRESH_INTERVAL_MS = 30_000;
 
 export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
-  const { data: session, isPending: sessionPending } = useSession();
+  const {
+    data: session,
+    isPending: sessionPending,
+    refetch: refetchSession,
+  } = useSession();
   const userId = session?.user?.id ?? null;
   const store = useMemo<LibraryStore>(
     () => (userId ? createAccountStore(userId) : createGuestStore()),
@@ -70,6 +82,10 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const activeIdRef = useRef<string | null>(null);
   const showFormRef = useRef(true);
   const lastFocusRefreshAtRef = useRef(0);
+  const editBaseUpdatedAtRef = useRef<number | null>(null);
+  const streamStatusRef = useRef<string>("disconnected");
+  const streamWasDownRef = useRef(true);
+  const openLanguageRef = useRef<string | null>(null);
 
   const initialPrefs = useMemo(() => {
     const palette = adoptLegacyGuestPalette();
@@ -98,7 +114,9 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     storeRef.current = store;
     activeIdRef.current = activeId;
     showFormRef.current = showForm;
-  }, [store, activeId, showForm]);
+    openLanguageRef.current =
+      texts.find((text) => text.id === activeId)?.language ?? null;
+  }, [store, activeId, showForm, texts]);
 
   async function persistPreferences(
     patch: Partial<UserPreferences>,
@@ -136,9 +154,17 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     draft.applyLanguage(prefs, forceDraft || !showFormRef.current);
   }
 
+  function noteUnauthorized(code: string) {
+    if (code === "unauthorized") void refetchSession();
+  }
+
   async function reloadTextsFromStore(targetStore: LibraryStore = storeRef.current) {
     const res = await targetStore.listTexts();
-    if (!res.ok || storeRef.current !== targetStore) return null;
+    if (!res.ok) {
+      if (storeRef.current === targetStore) noteUnauthorized(res.error.code);
+      return null;
+    }
+    if (storeRef.current !== targetStore) return null;
     const rows = res.value;
     setTexts(rows);
     setActiveId((current) => {
@@ -162,8 +188,23 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     void persistPreferences({ highlighting: next });
   }
 
+  function showServerPassage(text: TextItem) {
+    setTexts((current) => {
+      const kept = current.filter((row) => row.id !== text.id);
+      return [...kept, text].sort((a, b) => a.created_at - b.created_at);
+    });
+    setActiveId(text.id);
+    setPageIndex(0);
+    setEditingId(null);
+    editBaseUpdatedAtRef.current = null;
+    setShowForm(false);
+    draft.resetDraft();
+    note.setStorageNote(PASSAGE_CHANGED);
+  }
+
   function startNewText() {
     setEditingId(null);
+    editBaseUpdatedAtRef.current = null;
     draft.resetDraft();
     chrome.closeReaderNotices();
     chrome.setShowWordSearch(false);
@@ -173,6 +214,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   function startEditText() {
     if (!activeText) return;
     draft.beginEdit(activeText);
+    editBaseUpdatedAtRef.current = activeText.updated_at;
     setEditingId(activeText.id);
     chrome.closeReaderNotices();
     chrome.setShowWordSearch(false);
@@ -181,6 +223,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
 
   function cancelDraft() {
     setEditingId(null);
+    editBaseUpdatedAtRef.current = null;
     setShowForm(false);
     draft.setLanguageQuery("");
     draft.setFormError(null);
@@ -194,6 +237,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     setActiveId(stored.id);
     setPageIndex(0);
     setEditingId(null);
+    editBaseUpdatedAtRef.current = null;
     chrome.closeReaderNotices();
     setShowForm(false);
     draft.resetDraft();
@@ -265,13 +309,19 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
           language: draft.draftLanguage,
           languageLabel: draft.draftLanguageLabel,
           content,
+          updated_at: editBaseUpdatedAtRef.current ?? original.updated_at,
         });
         if (storeRef.current !== targetStore) return;
         if (!result.ok) {
+          if (result.error.code === "conflict" && result.error.text) {
+            showServerPassage(result.error.text);
+            return;
+          }
           if (result.error.code === "not_found") {
             await saveAsNewText();
             return;
           }
+          noteUnauthorized(result.error.code);
           draft.setFormError(result.error.message);
           return;
         }
@@ -294,9 +344,19 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     const targetStore = storeRef.current;
 
     try {
-      const del = await targetStore.deleteText(id);
+      const shown = texts.find((row) => row.id === id);
+      const updatedAt =
+        editingId === id && editBaseUpdatedAtRef.current != null
+          ? editBaseUpdatedAtRef.current
+          : shown?.updated_at;
+      const del = await targetStore.deleteText(id, updatedAt);
       if (storeRef.current !== targetStore) return;
       if (!del.ok) {
+        if (del.error.code === "conflict" && del.error.text) {
+          showServerPassage(del.error.text);
+          return;
+        }
+        noteUnauthorized(del.error.code);
         note.setStorageNote(del.error.message);
         return;
       }
@@ -426,6 +486,98 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionPending, userId, store]);
 
+  async function reloadPreferences(targetStore: LibraryStore) {
+    const res = await targetStore.readPreferences();
+    if (!res.ok) {
+      if (storeRef.current === targetStore) noteUnauthorized(res.error.code);
+      return;
+    }
+    if (storeRef.current !== targetStore || !res.value) return;
+    applyPreferencesToUi(res.value);
+  }
+
+  async function reloadOpenHistory(targetStore: LibraryStore, rows: TextItem[]) {
+    const open = rows.find((row) => row.id === activeIdRef.current);
+    const sink = remoteLibrary.current;
+    if (!open) {
+      sink?.onTextMissing();
+      return;
+    }
+    const historyRes = await targetStore.listLookups(open.language);
+    if (storeRef.current !== targetStore) return;
+    if (!historyRes.ok) {
+      noteUnauthorized(historyRes.error.code);
+      return;
+    }
+    sink?.onHistory(historyRes.value);
+  }
+
+  async function catchUp(targetStore: LibraryStore) {
+    const rows = await reloadTextsFromStore(targetStore);
+    if (!rows || storeRef.current !== targetStore) return;
+    await reloadOpenHistory(targetStore, rows);
+    if (storeRef.current !== targetStore) return;
+    await reloadPreferences(targetStore);
+  }
+
+  function applyLibraryEvent(event: LibraryChanged) {
+    const targetStore = storeRef.current;
+    if (targetStore.kind !== "account") return;
+    const plan = reloadForLibraryEvent(event, openLanguageRef.current);
+    void (async () => {
+      if (plan.texts) {
+        const rows = await reloadTextsFromStore(targetStore);
+        if (!rows || storeRef.current !== targetStore) return;
+        if (plan.lookups) await reloadOpenHistory(targetStore, rows);
+      } else if (plan.lookups) {
+        const language = openLanguageRef.current;
+        if (!language) return;
+        const historyRes = await targetStore.listLookups(language);
+        if (storeRef.current !== targetStore) return;
+        if (!historyRes.ok) {
+          noteUnauthorized(historyRes.error.code);
+          return;
+        }
+        remoteLibrary.current?.onHistory(historyRes.value);
+      }
+      if (storeRef.current !== targetStore || !plan.preferences) return;
+      await reloadPreferences(targetStore);
+    })();
+  }
+
+  const catchUpRef = useRef(catchUp);
+  const reloadTextsRef = useRef(reloadTextsFromStore);
+  useLayoutEffect(() => {
+    catchUpRef.current = catchUp;
+    reloadTextsRef.current = reloadTextsFromStore;
+  });
+
+  const { status: streamStatus } = useRealtime({
+    enabled: Boolean(userId),
+    channels: userId ? [userChannel(userId)] : [],
+    events: ["library.changed"],
+    onData({ data }) {
+      if (!isLibraryChanged(data)) return;
+      applyLibraryEvent(data);
+    },
+  });
+
+  useLayoutEffect(() => {
+    streamStatusRef.current = streamStatus;
+  }, [streamStatus]);
+
+  useEffect(() => {
+    if (!userId) return;
+    if (streamStatus === "disconnected" || streamStatus === "error") {
+      streamWasDownRef.current = true;
+      return;
+    }
+    if (streamStatus === "connected" && streamWasDownRef.current) {
+      streamWasDownRef.current = false;
+      void catchUpRef.current(store);
+    }
+  }, [streamStatus, userId, store]);
+
   useEffect(() => {
     if (!userId) return;
     const targetStore = store;
@@ -438,7 +590,11 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
         return;
       }
       lastFocusRefreshAtRef.current = now;
-      void reloadTextsFromStore(targetStore);
+      if (streamStatusRef.current === "connected") {
+        void reloadTextsRef.current(targetStore);
+        return;
+      }
+      void catchUpRef.current(targetStore);
     }
 
     function onVisibilityChange() {
@@ -462,7 +618,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
         return;
       }
       void (async () => {
-        const rows = await reloadTextsFromStore(targetStore);
+        const rows = await reloadTextsRef.current(targetStore);
         if (!rows || storeRef.current !== targetStore) return;
         const open = rows.find((row) => row.id === activeIdRef.current);
         const sink = remoteLibrary.current;

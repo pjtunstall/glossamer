@@ -25,6 +25,8 @@ export type UpdateTextInput = {
   language?: string;
   languageLabel?: string;
   content?: string;
+  /** Millisecond `updated_at` the edit was based on. Required for a signed-in save. */
+  updated_at?: number;
 };
 
 export type RecordLookupInput = {
@@ -65,7 +67,9 @@ export type LibraryStore = {
   listTexts(): Promise<StoreResult<TextItem[]>>;
   createText(input: CreateTextInput): Promise<StoreResult<TextItem>>;
   updateText(id: string, patch: UpdateTextInput): Promise<StoreResult<TextItem>>;
-  deleteText(id: string): Promise<StoreResult<void>>;
+  deleteText(id: string, updatedAt?: number): Promise<StoreResult<void>>;
+
+  readPreferences(): Promise<StoreResult<UserPreferences | null>>;
 
   listLookups(language: string): Promise<StoreResult<LookupItem[]>>;
   recordLookup(

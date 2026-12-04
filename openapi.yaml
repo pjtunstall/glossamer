@@ -303,6 +303,8 @@ paths:
         Updates any subset of `title`, `language`, `languageLabel`, and
         `content` under per-user advisory lock `1`, disambiguating `title`
         against other saved texts and enforcing the 20 MiB UTF-8 text quota.
+        `updated_at` is the millisecond the edit was based on. A newer row
+        is left unchanged and returned with HTTP 409.
       tags: [Library]
       security:
         - sessionCookie: []
@@ -331,6 +333,21 @@ paths:
           $ref: "#/components/responses/ForbiddenOrigin"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: The passage changed since this edit was based on it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code, text]
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                    enum: [conflict]
+                  text:
+                    $ref: "#/components/schemas/Text"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "429":
@@ -340,17 +357,31 @@ paths:
 
     delete:
       operationId: deleteText
-      summary: Delete a saved text (idempotent)
+      summary: Delete a saved text
       description: >
-        Removes the text row for `(user_id, id)`. Deleting a text leaves
-        lookup history and context sentences intact. Returns `{ ok: true }`
-        even if the row was already absent.
+        Removes the text row for `(user_id, id)` when `updated_at` matches the
+        stored millisecond. Deleting a text leaves lookup history and context
+        sentences intact. Returns `{ ok: true }` when the row is already absent.
+        A row that has changed since `updated_at` is left in place.
       tags: [Library]
       security:
         - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [updated_at]
+              properties:
+                updated_at:
+                  type: integer
+                  minimum: 0
+                  description: Millisecond `updated_at` the delete was based on.
       responses:
         "200":
-          description: Text deleted (or already absent).
+          description: Text deleted, or already absent.
           content:
             application/json:
               schema:
@@ -361,6 +392,21 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/ForbiddenOrigin"
+        "409":
+          description: The passage changed since this delete was based on it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error, code, text]
+                properties:
+                  error:
+                    type: string
+                  code:
+                    type: string
+                    enum: [conflict]
+                  text:
+                    $ref: "#/components/schemas/Text"
         "429":
           $ref: "#/components/responses/AccountRateLimited"
         "503":
@@ -588,7 +634,60 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /api/realtime:
+    get:
+      operationId: libraryEvents
+      summary: Stream signed-in library events
+      description: >
+        Server-Sent Events for the signed-in user. The query repeats
+        `channel=user:<session user id>`. The browser may also send
+        `last_ack_user:<id>` with the Redis stream id of the last event it
+        applied. Each event is `library.changed` with `scope` of `texts`,
+        `lookups`, `preferences`, or `library`, and `language` on a lookup
+        change. The passage is not included.
+      tags: [Library]
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: channel
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Event stream (`text/event-stream`).
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The requested channel is not this user's channel.
+        "429":
+          $ref: "#/components/responses/AccountRateLimited"
+
   /api/preferences:
+    get:
+      operationId: getPreferences
+      summary: Read signed-in preferences
+      tags: [Library]
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Saved preferences, or null when the user has none yet.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [preferences]
+                properties:
+                  preferences:
+                    oneOf:
+                      - $ref: "#/components/schemas/Preferences"
+                      - type: "null"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/AccountRateLimited"
     put:
       operationId: putPreferences
       summary: Create or update signed-in preferences
@@ -1172,6 +1271,13 @@ components:
           type: string
           minLength: 1
           maxLength: 20000
+        updated_at:
+          type: integer
+          minimum: 0
+          description: >
+            Millisecond `updated_at` the edit was based on. The write matches
+            the row only when `updated_at` truncates to this millisecond.
+      required: [updated_at]
 
     Lookup:
       type: object

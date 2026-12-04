@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import { privateJson } from "@/lib/server/apiHelpers";
 import { getSql } from "@/lib/server/postgres";
 import { contexts, lookups, preferences, texts } from "@/lib/server/schema";
@@ -36,5 +37,6 @@ export async function DELETE(request: Request): Promise<Response> {
     await tx.delete(preferences).where(eq(preferences.userId, userId));
   });
 
+  await emitLibraryChange(userId, { scope: "library" });
   return privateJson({ ok: true });
 }

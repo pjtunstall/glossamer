@@ -138,4 +138,40 @@ describe("apiFetchJson", () => {
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.error.code).toBe("server");
   });
+
+  it("returns the current text on 409 and does not retry", async () => {
+    const sleep = vi.fn(async () => undefined);
+    const text = {
+      id: "t1",
+      title: "Poem",
+      language: "la",
+      languageLabel: "Latin",
+      content: "current",
+      created_at: 1,
+      updated_at: 2,
+    };
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { error: "This passage was changed on another device.", code: "conflict", text },
+          409,
+        ),
+      );
+
+    const res = await apiFetchJson("/api/texts/t1", {
+      method: "PATCH",
+      fetchImpl,
+      sleep,
+      isOnline: () => true,
+    });
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error.code).toBe("conflict");
+      expect(res.error.text).toEqual(text);
+    }
+  });
 });

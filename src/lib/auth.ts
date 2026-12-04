@@ -1,4 +1,5 @@
 import { SESSION_FRESH_AGE_SECONDS } from "@/lib/config";
+import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import { withoutOAuthTokens } from "@/lib/authTokens";
 import { assertProductionAuthUrl } from "@/lib/authUrl";
 import { getSql } from "@/lib/server/postgres";
@@ -51,6 +52,9 @@ export const auth = betterAuth({
   user: {
     deleteUser: {
       enabled: true,
+      beforeDelete: async (user) => {
+        await emitLibraryChange(user.id, { scope: "library" });
+      },
     },
   },
   plugins: [nextCookies()],

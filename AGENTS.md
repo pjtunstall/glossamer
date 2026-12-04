@@ -7,3 +7,10 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+# Rules
+
+Read the rule that matches the work. Add a line when a new rule is added.
+
+- **Next.js** — before writing application code. Read the guide in `node_modules/next/dist/docs/`. See the note above.
+- [Documentation](.cursor/rules/documentation.mdc) — when writing or editing documentation: the README, files under `docs/`, and other prose for readers.

@@ -54,7 +54,7 @@ The first request of a visit, and the first request after a reload, has no curso
 
 A replay that fails, or a stream that has been down, reloads those same lists. A cursor older than the events Redis still holds is not an error from the browser route: the read returns whatever entries remain, and the dropped ones are simply absent. The focus refresh covers texts in that case. Extend it, still only when the tab becomes visible and the stream is not connected, to the open language's lookups and to preferences. That is the catch-up for a machine that slept longer than the stream keeps. It is not a timer.
 
-Keep the stream long enough for a reconnect and short enough to stay small: on the order of a few hundred events, expiring after a day. Set those limits explicitly.
+The stream keeps the newest 500 events. Each emit sets the key to expire one day later. A quiet channel disappears after a day. A busy one keeps the newest 500.
 
 ## A stale passage save
 

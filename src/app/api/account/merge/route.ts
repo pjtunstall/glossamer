@@ -1,4 +1,5 @@
 import { ACCOUNT_MAX_BODY_BYTES, WRITE_BATCH } from "@/lib/config";
+import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import { dbConstraintMessage } from "@/lib/limitMessages";
 import {
   chunkArray,
@@ -145,6 +146,7 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
+    await emitLibraryChange(auth.userId, { scope: "library" });
     return privateJson(result);
   } catch (error) {
     const failure = limitFailureFromDbError(error);

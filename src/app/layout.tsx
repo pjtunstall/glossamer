@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import Script from "next/script";
+import { RealtimeRoot } from "@/components/RealtimeRoot";
 import { fontVariables } from "@/lib/fonts";
 import { PALETTE_BOOT_SCRIPT } from "@/lib/palette";
 import "./globals.css";
@@ -16,7 +17,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={fontVariables} suppressHydrationWarning>
       <body>
-        {children}
+        <RealtimeRoot>{children}</RealtimeRoot>
         <Script id="glossamer-palette" strategy="beforeInteractive" nonce={nonce}>
           {PALETTE_BOOT_SCRIPT}
         </Script>

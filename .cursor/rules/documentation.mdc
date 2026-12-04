@@ -1,0 +1,53 @@
+---
+description: Avoid the hard-to-read constructions when writing documentation
+globs: "**/*.md"
+alwaysApply: false
+---
+
+# Documentation language
+
+When writing documentation, avoid the six constructions in Clark, Martin, and Mahowald, “Why is AI-generated language so hard to understand?” (arXiv:2610.29162). Each one costs readers extra work. Prefer the ordinary wording that says the same thing.
+
+## Rare word sequences
+
+A rare sequence is a word pair or triple a reader would not predict: an unattested bigram, or a stretch with high trigram surprisal. Predictable wording is faster to read.
+
+- Avoid: “the part most setup advice glosses over”
+- Prefer: “the part most setup guides skip”
+
+## Long dependencies
+
+Dependency length is the distance between words that belong together, such as a verb and its subject or object. A long gap strains working memory.
+
+- Avoid: “The setting, which you change on the account page after you sign in and before you import a library, controls sync.”
+- Prefer: “A setting controls sync. Change it on the account page after you sign in, and before you import a library.”
+
+Keep a head next to what it modifies. Split the sentence when the interruption is long.
+
+## Object relative clauses
+
+An object relative clause modifies a noun that is the object of that clause: “the house [that] the contractors built.” That order is harder than a subject relative (“the contractors who built the house”). Dropping “that” or “which” makes it harder still.
+
+- Avoid: “The file the import step wrote is the one you open.”
+- Prefer: “Open the file that the import step wrote.” Or: “The import step writes a file. Open that file.”
+
+## Stacked noun compounds
+
+A stacked noun compound is three or more nouns in a row, each modifying the next. The bracket is ambiguous, as in “squad helps dog bite victim,” and it slows reading. Ordinary two-word compounds (“user account”) are fine.
+
+- Avoid: “guest library merge conflict resolution”
+- Prefer: “how a guest library resolves a merge conflict”
+
+## Denominal verbs
+
+A denominal verb is a noun used as a verb. Established ones (“email,” “host”) are fine. A novel conversion, such as “footnote it” or “calendar it,” forces the reader to re-parse the word. The usual alternative is a short phrase (“put the whiskey in a bottle” rather than an ad-hoc “bottle”).
+
+- Avoid: “Footnote the limit in the setup section.”
+- Prefer: “Mention the limit in a footnote in the setup section.”
+
+## Inanimate subjects of animate verbs
+
+This is an inanimate subject with a verb that normally needs a person or animal: “`is_file()` swallows that,” “this asymmetry bites.” Readers use animacy while parsing, and the mismatch triggers a reanalysis. Say what actually happens.
+
+- Avoid: “The parser swallows a bad token and returns null.”
+- Prefer: “The parser skips a bad token and returns null.”
