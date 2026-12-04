@@ -44,4 +44,4 @@ A signed-in device does pick up texts. It does that on a reload, and when a tab 
 
 - **Another device.** A signed-in tab reloads texts when its window gains focus or the document becomes visible, if the paste form is closed and at least 30 seconds have passed since the last such reload (`FOCUS_REFRESH_INTERVAL_MS`). The request is `GET /api/texts`: every saved text, full passage included, changed or not. The open text stays open when its id is still in the list, so an edit to that passage shows up. History, context sentences, and preferences are left as they are. History loads again only when the open text’s id or language changes, including when that text was deleted and another one opens. A signed-out tab does not do this refresh. Two idle signed-in windows on different devices stay as they are until one regains focus or visibility, or reloads.
 
-[description.md](description.md) (storage and network model).
+[description.md](description.md) (storage and network model). The plan is [cross-device-sync.md](cross-device-sync.md).
