@@ -130,7 +130,12 @@ export function AuthControls({
           {busy ? (
             <BrandMark className="sign-in-dialog__mark brand__mark brand__mark--busy-reverse" />
           ) : null}
-          <p className="sync-dialog__body">Choose a provider.</p>
+          <p className="sync-dialog__body">
+            When you sign in for the first time to a new account, you'll have
+            the option to add data you already saved in this browser or leave it
+            here for when you sign out. Signing in to an existing account,
+            always leaves unsigned-in data in the browser for when you sign out.
+          </p>
         </div>
         <div className="sign-in-dialog__actions">
           {githubConfigured ? (
