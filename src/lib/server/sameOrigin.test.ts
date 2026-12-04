@@ -10,9 +10,9 @@ function request(origin: string | null, url = "https://glossamer.example/api/syn
 }
 
 describe("mutationOriginAllowed", () => {
-  it("allows a missing origin and this site, and rejects another site", () => {
+  it("allows this site, and rejects a missing origin or another site", () => {
     const authUrl = "https://glossamer.example";
-    expect(mutationOriginAllowed(request(null), authUrl)).toBe(true);
+    expect(mutationOriginAllowed(request(null), authUrl)).toBe(false);
     expect(mutationOriginAllowed(request("https://glossamer.example"), authUrl)).toBe(true);
     expect(mutationOriginAllowed(request("https://evil.example"), authUrl)).toBe(false);
     expect(mutationOriginAllowed(request("not a url"), authUrl)).toBe(false);

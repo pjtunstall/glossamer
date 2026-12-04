@@ -142,7 +142,7 @@ Sign-in by sending the browser to GitHub or Google and accepting the identity th
 
 ### Origin
 
-The scheme, host, and port a request claims to come from, such as `https://example.com`. State-changing account routes reject an Origin header that is present and is neither this request’s own URL nor `BETTER_AUTH_URL`. A request with no Origin header is allowed.
+The scheme, host, and port a request claims to come from, such as `https://example.com`. State-changing account routes reject a request whose Origin header is missing or is neither this request’s own URL nor `BETTER_AUTH_URL`.
 
 ### Paint
 

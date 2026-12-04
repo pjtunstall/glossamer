@@ -1,7 +1,7 @@
 /**
- * A browser mutation whose `Origin` is some other site is rejected.
- * A missing `Origin` is allowed: non-browser clients omit it, and SameSite
- * already withholds the session cookie on a cross-site POST.
+ * A state-changing request must name an allowed `Origin`. A missing header is
+ * rejected: browsers send `Origin` on these methods, and a client that omits
+ * it would otherwise depend only on the cookie's SameSite attribute.
  * The allow-list is the request URL and `BETTER_AUTH_URL` only. Forwarded
  * host headers are client-settable, so they are not trusted.
  */
@@ -10,7 +10,7 @@ export function mutationOriginAllowed(
   authUrl: string | undefined = process.env.BETTER_AUTH_URL,
 ): boolean {
   const origin = request.headers.get("origin");
-  if (!origin) return true;
+  if (!origin) return false;
 
   let sent: string;
   try {
