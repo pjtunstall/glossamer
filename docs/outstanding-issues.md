@@ -4,27 +4,27 @@ What [description.md](description.md) and [terminology.md](terminology.md) still
 
 Priority is how soon the item is worth changing.
 
-- **High.** Critical bugs; anything that leaves data in an inconsistent state; terminology or documentation so confusing that it blocks progress.
+- **High.** Critical bugs; anything that leaves data in an inconsistent state.
 - **Medium.** A reader can be left with a stale library, a missed lookup, or a deployment that can be driven past its stated limits.
-- **Low.** A documented bound, a cache, or a choice that leaves saved texts in place.
+- **Low.** Poor style of code or documentation.
 
 ## Contents
 
-- [Clarify terminology](#clarify-terminology) — high
-- [Clarify documentation](#clarify-documentation) — high
+- [Overhaul terminology](#clarify-terminology) — low
+- [Overhaul documentation](#clarify-documentation) — low
 
-## Clarify terminology
+## Overhaul terminology
 
-**Priority: high.**
+**Priority: low.**
 
-We need to clarify our terminology, as detailed in [terminology.md](terminology.md), and then update code and docs, including [glossary](glossary.md) and [openapi.yaml](../openapi.yaml).
+Overhaul terminology to make it clearer. Sometimes terms are overloaded. Sometimes we need to pick one consistent term where we currently use various synonyms. See [terminology.md](terminology.md), and then update code and docs, including [glossary](glossary.md) and [openapi.yaml](../openapi.yaml).
 
 [terminology.md](terminology.md), [glossary](glossary.md), [openapi.yaml](../openapi.yaml).
 
-## Clarify documentation
+## Overhaul documentation
 
-**Priority: high.**
+**Priority: low.**
 
-Overhaul documentation to make it readable.
+Once known issues of terminology have been fixed, overhaul the documentation to make it readable.
 
 [description.md](description.md), [lessons](lessons.md).

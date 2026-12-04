@@ -68,7 +68,7 @@ There is no `middleware.ts`. Document requests go through `src/proxy.ts`, which 
 | `POST /api/texts` | Session | Creates a saved text under advisory lock `1` (20 MiB UTF-8 quota, title disambiguation). Idempotent on `(user_id, id)`: returns `201` on create, `200` on retry. |
 | `PATCH /api/texts/[id]` | Session | Updates a saved text in place under advisory lock `1` (title disambiguation excluding `id`, 20 MiB UTF-8 quota). |
 | `DELETE /api/texts/[id]` | Session | Deletes a saved text row (`{ ok: true }`, idempotent). Leaves lookup history and contexts intact. |
-| `GET /api/lookups?lang` | Session | Lists lookup history ordered by `(looked_up_at DESC, id DESC)`, optionally filtered by `lang`. |
+| `GET /api/lookups?lang` | Session | Returns one page of lookup history for `lang`, newest first (`looked_up_at`, then `id`). `before` and `before_id` ask for the next older page. |
 | `POST /api/lookups` | Session | Inserts a lookup (`ON CONFLICT DO NOTHING`) and, inside a savepoint, any deterministic context sentence, returning `{ lookup, contexts, contextError? }`. |
 | `PATCH /api/lookups/[id]` | Session | Updates `lemma` / `chain` on a lookup (promoting `not_found` → `found` when settled) and returns `{ lookup, promoted, contexts, contextError? }`. |
 | `DELETE /api/lookups/[id]` | Session | Deletes a lookup and, in the same transaction, prunes its context sentence if no sibling lookup for `(user_id, language, lemma)` shares it. |
@@ -110,7 +110,7 @@ The first HTML is the header alone, with the mark spinning. A status sentence wa
 
 **Edit a text.** The Edit text button opens that same form, already filled in. Saving an unchanged draft does nothing. While that row is still in the active library, any change — title, language, or passage text — calls `store.updateText`, updating it in place under the same id (`PATCH /api/texts/[id]` when signed in, or in `glossamer-guest` when signed out). Signing out or switching accounts while the form is open keeps the draft on screen and clears that id. Saving then calls `store.createText` in the library that is active now. An update that comes back `not_found` does the same. Lookup history stays with the language, not with the text id.
 
-**Read and look up.** Each word-like token is a button. A click resolves the word against Wiktionary and shows the entry. A hit appends a history row for that language (`store.recordLookup`). A miss is shown and is not stored. The history list is the default definitions view. Clicking a history row shows it again and does not add a row. A trash control deletes that history row (`store.deleteLookup`). The Highlight item in the menu marks every case-insensitive match of the last clicked [surface](glossary.md#surface) on the current page. A header search looks up a typed word in the language of the open text, with an empty context sentence. A search that misses is not stored either.
+**Read and look up.** Each word-like token is a button. A click resolves the word against Wiktionary and shows the entry. A hit appends a history row for that language (`store.recordLookup`). A miss is shown and is not stored. The history list is the default definitions view. It loads 40 rows at a time, newest first. Scrolling to the end of the list loads the next 40. When the history changes on another device, the list shows the newest page again. Clicking a history row shows it again and does not add a row. A trash control deletes that history row (`store.deleteLookup`). The Highlight item in the menu marks every case-insensitive match of the last clicked [surface](glossary.md#surface) on the current page. A header search looks up a typed word in the language of the open text, with an empty context sentence. A search that misses is not stored either.
 
 **Account.** Sign in is GitHub, Google, or both, whichever credentials exist. Once signed in, the header shows the provider avatar when `user.image` is an `https` URL on `avatars.githubusercontent.com` or a `googleusercontent.com` host. That image’s accessible name is the account name, or the email when the name is empty, and its tooltip is the email. Any other stored image, or an image that fails to load, shows the name instead. A compact layout still hides the name and keeps the avatar. The sign-in dialog says “Choose a provider,” then explains that texts saved while signed in stay with the account, and that texts already in this browser can be added on a new account or otherwise stay here until you sign out. `GET /api/bootstrap` always runs first. When this session created the account (`isNewAccountSession`: the user row and the session are within 60 seconds of each other) and `glossamer-guest` holds saved rows, a dialog (`SignInSyncDialog`) asks whether to bring them in. Signing in to an older account does not ask; guest rows stay in this browser for the next time you are signed out:
 
@@ -135,6 +135,7 @@ All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, th
 | `MAX_TEXT_CHARS` | 20,000 | Max one source text. |
 | `MAX_TEXTS_MB` | 20 | Max total saved texts per user (UTF-8 bytes). |
 | `MAX_LOOKUPS` | 10,000 | Max lookup history rows per user. A further row is refused. |
+| `LOOKUP_PAGE_SIZE` | 40 | Lookup history rows in one page. |
 | `MAX_CONTEXTS` | 10,000 | Max context sentences per user. A further row is refused. |
 | `MAX_TITLE_CHARS` | 48 | Title length. |
 | `MAX_LANGUAGE_CHARS` | 32 | Language code. |
@@ -175,13 +176,13 @@ The paste form’s `draftLanguage` and `draftLanguageLabel` are form state. Choo
 
 Browser IndexedDB databases:
 
-- `glossamer-guest` (`src/lib/db/guestDb.ts`, Dexie version 6) — used only when signed out. Version 6 dropped legacy `definitions`, `deletions`, and `meta` stores and stripped sync metadata from existing guest rows.
+- `glossamer-guest` (`src/lib/db/guestDb.ts`, Dexie version 7) — used only when signed out. Version 6 dropped legacy `definitions`, `deletions`, and `meta` stores and stripped sync metadata from existing guest rows. Version 7 adds the `[language+looked_up_at+id]` index so a history page can be read without loading every row.
 - `glossamer-definitions` (`src/lib/db/definitionsDb.ts`, Dexie version 1) — shared public Wiktionary cache used by both guest and signed-in sessions. Holds no personal data.
 
 | Database / Store | Contents | Evicted automatically? |
 | --- | --- | --- |
 | `glossamer-guest` → `texts` | `id`, `title`, `language`, `languageLabel`, `content`, `created_at`, `updated_at` | No. An insert or edit over the per-text cap or the 20 MiB total cap is rejected. |
-| `glossamer-guest` → `lookups` | `id`, `language`, `edition`, `surface`, `sentence`, `lemma`, `chain` (page titles shown), `status` (`found` \| `not_found`), `looked_up_at` | No. A new row past 10,000 is refused. |
+| `glossamer-guest` → `lookups` | `id`, `language`, `edition`, `surface`, `sentence`, `lemma`, `chain` (page titles shown), `status` (`found` \| `not_found`), `looked_up_at`. Indexed by `[language+looked_up_at+id]`. | No. A new row past 10,000 is refused. |
 | `glossamer-guest` → `contexts` | `id` (`ctx_<base64url-sha256>`), `language`, `lemma`, `sentence`, `created_at`. Unique on `[language+lemma+sentence]`. | No. A new row past 10,000 is refused. |
 | `glossamer-definitions` → `definitions` | Key `[edition+language+headword]`, trimmed JSON, `cached_at`, `accessed_at`, `byte_size`, `schema_version` | Yes. LRU above 100 MB. Never sent to the server. |
 

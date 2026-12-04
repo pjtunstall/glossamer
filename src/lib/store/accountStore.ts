@@ -12,10 +12,13 @@ import type {
   RecordLookupOutput,
   UpdateTextInput,
 } from "./LibraryStore";
+import { isLookupCursor } from "@/lib/lookup/historyPage";
 import type {
   ExportPayload,
   GuestSnapshot,
+  LookupCursor,
   LookupItem,
+  LookupPage,
   StoreResult,
   TextItem,
   UserPreferences,
@@ -128,15 +131,30 @@ export function createAccountStore(
       return res.ok ? { ok: true, value: res.value.preferences } : res;
     },
 
-    async listLookups(language: string): Promise<StoreResult<LookupItem[]>> {
-      const res = await apiFetchJson<{ lookups: LookupItem[] }>(
-        `/api/lookups?lang=${encodeURIComponent(language)}`,
-        {
-          ...netOpts,
-          method: "GET",
+    async listLookups(
+      language: string,
+      cursor?: LookupCursor | null,
+    ): Promise<StoreResult<LookupPage>> {
+      const params = new URLSearchParams({ lang: language });
+      if (cursor) {
+        params.set("before", String(cursor.looked_up_at));
+        params.set("before_id", cursor.id);
+      }
+      const res = await apiFetchJson<{
+        lookups: LookupItem[];
+        next: LookupCursor | null;
+      }>(`/api/lookups?${params.toString()}`, {
+        ...netOpts,
+        method: "GET",
+      });
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        value: {
+          lookups: res.value.lookups,
+          next: isLookupCursor(res.value.next) ? res.value.next : null,
         },
-      );
-      return res.ok ? { ok: true, value: res.value.lookups } : res;
+      };
     },
 
     async recordLookup(

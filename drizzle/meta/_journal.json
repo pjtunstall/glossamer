@@ -113,6 +113,13 @@
       "when": 1796560000000,
       "tag": "0015_drop_sync_state",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796640000000,
+      "tag": "0016_lookup_history_cursor",
+      "breakpoints": true
     }
   ]
 }

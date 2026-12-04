@@ -241,7 +241,7 @@ CREATE TABLE "lookups" (
 	CONSTRAINT "lookups_chain_shape" CHECK (glossamer_lookup_chain_ok("chain"))
 );
 
-CREATE INDEX "lookups_user_lang_looked_up_idx" ON "lookups" USING btree ("user_id", "language", "looked_up_at");
+CREATE INDEX "lookups_user_lang_looked_up_idx" ON "lookups" USING btree ("user_id", "language", "looked_up_at" DESC, "id" COLLATE "C" DESC);
 
 CREATE TRIGGER lookups_enforce_user_cap_trg
   BEFORE INSERT ON lookups

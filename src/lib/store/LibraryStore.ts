@@ -1,7 +1,9 @@
 import type { ImportSkip } from "@/lib/db/exportImport";
 import type {
   ExportPayload,
+  LookupCursor,
   LookupItem,
+  LookupPage,
   StoreResult,
   TextItem,
   UserPreferences,
@@ -71,7 +73,10 @@ export type LibraryStore = {
 
   readPreferences(): Promise<StoreResult<UserPreferences | null>>;
 
-  listLookups(language: string): Promise<StoreResult<LookupItem[]>>;
+  listLookups(
+    language: string,
+    cursor?: LookupCursor | null,
+  ): Promise<StoreResult<LookupPage>>;
   recordLookup(
     input: RecordLookupInput,
   ): Promise<StoreResult<RecordLookupOutput>>;

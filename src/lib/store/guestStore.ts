@@ -1,4 +1,5 @@
-import { EDITION, MAX_CONTEXTS, MAX_LOOKUPS } from "@/lib/config";
+import Dexie from "dexie";
+import { EDITION, LOOKUP_PAGE_SIZE, MAX_CONTEXTS, MAX_LOOKUPS } from "@/lib/config";
 import { contextId } from "@/lib/contextId";
 import { parseExportPayload } from "@/lib/db/exportImport";
 import { getLeanGuestDb, type GuestDB } from "@/lib/db/guestDb";
@@ -10,6 +11,7 @@ import {
   lookupsCapMessage,
 } from "@/lib/limitMessages";
 import { clampLookupChain } from "@/lib/lookup/chain";
+import { compareLookupKeys, lookupPageFromNewest } from "@/lib/lookup/historyPage";
 import { admitsRows } from "@/lib/rowCap";
 import {
   clampContextSentence,
@@ -43,7 +45,9 @@ import type {
   ContextItem,
   ExportPayload,
   GuestSnapshot,
+  LookupCursor,
   LookupItem,
+  LookupPage,
   StoreResult,
   TextItem,
   UserPreferences,
@@ -71,15 +75,7 @@ function sortTexts(rows: TextItem[]): TextItem[] {
 }
 
 function sortLookups(rows: LookupItem[]): LookupItem[] {
-  return [...rows].sort((a, b) =>
-    a.looked_up_at !== b.looked_up_at
-      ? b.looked_up_at - a.looked_up_at
-      : a.id > b.id
-        ? -1
-        : a.id < b.id
-          ? 1
-          : 0,
-  );
+  return [...rows].sort((a, b) => compareLookupKeys(b, a));
 }
 
 function sortContexts(rows: ContextItem[]): ContextItem[] {
@@ -336,13 +332,32 @@ export function createGuestStore(options: GuestStoreOptions = {}): LibraryStore 
       return { ok: true, value: undefined };
     },
 
-    async listLookups(language: string): Promise<StoreResult<LookupItem[]>> {
+    async listLookups(
+      language: string,
+      cursor?: LookupCursor | null,
+    ): Promise<StoreResult<LookupPage>> {
       const db = resolveDb();
+      const lang = clampLanguage(language);
+      if (!lang) return { ok: true, value: { lookups: [], next: null } };
+
+      const upper = cursor
+        ? [lang, cursor.looked_up_at, cursor.id]
+        : [lang, Dexie.maxKey, Dexie.maxKey];
       const rows = await db.lookups
-        .where("language")
-        .equals(clampLanguage(language))
+        .where("[language+looked_up_at+id]")
+        .between(
+          [lang, Dexie.minKey, Dexie.minKey],
+          upper,
+          true,
+          !cursor,
+        )
+        .reverse()
+        .limit(LOOKUP_PAGE_SIZE + 1)
         .toArray();
-      return { ok: true, value: sortLookups(rows) };
+      return {
+        ok: true,
+        value: lookupPageFromNewest(rows, LOOKUP_PAGE_SIZE),
+      };
     },
 
     async recordLookup(

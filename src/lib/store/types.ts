@@ -12,6 +12,18 @@ export type TextItem = {
   updated_at: number;
 };
 
+/** Keyset cursor for the next older page of lookup history. */
+export type LookupCursor = {
+  looked_up_at: number;
+  id: string;
+};
+
+export type LookupPage = {
+  lookups: LookupItem[];
+  /** Set when an older page exists. The pair is the last row of this page. */
+  next: LookupCursor | null;
+};
+
 export type LookupItem = {
   id: string;
   language: string;

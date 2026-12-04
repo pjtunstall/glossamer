@@ -65,6 +65,12 @@ export const MAX_TEXTS_BYTES = MAX_TEXTS_MB * BYTES_PER_MB;
 export const MAX_LOOKUPS = 10_000;
 
 /**
+ * Lookup history rows in one page. The list loads the next page when the
+ * reader scrolls to the end. Newest rows come first.
+ */
+export const LOOKUP_PAGE_SIZE = 40;
+
+/**
  * Max context sentences per user. A new row past this is refused.
  * Older rows are kept. Same number in drizzle/0006_row_caps.sql.
  */

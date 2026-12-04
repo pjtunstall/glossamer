@@ -5,6 +5,7 @@
 - [What is this?](#what-is-this)
 - [What is it made of?](#what-is-it-made-of)
 - [How does it work?](#how-does-it-work)
+- [What remains to be done?](#what-remains-to-be-done)
 - [Credits](#credits)
 
 ## What is this?
@@ -30,6 +31,10 @@ Alternatively, you can sign in with GitHub or Google. When signed in, your libra
 ## How does it work?
 
 [docs/description.md](docs/description.md)
+
+## What remains to be done?
+
+I'd like to revise the terminology (in variable names and documentation) for clarity, and rewrite the current sloppy documentation.
 
 ## Credits
 

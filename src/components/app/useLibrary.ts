@@ -35,7 +35,7 @@ import {
 } from "@/lib/store/guestPreferences";
 import { countGuestData, createGuestStore } from "@/lib/store/guestStore";
 import type { LibraryStore } from "@/lib/store/LibraryStore";
-import type { LookupItem, TextItem, UserPreferences } from "@/lib/store/types";
+import type { LookupPage, TextItem, UserPreferences } from "@/lib/store/types";
 import { paginateText } from "@/lib/text/paginate";
 import {
   useEffect,
@@ -54,7 +54,7 @@ import type { StorageNoteApi } from "./useStorageNote";
 
 export type RemoteLibrarySink = {
   onTextMissing: () => void;
-  onHistory: (rows: LookupItem[]) => void;
+  onHistory: (page: LookupPage) => void;
 };
 
 type UseLibraryOptions = {

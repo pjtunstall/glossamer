@@ -186,6 +186,35 @@ describe("createAccountStore", () => {
     expect(fetchDel).toHaveBeenCalledTimes(1);
   });
 
+  it("requests the next history page with the cursor pair", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      jsonResponse({
+        lookups: [],
+        next: { looked_up_at: 20, id: "older" },
+      }),
+    );
+    const store = createAccountStore("user-1", {
+      fetchImpl,
+      isOnline: () => true,
+      sleep: async () => undefined,
+      storage: makeMemoryStorage(),
+    });
+
+    const page = await store.listLookups("la", {
+      looked_up_at: 30,
+      id: "newer",
+    });
+
+    expect(page.ok).toBe(true);
+    if (page.ok) {
+      expect(page.value.next).toEqual({ looked_up_at: 20, id: "older" });
+    }
+    expect(fetchImpl).toHaveBeenCalledWith(
+      "/api/lookups?lang=la&before=30&before_id=newer",
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
   it("merges guest snapshot via POST /api/account/merge", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(
       jsonResponse({

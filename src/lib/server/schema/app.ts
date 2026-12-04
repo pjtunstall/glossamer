@@ -133,7 +133,8 @@ export const lookups = pgTable(
     index("lookups_user_lang_looked_up_idx").on(
       table.userId,
       table.language,
-      table.lookedUpAt,
+      table.lookedUpAt.desc(),
+      sql`${table.id} collate "C" desc`,
     ),
     check(
       "lookups_id_len",

@@ -16,7 +16,7 @@ Check for names that are relics of old ways of doing things that no longer apply
 
 ## Text or passage
 
-Decide on one term. Distinguish between the content or body of the passage entry/object/row.
+Decide on one term, maybe passage as it's more distinctive. Distinguish between the content/body and the entry/object/row (including title, language, and content). Maybe use "content" so as not to clash with HTTP request/response body.
 
 ## Lookups
 

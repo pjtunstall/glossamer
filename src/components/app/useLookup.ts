@@ -9,7 +9,7 @@ import {
 } from "@/lib/lookup/runLookup";
 import { requestPersistentStorage } from "@/lib/storagePersist";
 import type { LibraryStore } from "@/lib/store/LibraryStore";
-import type { LookupItem, TextItem } from "@/lib/store/types";
+import type { LookupItem, LookupPage, TextItem } from "@/lib/store/types";
 import { contextSentenceForOffset } from "@/lib/text/contextSentence";
 import type { Page } from "@/lib/text/paginate";
 import {
@@ -62,6 +62,13 @@ export function useLookup({
     null,
   );
   const [history, setHistory] = useState<LookupItem[]>([]);
+  const [historyNext, setHistoryNext] = useState<LookupPage["next"]>(null);
+  const [historyEpoch, setHistoryEpoch] = useState(0);
+  const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
+  const historyEpochRef = useRef(0);
+  const historyNextRef = useRef<LookupPage["next"]>(null);
+  const historyLoadingRef = useRef(false);
+  const historyLanguageRef = useRef<string | null>(activeText?.language ?? null);
   const lookupRef = useRef(lookup);
   const [seenActiveId, setSeenActiveId] = useState(activeId);
   if (activeId !== seenActiveId) {
@@ -85,8 +92,25 @@ export function useLookup({
     lookupRef.current = lookup;
   }, [lookup]);
 
-  function onHistory(rows: LookupItem[]) {
-    setHistory(rows);
+  useLayoutEffect(() => {
+    historyNextRef.current = historyNext;
+  }, [historyNext]);
+
+  useLayoutEffect(() => {
+    historyLanguageRef.current = activeText?.language ?? null;
+  }, [activeText?.language]);
+
+  function replaceHistory(page: LookupPage) {
+    historyEpochRef.current += 1;
+    historyLoadingRef.current = false;
+    setHistoryEpoch(historyEpochRef.current);
+    setHistory(page.lookups);
+    setHistoryNext(page.next);
+    setHistoryLoadingMore(false);
+  }
+
+  function onHistory(page: LookupPage) {
+    replaceHistory(page);
     const lemma = lookupRef.current?.lemma;
     const language = activeText?.language;
     if (!lemma || !language) return;
@@ -389,8 +413,50 @@ export function useLookup({
   }
 
   function onTextMissing() {
-    setHistory([]);
+    replaceHistory({ lookups: [], next: null });
     setLookup(null);
+  }
+
+  async function loadMoreHistory() {
+    const cursor = historyNextRef.current;
+    const language = historyLanguageRef.current;
+    if (!cursor || !language || historyLoadingRef.current) return;
+    const epoch = historyEpochRef.current;
+    const targetStore = storeRef.current;
+    historyLoadingRef.current = true;
+    setHistoryLoadingMore(true);
+    try {
+      const res = await targetStore.listLookups(language, cursor);
+      if (
+        historyEpochRef.current !== epoch ||
+        storeRef.current !== targetStore ||
+        historyLanguageRef.current !== language
+      ) {
+        return;
+      }
+      if (!res.ok) {
+        setStorageNote(res.error.message);
+        return;
+      }
+      setHistory((current) => {
+        const seen = new Set(current.map((item) => item.id));
+        const extra = res.value.lookups.filter((item) => !seen.has(item.id));
+        return extra.length > 0 ? [...current, ...extra] : current;
+      });
+      setHistoryNext(res.value.next);
+    } catch {
+      if (
+        historyEpochRef.current === epoch &&
+        storeRef.current === targetStore
+      ) {
+        setStorageNote("Could not load more history.");
+      }
+    } finally {
+      if (historyEpochRef.current === epoch) {
+        historyLoadingRef.current = false;
+        setHistoryLoadingMore(false);
+      }
+    }
   }
 
   function clearTryAlternativeSeed() {
@@ -404,16 +470,43 @@ export function useLookup({
     const language = activeText.language;
 
     async function loadHistory() {
+      const epoch = historyEpochRef.current + 1;
+      historyEpochRef.current = epoch;
+      historyLoadingRef.current = false;
       try {
         const res = await targetStore.listLookups(language);
-        if (cancelled || storeRef.current !== targetStore) return;
+        if (
+          cancelled ||
+          epoch !== historyEpochRef.current ||
+          storeRef.current !== targetStore
+        ) {
+          return;
+        }
         if (res.ok) {
-          setHistory(res.value);
+          historyLoadingRef.current = false;
+          setHistoryEpoch(epoch);
+          setHistory(res.value.lookups);
+          setHistoryNext(res.value.next);
+          setHistoryLoadingMore(false);
         } else {
+          historyLoadingRef.current = false;
+          setHistoryEpoch(epoch);
           setHistory([]);
+          setHistoryNext(null);
+          setHistoryLoadingMore(false);
         }
       } catch {
-        if (!cancelled && storeRef.current === targetStore) setHistory([]);
+        if (
+          !cancelled &&
+          epoch === historyEpochRef.current &&
+          storeRef.current === targetStore
+        ) {
+          historyLoadingRef.current = false;
+          setHistoryEpoch(epoch);
+          setHistory([]);
+          setHistoryNext(null);
+          setHistoryLoadingMore(false);
+        }
       }
     }
 
@@ -425,8 +518,9 @@ export function useLookup({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, activeText?.id, activeText?.language]);
 
-  if (!activeText && history.length > 0) {
+  if (!activeText && (history.length > 0 || historyNext)) {
     setHistory([]);
+    setHistoryNext(null);
   }
 
   return {
@@ -436,6 +530,10 @@ export function useLookup({
     lastClicked,
     tryAlternativeSeed,
     history,
+    historyHasMore: historyNext !== null,
+    historyLoadingMore,
+    historyScrollKey: historyEpoch,
+    loadMoreHistory,
     handleWordClick,
     handleOpenLemma,
     handleRetry,

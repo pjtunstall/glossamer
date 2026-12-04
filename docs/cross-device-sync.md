@@ -32,7 +32,7 @@ An event names a scope and, for history, a language. It does not carry row bodie
 | Scope | Emitted after | Receiver reloads |
 | --- | --- | --- |
 | `texts` | `POST /api/texts`, `PATCH /api/texts/[id]`, `DELETE /api/texts/[id]` | `GET /api/texts` |
-| `lookups` | `POST /api/lookups`, `PATCH /api/lookups/[id]`, `DELETE /api/lookups/[id]` | `GET /api/lookups?lang=` when the open text uses that language, then context sentences for the open lemma if that panel is showing |
+| `lookups` | `POST /api/lookups`, `PATCH /api/lookups/[id]`, `DELETE /api/lookups/[id]` | The first page of `GET /api/lookups?lang=` when the open text uses that language, then context sentences for the open lemma if that panel is showing |
 | `preferences` | `PUT /api/preferences` | `GET /api/preferences` |
 | `library` | `POST /api/account/import`, `POST /api/account/merge`, `DELETE /api/account/data` | texts, the open language's lookups, and preferences |
 
@@ -72,8 +72,8 @@ The stream is opened only while `AccountStore` is active. The provider sends the
 
 When an event arrives:
 
-- `texts` and `library` call the same reload as `BroadcastChannel`: replace the text list from `GET /api/texts`, keep the open id if it is still there, and load lookups for the open text's language. If the open text is gone, clear the history and the open definition.
-- `lookups` loads lookups only when its language is the open text's language.
+- `texts` and `library` call the same reload as `BroadcastChannel`: replace the text list from `GET /api/texts`, keep the open id if it is still there, and load the first page of lookups for the open text's language. If the open text is gone, clear the history and the open definition.
+- `lookups` loads the first page of that language's history when the open text uses that language.
 - `preferences` applies palette and highlighting immediately. It applies language only while the paste form is closed, so an open draft keeps the language the user is editing.
 - The tab ignores a reload whose store is no longer the one that subscribed. That is the same generation check the focus refresh uses.
 

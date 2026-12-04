@@ -415,10 +415,13 @@ paths:
   /api/lookups:
     get:
       operationId: listLookups
-      summary: List lookup history rows
+      summary: List one page of lookup history
       description: >
-        Returns lookup history ordered by `(looked_up_at DESC, id DESC)`,
-        optionally filtered by passage `lang`.
+        Returns at most 40 lookup rows, newest first
+        (`looked_up_at DESC`, then `id` with `COLLATE "C" DESC`).
+        Optional `lang` limits the page to one language.
+        Pass `before` and `before_id` together to read the next older page.
+        `next` is null when no older row remains.
       tags: [Library]
       security:
         - sessionCookie: []
@@ -430,9 +433,26 @@ paths:
           schema:
             type: string
             maxLength: 32
+        - name: before
+          in: query
+          required: false
+          description: >
+            Millisecond `looked_up_at` of the last row already shown.
+            Required together with `before_id`.
+          schema:
+            type: integer
+            minimum: 0
+        - name: before_id
+          in: query
+          required: false
+          description: >
+            Id of the last row already shown. Required together with `before`.
+          schema:
+            type: string
+            maxLength: 64
       responses:
         "200":
-          description: Lookup history list.
+          description: One page of lookup history.
           headers:
             Cache-Control:
               schema:
@@ -442,12 +462,25 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [lookups]
+                required: [lookups, next]
                 properties:
                   lookups:
                     type: array
+                    maxItems: 40
                     items:
                       $ref: "#/components/schemas/Lookup"
+                  next:
+                    oneOf:
+                      - type: object
+                        required: [looked_up_at, id]
+                        properties:
+                          looked_up_at:
+                            type: integer
+                            minimum: 0
+                          id:
+                            type: string
+                            maxLength: 64
+                      - type: "null"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":

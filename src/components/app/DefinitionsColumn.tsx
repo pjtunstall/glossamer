@@ -101,6 +101,12 @@ export function DefinitionsColumn({
             onDeleteHistory={(row) => {
               void lookup.handleDeleteHistory(row);
             }}
+            historyHasMore={lookup.historyHasMore}
+            historyLoadingMore={lookup.historyLoadingMore}
+            historyScrollKey={lookup.historyScrollKey}
+            onLoadMoreHistory={() => {
+              void lookup.loadMoreHistory();
+            }}
             onBackToHistory={lookup.backToHistory}
             onBackToPrevious={lookup.backToPrevious}
             onCloseWordSearch={() => chrome.setShowWordSearch(false)}

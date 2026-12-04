@@ -1,5 +1,6 @@
+import Dexie from "dexie";
 import { describe, expect, it } from "vitest";
-import { MAX_TEXT_CHARS } from "@/lib/config";
+import { LOOKUP_PAGE_SIZE, MAX_TEXT_CHARS } from "@/lib/config";
 import type { GuestDB } from "@/lib/db/guestDb";
 import {
   clearGuestData,
@@ -31,6 +32,27 @@ function makeMemoryStorage(): Storage {
       map.set(key, value);
     },
   };
+}
+
+function compareBound(left: unknown[], right: unknown[]): number {
+  const length = Math.max(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    const cmp = compareKeyPart(left[index], right[index]);
+    if (cmp !== 0) return cmp;
+  }
+  return 0;
+}
+
+function compareKeyPart(left: unknown, right: unknown): number {
+  if (left === right) return 0;
+  if (left === Dexie.minKey || right === Dexie.maxKey) return -1;
+  if (left === Dexie.maxKey || right === Dexie.minKey) return 1;
+  if (typeof left === "number" && typeof right === "number") return left - right;
+  if (typeof left === "string" && typeof right === "string") {
+    if (left < right) return -1;
+    if (left > right) return 1;
+  }
+  return 0;
 }
 
 function makeFakeTable<T extends { id: string }>(
@@ -84,6 +106,46 @@ function makeFakeTable<T extends { id: string }>(
             },
           };
         },
+        between(
+          lower: unknown[],
+          upper: unknown[],
+          includeLower = true,
+          includeUpper = true,
+        ) {
+          const matched: T[] = [];
+          for (const row of rows.values()) {
+            const key = indexGetter?.(row, index);
+            if (!Array.isArray(key)) continue;
+            const aboveLower = compareBound(key, lower);
+            const belowUpper = compareBound(upper, key);
+            if (aboveLower < 0 || (aboveLower === 0 && !includeLower)) continue;
+            if (belowUpper < 0 || (belowUpper === 0 && !includeUpper)) continue;
+            matched.push(structuredClone(row));
+          }
+          matched.sort((a, b) => {
+            const left = indexGetter?.(a, index);
+            const right = indexGetter?.(b, index);
+            if (!Array.isArray(left) || !Array.isArray(right)) return 0;
+            return compareBound(left, right);
+          });
+          let reversed = false;
+          let limit: number | null = null;
+          const query = {
+            reverse() {
+              reversed = true;
+              return query;
+            },
+            limit(count: number) {
+              limit = count;
+              return query;
+            },
+            async toArray() {
+              const ordered = reversed ? [...matched].reverse() : matched;
+              return limit === null ? ordered : ordered.slice(0, limit);
+            },
+          };
+          return query;
+        },
       };
     },
   };
@@ -94,6 +156,9 @@ function makeFakeGuestDb(): GuestDB {
   const lookups = makeFakeTable<LookupItem>((row, index) => {
     if (index === "language") return row.language;
     if (index === "[language+lemma]") return [row.language, row.lemma];
+    if (index === "[language+looked_up_at+id]") {
+      return [row.language, row.looked_up_at, row.id];
+    }
     return undefined;
   });
   const contexts = makeFakeTable<ContextItem>((row, index) => {
@@ -274,5 +339,53 @@ describe("createGuestStore", () => {
       expect(imp.value.counts).toEqual({ texts: 1, lookups: 0, contexts: 0 });
     }
     expect(await hasGuestData(db)).toBe(true);
+  });
+
+  it("pages lookup history newest first and leaves the next page after the cursor", async () => {
+    const db = makeFakeGuestDb();
+    const store = createGuestStore({
+      getDb: () => db,
+      storage: makeMemoryStorage(),
+    });
+
+    for (let index = 0; index < LOOKUP_PAGE_SIZE + 1; index += 1) {
+      await db.lookups.put({
+        id: `row-${index}`,
+        language: "la",
+        edition: "en",
+        surface: `word-${index}`,
+        sentence: "",
+        lemma: `word-${index}`,
+        status: "found",
+        looked_up_at: 1_000 + index,
+      });
+    }
+    await db.lookups.put({
+      id: "other-lang",
+      language: "grc",
+      edition: "en",
+      surface: "logos",
+      sentence: "",
+      lemma: "logos",
+      status: "found",
+      looked_up_at: 9_000,
+    });
+
+    const first = await store.listLookups("la");
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.value.lookups).toHaveLength(LOOKUP_PAGE_SIZE);
+    expect(first.value.lookups[0]?.id).toBe(`row-${LOOKUP_PAGE_SIZE}`);
+    expect(first.value.lookups.at(-1)?.id).toBe("row-1");
+    expect(first.value.next).toEqual({
+      looked_up_at: 1_001,
+      id: "row-1",
+    });
+
+    const second = await store.listLookups("la", first.value.next);
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.value.lookups.map((row) => row.id)).toEqual(["row-0"]);
+    expect(second.value.next).toBeNull();
   });
 });

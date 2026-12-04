@@ -11,7 +11,7 @@ import type {
   TrimmedSense,
   TrimmedWordResponse,
 } from "@/lib/wiktapi/types";
-import { FormEvent, useId, useState } from "react";
+import { FormEvent, useEffect, useId, useRef, useState } from "react";
 
 type DefinitionPanelProps = {
   languageCode: string;
@@ -30,6 +30,10 @@ type DefinitionPanelProps = {
   onWordSearch: (word: string) => void;
   onSelectHistory: (row: LookupItem) => void;
   onDeleteHistory: (row: LookupItem) => void;
+  historyHasMore?: boolean;
+  historyLoadingMore?: boolean;
+  historyScrollKey?: number;
+  onLoadMoreHistory?: () => void;
   onBackToHistory: () => void;
   /** Restore the definition view left when opening history, if any. */
   onBackToPrevious?: (() => void) | null;
@@ -467,15 +471,58 @@ function TrashIcon() {
 
 function HistoryList({
   history,
+  hasMore = false,
+  loadingMore = false,
+  scrollKey = 0,
+  onLoadMore,
   onSelectHistory,
   onDeleteHistory,
   onBackToPrevious,
 }: {
   history: LookupItem[];
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  scrollKey?: number;
+  onLoadMore?: () => void;
   onSelectHistory: (row: LookupItem) => void;
   onDeleteHistory: (row: LookupItem) => void;
   onBackToPrevious?: (() => void) | null;
 }) {
+  const listRef = useRef<HTMLUListElement>(null);
+  const sentinelRef = useRef<HTMLLIElement>(null);
+  const onLoadMoreRef = useRef(onLoadMore);
+  const seenScrollKey = useRef(scrollKey);
+
+  useEffect(() => {
+    onLoadMoreRef.current = onLoadMore;
+  }, [onLoadMore]);
+
+  useEffect(() => {
+    if (seenScrollKey.current === scrollKey) return;
+    seenScrollKey.current = scrollKey;
+    const list = listRef.current;
+    const root = list?.closest(".panel__body");
+    if (root instanceof HTMLElement) root.scrollTop = 0;
+  }, [scrollKey]);
+
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel || !hasMore || loadingMore) return;
+    const root = sentinel.closest(".panel__body");
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          onLoadMoreRef.current?.();
+        }
+      },
+      {
+        root: root instanceof Element ? root : null,
+        rootMargin: "160px",
+      },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, loadingMore, history.length]);
   const previousControl = onBackToPrevious ? (
     <div className="definition-toolbar">
       <button
@@ -506,7 +553,7 @@ function HistoryList({
   return (
     <div className="history-panel">
       {previousControl}
-      <ul className="history-list">
+      <ul className="history-list" ref={listRef}>
         {history.map((row) => {
           const dimmed = row.status === "not_found";
           const label = row.lemma
@@ -544,6 +591,15 @@ function HistoryList({
             </li>
           );
         })}
+        {hasMore ? (
+          <li ref={sentinelRef} className="history-list__more">
+            {loadingMore ? (
+              <p className="wait-note" role="status">
+                <AnimatedEllipsis text="Loading more…" />
+              </p>
+            ) : null}
+          </li>
+        ) : null}
       </ul>
     </div>
   );
@@ -563,6 +619,10 @@ export function DefinitionPanel({
   onWordSearch,
   onSelectHistory,
   onDeleteHistory,
+  historyHasMore = false,
+  historyLoadingMore = false,
+  historyScrollKey = 0,
+  onLoadMoreHistory,
   onBackToHistory,
   onBackToPrevious,
   onCloseWordSearch,
@@ -608,6 +668,10 @@ export function DefinitionPanel({
     return (
       <HistoryList
         history={history}
+        hasMore={historyHasMore}
+        loadingMore={historyLoadingMore}
+        scrollKey={historyScrollKey}
+        onLoadMore={onLoadMoreHistory}
         onSelectHistory={onSelectHistory}
         onDeleteHistory={onDeleteHistory}
         onBackToPrevious={onBackToPrevious}

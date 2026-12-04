@@ -1,4 +1,5 @@
-import { EDITION } from "@/lib/config";
+import { EDITION, LOOKUP_PAGE_SIZE } from "@/lib/config";
+import { lookupPageFromNewest } from "@/lib/lookup/historyPage";
 import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import { contextId } from "@/lib/contextId";
 import { dbConstraintMessage } from "@/lib/limitMessages";
@@ -15,11 +16,47 @@ import { contexts, lookups } from "@/lib/server/schema";
 import {
   clampContextSentence,
   clampLanguage,
+  isValidId,
   normalizeLookupFields,
 } from "@/lib/validateLimits";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 
 const MAX_LOOKUP_BODY_BYTES = 64 * 1024;
+
+function readHistoryCursor(
+  url: URL,
+): { ok: true; cursor: { looked_up_at: number; id: string } | null } | { ok: false; response: Response } {
+  const beforeRaw = url.searchParams.get("before");
+  const beforeId = url.searchParams.get("before_id");
+  if (beforeRaw === null && beforeId === null) {
+    return { ok: true, cursor: null };
+  }
+  if (
+    beforeRaw === null ||
+    beforeId === null ||
+    !/^\d+$/.test(beforeRaw) ||
+    !isValidId(beforeId)
+  ) {
+    return {
+      ok: false,
+      response: privateJson(
+        { error: "That history page cursor is invalid.", code: "invalid_cursor" },
+        400,
+      ),
+    };
+  }
+  const lookedUpAt = Number(beforeRaw);
+  if (!Number.isSafeInteger(lookedUpAt)) {
+    return {
+      ok: false,
+      response: privateJson(
+        { error: "That history page cursor is invalid.", code: "invalid_cursor" },
+        400,
+      ),
+    };
+  }
+  return { ok: true, cursor: { looked_up_at: lookedUpAt, id: beforeId } };
+}
 
 export async function GET(request: Request): Promise<Response> {
   const auth = await requireAccountAuth(request);
@@ -28,19 +65,29 @@ export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const rawLang = url.searchParams.get("lang");
   const lang = rawLang ? clampLanguage(rawLang) : null;
+  const parsedCursor = readHistoryCursor(url);
+  if (!parsedCursor.ok) return parsedCursor.response;
+  const cursor = parsedCursor.cursor;
 
   const db = getSql();
   const rows = await db
     .select()
     .from(lookups)
     .where(
-      lang
-        ? and(eq(lookups.userId, auth.userId), eq(lookups.language, lang))
-        : eq(lookups.userId, auth.userId),
+      and(
+        eq(lookups.userId, auth.userId),
+        lang ? eq(lookups.language, lang) : undefined,
+        cursor
+          ? sql`(${lookups.lookedUpAt}, ${lookups.id} collate "C") < (${new Date(cursor.looked_up_at)}, ${cursor.id} collate "C")`
+          : undefined,
+      ),
     )
-    .orderBy(desc(lookups.lookedUpAt), desc(lookups.id));
+    .orderBy(desc(lookups.lookedUpAt), desc(sql`${lookups.id} collate "C"`))
+    .limit(LOOKUP_PAGE_SIZE + 1);
 
-  return privateJson({ lookups: rows.map(serializeLookup) });
+  return privateJson(
+    lookupPageFromNewest(rows.map(serializeLookup), LOOKUP_PAGE_SIZE),
+  );
 }
 
 export async function POST(request: Request): Promise<Response> {

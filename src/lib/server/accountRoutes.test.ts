@@ -428,7 +428,69 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
     const listLa = await getLookups(
       new Request("http://localhost/api/lookups?lang=la"),
     );
-    expect((await listLa.json()).lookups).toHaveLength(1);
+    const listBody = await listLa.json();
+    expect(listBody.lookups).toHaveLength(1);
+    expect(listBody.next).toBeNull();
+  }, 20_000);
+
+  it("pages lookup history by looked_up_at and id", async () => {
+    const created: { id: string; looked_up_at: number }[] = [
+      { id: "lookup-c", looked_up_at: 3000 },
+      { id: "lookup-b", looked_up_at: 2000 },
+      { id: "lookup-a", looked_up_at: 2000 },
+    ];
+    for (const row of created) {
+      const res = await postLookup(
+        jsonReq("http://localhost/api/lookups", "POST", {
+          id: row.id,
+          language: "x-page",
+          surface: row.id,
+          sentence: "",
+          lemma: row.id,
+          status: "found",
+          looked_up_at: row.looked_up_at,
+        }),
+      );
+      expect(res.status).toBe(201);
+    }
+    await postLookup(
+      jsonReq("http://localhost/api/lookups", "POST", {
+        id: "lookup-grc",
+        language: "grc",
+        surface: "logos",
+        sentence: "",
+        lemma: "logos",
+        status: "found",
+        looked_up_at: 9000,
+      }),
+    );
+
+    const first = await getLookups(
+      new Request("http://localhost/api/lookups?lang=x-page"),
+    );
+    const firstBody = await first.json();
+    expect(firstBody.lookups.map((row: { id: string }) => row.id)).toEqual([
+      "lookup-c",
+      "lookup-b",
+      "lookup-a",
+    ]);
+    expect(firstBody.next).toBeNull();
+
+    const older = await getLookups(
+      new Request(
+        "http://localhost/api/lookups?lang=x-page&before=2000&before_id=lookup-b",
+      ),
+    );
+    const olderBody = await older.json();
+    expect(olderBody.lookups.map((row: { id: string }) => row.id)).toEqual([
+      "lookup-a",
+    ]);
+    expect(olderBody.next).toBeNull();
+
+    const bad = await getLookups(
+      new Request("http://localhost/api/lookups?lang=x-page&before=2000"),
+    );
+    expect(bad.status).toBe(400);
   }, 20_000);
 
   it("handles preferences PUT, account merge, export/import round-trip, and fresh-session data delete", async () => {

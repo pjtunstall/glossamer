@@ -43,7 +43,8 @@ function keepOldestContextIds(
  * Versions 1–5 are preserved so browsers upgrading from the previous offline-sync
  * schema migrate cleanly without a Dexie VersionError. Version 6 drops the
  * obsolete `definitions` (moved to `glossamer-definitions`), `deletions`, and
- * `meta` tables and strips sync fields from stored guest rows.
+ * `meta` tables and strips sync fields from stored guest rows. Version 7 adds
+ * `[language+looked_up_at+id]` so history can load one page at a time.
  */
 export function createGuestDb(name = GUEST_DB_NAME): GuestDB {
   const db = new Dexie(name) as GuestDB;
@@ -165,6 +166,11 @@ export function createGuestDb(name = GUEST_DB_NAME): GuestDB {
         await contextsTable.put(clean);
       }
     });
+
+  db.version(7).stores({
+    lookups:
+      "id, [language+lemma], looked_up_at, language, [language+looked_up_at+id]",
+  });
 
   return db;
 }
