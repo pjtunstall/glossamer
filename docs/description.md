@@ -59,7 +59,7 @@ flowchart LR
   auth --> neon
 ```
 
-There is no `middleware.ts`. Document requests go through `src/proxy.ts`, which sets the [CSP](glossary.md#csp) [nonce](glossary.md#nonce) for that request. The proxy does not enforce auth. Each route handler enforces auth itself, or it does not.
+There is no `middleware.ts`. Document requests go through `src/proxy.ts`, which sets the [CSP](glossary.md#csp) [nonce](glossary.md#nonce) for that request and does not check the session. `GET /api/define` and `GET /api/languages` are public. `/api/auth/[...all]` is Better Auth’s own handler. Every other route checks the session inside the handler before it reads or writes data.
 
 | Route | Auth | What it does |
 | --- | --- | --- |

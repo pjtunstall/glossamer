@@ -12,9 +12,9 @@
 
 Glossamer is a reading app for language learners. Paste a passage, pick its language, and click a word to see its English Wiktionary definition beside the text.
 
-You can use it in Guest Mode, without signing in. In that case, your texts, lookup history, context sentences, and preferences stay in this browser.
+You don't need an account to use it. If you prefer not to sign in, your texts, lookup history, context sentences, and preferences stay in the browser.
 
-Alternatively, you can sign in with GitHub or Google. When signed in, your library and preferences are saved directly to your account in Postgres. The first time you create an account, if this browser already has saved texts, you can bring them into the account or leave them in the browser. Signing in to an account you already have does not ask; those texts stay here until you sign out.
+Alternatively, you can sign in with GitHub or Google. In that case, your data will be saved to the cloud and synced across your devices.
 
 ## What is it made of?
 
@@ -30,11 +30,11 @@ Alternatively, you can sign in with GitHub or Google. When signed in, your libra
 
 ## How does it work?
 
-[docs/description.md](docs/description.md)
+There is a detailed, largely AI-generated [description](docs/description.md). When I have time, I'd like to rewrite this.
 
 ## What remains to be done?
 
-I'd like to clarify the terminology (in variable names and documentation), and rewrite the current sloppy documentation.
+At the very least, I'd like to clarify the terminology in variable names and documentation, and rewrite the [description](docs/description.md).
 
 ## Credits
 
