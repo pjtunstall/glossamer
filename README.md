@@ -34,7 +34,7 @@ Alternatively, you can sign in with GitHub or Google. When signed in, your libra
 
 ## What remains to be done?
 
-I'd like to revise the terminology (in variable names and documentation) for clarity, and rewrite the current sloppy documentation.
+I'd like to clarify the terminology (in variable names and documentation), and rewrite the current sloppy documentation.
 
 ## Credits
 

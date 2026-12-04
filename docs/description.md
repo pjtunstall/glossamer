@@ -17,6 +17,7 @@ This document describes the code as it runs, including its limits, failure modes
 - [What leaves the browser](#what-leaves-the-browser)
 - [Lookup behavior](#lookup-behavior)
 - [Storage and network model](#storage-and-network-model)
+  - [Cross-device library events](#cross-device-library-events)
 - [Auth lifecycle](#auth-lifecycle)
 - [Import and export](#import-and-export)
 - [Wiktapi proxy](#wiktapi-proxy)
@@ -45,6 +46,7 @@ flowchart LR
   routes["Route handlers"]
   auth["Better Auth"]
   neon[("Neon Postgres")]
+  redis[("Upstash Redis")]
   wiktapi["Wiktapi"]
 
   ui <-->|"guest mode"| guestDb
@@ -52,6 +54,7 @@ flowchart LR
   ui --> proxy --> routes
   routes -->|define / languages| wiktapi
   routes -->|library CRUD / account| neon
+  routes -->|rate limits and library events| redis
   routes -->|/api/auth| auth
   auth --> neon
 ```
@@ -66,8 +69,8 @@ There is no `middleware.ts`. Document requests go through `src/proxy.ts`, which 
 | `GET /api/bootstrap` | Session | Returns `{ preferences, texts }` ordered by `(created_at ASC, id ASC)`. [`Cache-Control`](glossary.md#cache-control) is `private, no-store`. |
 | `GET /api/texts` | Session | Lists saved texts ordered by `(created_at ASC, id ASC)`. `Cache-Control` is `private, no-store`. |
 | `POST /api/texts` | Session | Creates a saved text under advisory lock `1` (20 MiB UTF-8 quota, title disambiguation). Idempotent on `(user_id, id)`: returns `201` on create, `200` on retry. |
-| `PATCH /api/texts/[id]` | Session | Updates a saved text in place under advisory lock `1` (title disambiguation excluding `id`, 20 MiB UTF-8 quota). |
-| `DELETE /api/texts/[id]` | Session | Deletes a saved text row (`{ ok: true }`, idempotent). Leaves lookup history and contexts intact. |
+| `PATCH /api/texts/[id]` | Session | Updates a saved text in place under advisory lock `1` when the body’s millisecond `updated_at` matches the stored row (title disambiguation excluding `id`, 20 MiB UTF-8 quota). A newer row is left as it is and returned with HTTP 409. |
+| `DELETE /api/texts/[id]` | Session | Deletes a saved text when the body’s millisecond `updated_at` matches. A newer row is left as it is and returned with HTTP 409. A missing row returns `{ ok: true }`. Leaves lookup history and contexts intact. |
 | `GET /api/lookups?lang` | Session | Returns one page of lookup history for `lang`, newest first (`looked_up_at`, then `id`). `before` and `before_id` ask for the next older page. |
 | `POST /api/lookups` | Session | Inserts a lookup (`ON CONFLICT DO NOTHING`) and, inside a savepoint, any deterministic context sentence, returning `{ lookup, contexts, contextError? }`. |
 | `PATCH /api/lookups/[id]` | Session | Updates `lemma` / `chain` on a lookup (promoting `not_found` → `found` when settled) and returns `{ lookup, promoted, contexts, contextError? }`. |
@@ -78,8 +81,9 @@ There is no `middleware.ts`. Document requests go through `src/proxy.ts`, which 
 | `GET /api/account/export` | Session | Exports `{ version: 1, exported_at, preferences?, texts, lookups, contexts }`. |
 | `POST /api/account/import` | Session | Validates a version 1 export JSON and atomically replaces this user’s app rows in one Postgres transaction. |
 | `DELETE /api/account/data` | [Fresh session](glossary.md#fresh-session) | Deletes this user’s `texts`, `lookups`, `contexts`, and `preferences` in one transaction without deleting the auth user. Refused unless the session is younger than `SESSION_FRESH_AGE_SECONDS`. |
+| `GET /api/realtime` | Session | Server-Sent Events for `library.changed` on channel `user:` plus the session user id. Each connection takes one token from the account rate limit. |
 
-All authenticated `Library` and `Account` routes send `Cache-Control: private, no-store` and check `requireAccountAuth`, which verifies the Better Auth session and charges one token against the user’s shared Redis account rate limit (`allowAccountRequest`). Every Postgres query on app tables includes `user_id = session user`. The app does not add its own [CSRF](glossary.md#csrf) token: mutating routes (`POST`, `PATCH`, `PUT`, `DELETE`) reject a request whose [`Origin`](glossary.md#origin) header is missing or is neither the request URL nor `BETTER_AUTH_URL`. Fetches that change state are same-origin `fetch` calls and send the session cookie (`credentials` defaults to `same-origin`). Request bodies larger than `ACCOUNT_MAX_BODY_BYTES` (48 MiB on import/merge; smaller caps on individual CRUD writes) are refused before they are parsed.
+Authenticated `Library` and `Account` JSON routes send `Cache-Control: private, no-store` and check `requireAccountAuth`, which verifies the Better Auth session and charges one token against the user’s shared Redis account rate limit (`allowAccountRequest`). The realtime stream sends `Cache-Control: no-cache`. Every Postgres query on app tables includes `user_id = session user`. The app does not add its own [CSRF](glossary.md#csrf) token: mutating routes (`POST`, `PATCH`, `PUT`, `DELETE`) reject a request whose [`Origin`](glossary.md#origin) header is missing or is neither the request URL nor `BETTER_AUTH_URL`. Fetches that change state are same-origin `fetch` calls and send the session cookie (`credentials` defaults to `same-origin`). Request bodies larger than `ACCOUNT_MAX_BODY_BYTES` (48 MiB on import/merge; smaller caps on individual CRUD writes) are refused before they are parsed.
 
 Inbound and outbound rate limits, including the Vercel Firewall rule and Better Auth’s limiter, are described under [Rate limiting](#rate-limiting).
 
@@ -108,7 +112,7 @@ The first HTML is the header alone, with the mark spinning. A status sentence wa
 
 **Add a text.** The user searches the Wiktapi language list (plus a synthetic “Any | ?”), pastes a passage, and optionally types a title. Submit refuses a passage longer than 20,000 Unicode [code points](glossary.md#code-point), which are not [UTF-16](glossary.md#utf-16) units. When the text fits, `store.createText` writes it to `glossamer-guest` (when signed out) or `POST /api/texts` (when signed in). Titles are automatically disambiguated against existing saved texts (`Title 2`, `Title 3`, …). The reader shows one page at a time.
 
-**Edit a text.** The Edit text button opens that same form, already filled in. Saving an unchanged draft does nothing. While that row is still in the active library, any change — title, language, or passage text — calls `store.updateText`, updating it in place under the same id (`PATCH /api/texts/[id]` when signed in, or in `glossamer-guest` when signed out). Signing out or switching accounts while the form is open keeps the draft on screen and clears that id. Saving then calls `store.createText` in the library that is active now. An update that comes back `not_found` does the same. Lookup history stays with the language, not with the text id.
+**Edit a text.** The Edit text button opens that same form, already filled in. Saving an unchanged draft does nothing. While that row is still in the active library, any change — title, language, or passage text — calls `store.updateText`, updating it in place under the same id (`PATCH /api/texts/[id]` when signed in, or in `glossamer-guest` when signed out). A signed-in save sends the millisecond `updated_at` that was loaded into the form. If the stored row is newer, the server returns 409. This tab drops the draft and shows the passage from that response. Signing out or switching accounts while the form is open keeps the draft on screen and clears that id. Saving then calls `store.createText` in the library that is active now. An update that comes back `not_found` does the same. Lookup history stays with the language, not with the text id.
 
 **Read and look up.** Each word-like token is a button. A click resolves the word against Wiktionary and shows the entry. A hit appends a history row for that language (`store.recordLookup`). A miss is shown and is not stored. The history list is the default definitions view. It loads 40 rows at a time, newest first. Scrolling to the end of the list loads the next 40. When the history changes on another device, the list shows the newest page again. Clicking a history row shows it again and does not add a row. A trash control deletes that history row (`store.deleteLookup`). The Highlight item in the menu marks every case-insensitive match of the last clicked [surface](glossary.md#surface) on the current page. A header search looks up a typed word in the language of the open text, with an empty context sentence. A search that misses is not stored either.
 
@@ -117,7 +121,7 @@ The first HTML is the header alone, with the mark spinning. A status sentence wa
 - **Bring into account:** uploads the guest texts, lookups, and contexts to `POST /api/account/merge`, clears `glossamer-guest`, and loads the merged account library.
 - **Leave in browser:** stays signed in and does not touch `glossamer-guest`. Esc does the same. Sign out returns to those rows. Clear data, from the menu while signed out, is what deletes them.
 
-Sign-in also performs a best-effort cleanup (`cleanupLegacyUserDb`) of any legacy `glossamer-user-{id}` IndexedDB left over from the earlier local-first version. Sign out ends the session immediately (all signed-in writes were already sent directly to the server) and switches back to `GuestStore` and the guest preference record. An open text form stays open, and saving it writes a new guest text. Menu → Clear data wipes `glossamer-guest` when signed out, or calls `DELETE /api/account/data` when signed in (wiping the user’s `texts`, `lookups`, `contexts`, and `preferences` on the server while keeping the sign-in). Clear data while signed in, and close account, are accepted only while the session is younger than 10 minutes. If that window has passed, the confirmation still stands: this browser stashes the pending action, sends the user through their OAuth provider (or a short provider picker when more than one is linked), and after a fresh session returns finishes the action automatically. Menu → Close account calls `deleteUser` via Better Auth, which [cascades](glossary.md#cascade) through `session`, `account`, `preferences`, `texts`, `lookups`, and `contexts`, and resets preferences to defaults.
+Sign-in also performs a best-effort cleanup (`cleanupLegacyUserDb`) of any legacy `glossamer-user-{id}` IndexedDB left over from the earlier local-first version. Sign out ends the session immediately (all signed-in writes were already sent directly to the server) and switches back to `GuestStore` and the guest preference record. An open text form stays open, and saving it writes a new guest text. Menu → Clear data wipes `glossamer-guest` when signed out, or calls `DELETE /api/account/data` when signed in (wiping the user’s `texts`, `lookups`, `contexts`, and `preferences` on the server while keeping the sign-in). Clear data while signed in, and close account, are accepted only while the session is younger than 10 minutes. If that window has passed, the confirmation still stands: this browser stashes the pending action, sends the user through their OAuth provider (or a short provider picker when more than one is linked), and after a fresh session returns finishes the action automatically. Menu → Close account calls `deleteUser` via Better Auth, which [cascades](glossary.md#cascade) through `session`, `account`, `preferences`, `texts`, `lookups`, and `contexts`, and resets preferences to defaults. Before the user row is deleted, a `library` event is published so another signed-in tab reloads. That tab’s next library request finds no session, and the shell returns to the guest library.
 
 **Export / import.** Export downloads the active library (`GuestStore.exportAll` when signed out, or `GET /api/account/export` when signed in) as a version 1 JSON file. Import replaces texts, lookups, and contexts (plus preferences when present in the file). When the user is signed in, a confirmation says that import replaces the account, that any row absent from the file is deleted, and that a file over a size limit is not imported. Confirming calls `POST /api/account/import`, which validates the file and replaces the server tables in one Postgres transaction before reloading the UI. Guest import validates the file first and replaces `glossamer-guest` in one IndexedDB transaction without touching `glossamer-definitions`.
 
@@ -252,7 +256,8 @@ Definitions are not stored on the server. They can be rebuilt from Wiktapi.
 | --- | --- | --- |
 | This origin, `/api/define` | Cache miss for a headword | `word`, `lang` (the text’s language code, or `?` for Any). |
 | This origin, `/api/languages` | Once per page load | Nothing sensitive. |
-| This origin, `/api/bootstrap`, `/api/texts*`, `/api/lookups*`, `/api/contexts`, `/api/preferences` | Signed in: bootstrap, focus refresh, and user creates/edits/deletes | Saved texts, lookup rows (`surface`, `sentence`, `lemma`, `chain`), context queries, and preferences. |
+| This origin, `/api/bootstrap`, `/api/texts*`, `/api/lookups*`, `/api/contexts`, `/api/preferences` | Signed in: bootstrap, focus refresh, library events, and user creates/edits/deletes | Saved texts, lookup rows (`surface`, `sentence`, `lemma`, `chain`), context queries, and preferences. |
+| This origin, `GET /api/realtime` | Signed in, while the tab is open | Session cookie. Each event names a scope and, for a lookup, a language. The passage is not in the event. |
 | This origin, `/api/account/merge` | Choosing “Bring” on first-sign-in guest prompt | Guest `texts`, `lookups`, and `contexts`. |
 | This origin, `/api/account/export` / `/api/account/import` / `/api/account/data` | Export, import, or clear data while signed in | Export JSON payload on import; session cookie on export/clear. |
 | Better Auth | Sign-in, sign-out, close account | OAuth redirect. Provider receives Better Auth’s authorization request, not the user’s texts. |
@@ -264,15 +269,18 @@ flowchart LR
   browser["Browser"]
   origin["This origin"]
   neon[("Neon")]
+  redis[("Upstash Redis")]
   wiktapi["Wiktapi"]
   oauth["OAuth provider"]
 
   browser -->|"headword only /api/define"| origin
   browser -->|"languages list"| origin
   browser -->|"signed-in CRUD + account routes"| origin
+  browser -->|"GET /api/realtime"| origin
   browser -->|"OAuth redirect"| oauth
   origin -->|"word + optional lang"| wiktapi
   origin -->|"user rows + auth"| neon
+  origin -->|"limits and library events"| redis
 ```
 
 Source texts, and the sentences around clicked words, are personal content. In guest mode they stay in this browser’s `glossamer-guest` IndexedDB. When signed in they are stored in Neon Postgres. They are never sent to Wiktapi — only the individual headword is.
@@ -334,11 +342,64 @@ flowchart TD
 
 1. **Symmetry via `LibraryStore`.** `GuestStore` and `AccountStore` implement the exact same `LibraryStore` methods (`bootstrap`, `listTexts`, `createText`, `updateText`, `deleteText`, `listLookups`, `recordLookup`, `promoteLookup`, `deleteLookup`, `listContexts`, `savePreferences`, `exportAll`, `importAll`, `clearAll`), returning typed `StoreResult<T>` values (`{ ok: true, value }` or `{ ok: false, error }`). Hooks (`useLibrary`, `useLookup`, `useAccount`) do not branch on IndexedDB vs HTTP internals except where signed-in confirmation or guest-merge prompts apply.
 2. **Idempotent writes and bounded transient retry.** When signed in, `AccountStore` mints a UUID on the client before calling `POST /api/texts` or `POST /api/lookups`. `apiFetchJson` sets a 30-second deadline (`API_FETCH_TIMEOUT_MS`). If a call fails due to a transient network error, timeout, or HTTP 5xx while `navigator.onLine` is true, `apiFetchJson` waits `API_RETRY_DELAY_MS` (1,500ms) and retries once with the same request body and UUID. Server `POST /api/texts` and `POST /api/lookups` use `ON CONFLICT (user_id, id) DO NOTHING` and return the existing row with HTTP `200`, so a retry after an ambiguous drop never duplicates a text or lookup. HTTP 4xx, HTTP 429, caller aborts, offline browsers, `POST /api/account/import`, and `DELETE /api/account/data` are not retried.
-3. **Cross-tab and cross-device refresh.** After a signed-in write commits, the route appends a [library event](glossary.md#library-event) to Redis. Each signed-in tab holds `GET /api/realtime` (Server-Sent Events) on `user:<id>` and reloads the affected rows through the existing GET routes. The event does not include the passage. A text or library event reloads `GET /api/texts`, which returns every passage. The tab remembers the Redis stream id of the last event it applied and sends it as `last_ack_<channel>` on the next request. The first request of a page has no id, so when that connection comes up the tab reloads texts, the open language’s lookups, and preferences. A later reconnect applies only the replayed events. The stream keeps the newest 500 events. Each emit sets the key to expire one day later, so a quiet channel disappears after a day and a busy one keeps the newest 500.
 
-   A passage `PATCH` or `DELETE` sends the millisecond `updated_at` the edit was based on. The row changes only when that matches. A mismatch is HTTP 409 with the current text. The saving tab drops its draft and shows that text. An event that arrives while the paste form is open reloads the list and leaves the draft.
+### Cross-device library events
 
-   Mutations in one tab still broadcast on `BroadcastChannel("glossamer.library")` (`src/lib/db/tabSignal.ts`), so other tabs in this browser reload texts and history when Redis is down. That channel stays in this browser profile. Guest tabs use it too. A signed-in tab that regains focus or visibility still reloads texts while the paste form is closed, at most once every 30 seconds (`FOCUS_REFRESH_INTERVAL_MS`). While the stream is not connected, that refresh also reloads the open language’s lookups and preferences.
+A signed-in change is committed to Postgres, then the route publishes a [library event](glossary.md#library-event) (`emitLibraryChange` in `src/lib/realtime/libraryEvents.ts`). Guest rows stay in this browser. Signed-in rows stay in Postgres. Another device receives a library event for that write. The app does not copy those rows into a per-user IndexedDB database.
+
+The event name is `library.changed`. It names a scope and, for a lookup, a language. The row itself is loaded by the GET that follows. The passage stays out of the event. A text or library event reloads `GET /api/texts`, which returns every passage. That download is the same one a same-browser tab already does on `BroadcastChannel`.
+
+The publish runs only after the Postgres commit has succeeded. If Redis is missing or the publish throws, the error is logged and the write’s HTTP status is unchanged. The other device still has `BroadcastChannel` and the focus refresh. A retried `POST` that hits `ON CONFLICT DO NOTHING` may publish again. A second reload of the same rows is harmless.
+
+| Scope | Published after | Receiver reloads |
+| --- | --- | --- |
+| `texts` | `POST /api/texts`, `PATCH /api/texts/[id]`, `DELETE /api/texts/[id]` | `GET /api/texts`, then the first page of lookups for the open text’s language |
+| `lookups` | `POST /api/lookups`, `PATCH /api/lookups/[id]`, `DELETE /api/lookups/[id]` | The first page of `GET /api/lookups?lang=` when the open text uses that language, then context sentences for the open lemma if that panel is showing |
+| `preferences` | `PUT /api/preferences` | `GET /api/preferences` |
+| `library` | `POST /api/account/import`, `POST /api/account/merge`, `DELETE /api/account/data`, and Better Auth `beforeDelete` on close account | Texts, the open language’s lookups, and preferences |
+
+A lookup write publishes `lookups` with that row’s language. A text whose language changed publishes `texts`. After that text reload, the receiver reloads history for the text that is open. A dictionary miss, a text save that changes nothing, and a definition written only to `glossamer-definitions` publish nothing. A lookup delete that removes no row publishes nothing.
+
+```mermaid
+flowchart LR
+  write["Account route commits to Postgres"] --> emit["Publish on user channel"]
+  emit --> redis["Redis stream append and publish"]
+  redis --> broker["GET /api/realtime on the instance that holds the other tab"]
+  broker --> browser["SSE event"]
+  browser --> refetch["Existing GET for texts, lookups, or preferences"]
+```
+
+One signed-in tab keeps a chain of `GET /api/realtime` requests. `RealtimeProvider` (`src/components/RealtimeRoot.tsx`) sends the session cookie (`withCredentials: true`). `useRealtime` subscribes only while there is a session user id, on `user:` plus that id. Each request stays open until about two seconds before the 300 second limit (`maxDuration` on the route and `maxDurationSecs` on the Realtime client). The handler then tells the browser to open the next request. The next request can land on a different instance. Redis does not start an idle instance. An event published while nobody is subscribed waits in the stream.
+
+On start the route opens Upstash’s subscribe stream for the channel. Redis pushes each publish down that stream, and the route writes it to the browser. Tabs that share an instance share one Redis subscription per channel. `@upstash/realtime` does this. The app adds the event schema, the session check, the publishes, and the reload. Realtime uses the Redis database already set as `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`.
+
+The route’s middleware is `requireAccountAuth`. The connection is allowed only when every requested channel is exactly `user:` plus that user id. A missing session is HTTP 401. `default`, an empty channel list, and another user’s id are HTTP 403. Signed-out tabs do not open the stream. The browser does not receive the Redis token. `GET /api/realtime` takes one token from the account rate limit per connection, including each reconnect. It does not take a token per event. If Redis is not configured, the stream does not start and library writes still succeed.
+
+The cursor is the Redis stream id of the last applied event, a value Redis assigned, such as `1712345678901-0`. The provider keeps it in memory and sends it on the next request as `last_ack_<channel>`. The new instance reads the stream strictly after that id. It keeps no separate record of earlier deliveries.
+
+The route subscribes before it reads the stream. Publishes that arrive during the read sit in a buffer. The route sends the replay, then forwards each buffered event that is still new. Every event is kept across that switch.
+
+The first request of a visit has no Redis id. The client sends its own clock as `last_ack_<channel>`. The route starts the replay after that value and does not replay earlier entries. When the stream reports that it is up after having been down, including that first connection, the tab reloads texts, the open language’s lookups, and preferences. A later request sends the Redis id once it has one, and the replayed events are applied. The provider’s reconnect still passes through `disconnected`, so the same three reloads run again when the stream returns. That includes the reconnect about two seconds before the 300 second limit. A failed replay, or a stream that has been down, is the same reload. If Redis has already dropped events older than the cursor, the read returns the entries it still has. The focus refresh covers texts in that case, and, while the stream is not connected, the open language’s lookups and preferences.
+
+The stream keeps the newest 500 events. Each publish sets the key to expire one day later. A quiet channel disappears after a day. A busy one keeps the newest 500.
+
+`serializeText` returns `updated_at` as milliseconds (`Date.getTime()`). A `PATCH` or `DELETE` of a text must send that integer, the value loaded into the form. The write proceeds only when the stored timestamp’s millisecond equals it (`updatedAtMatches`). The update or delete then matches the timestamp the transaction just read, so a concurrent write between the check and the write still conflicts. A match stores the edit and sets `updated_at` to now, or deletes the row, then publishes `texts`. No match leaves the row as it is and returns HTTP 409 with the current text and “This passage was changed on another device.” A missing row on `PATCH` returns 404. A missing row on `DELETE` returns `{ ok: true }` and publishes nothing.
+
+On 409 the saving tab discards the draft, closes the form, and shows the returned passage. Until the user saves, an incoming `texts` event reloads the list and leaves the draft, including that original millisecond. A delete from the other device, while this draft is open, leaves the draft in place. If that reload has already dropped the row from the list, saving writes a new text. If the row is still listed, the save sends the old millisecond.
+
+Creating a text has no base version. A new lookup row does not conflict with another device’s new lookup row. Preferences stay last write wins. Promoting or deleting a lookup stays last write wins. The `lookups` event reloads that language’s history, so the other device sees the survivor. A promote returns 404 when another device has already deleted that row, and this tab shows that error.
+
+The stream is open only while `AccountStore` is active. When an event arrives, the tab ignores the reload if the active store has changed since the subscription. The focus refresh uses the same check.
+
+- `texts` and `library` replace the text list from `GET /api/texts`. The open id stays if that row is still there. If it is gone and other texts remain, the last text in `created_at` order opens. If none remain, the paste form opens. History for a missing open id is cleared, and the text that opens next loads the first page of its language. If a lemma panel is showing, its context sentences reload with that history page.
+- `lookups` loads the first page of that language’s history when the open text uses that language. Another language leaves the open history as it is.
+- `preferences` applies palette and highlighting immediately. It applies language only while the paste form is closed, so an open draft keeps the language the user is editing.
+
+The tab that just wrote already has the response body. The event it receives for its own write causes a second reload of the same lists.
+
+A library request that returns unauthorized refetches the session. When the session is gone, the shell switches to the guest library. The provider retries a failed stream, up to 1000 times, with a delay that grows to 10 seconds. The library is reloaded from events, from a reconnect, and from the focus refresh.
+
+Mutations in one tab still broadcast on `BroadcastChannel("glossamer.library")` (`src/lib/db/tabSignal.ts`), so other tabs in this browser reload texts and history when Redis is down. That channel stays in this browser profile. Guest tabs use it too. A signed-in tab that regains focus or visibility still reloads texts while the paste form is closed, at most once every 30 seconds (`FOCUS_REFRESH_INTERVAL_MS`). While the stream is not connected, that refresh also reloads the open language’s lookups and preferences. Define, languages, and auth routes are unchanged.
 
 ## Auth lifecycle
 
@@ -528,7 +589,7 @@ flowchart TD
 
 ### Inbound (this app)
 
-Authenticated `Library` and `Account` routes (`/api/bootstrap`, `/api/texts*`, `/api/lookups*`, `/api/contexts`, `/api/preferences`, `/api/account/*`) are capped per signed-in user at a burst of 100 and 120 per minute (`ACCOUNT_INBOUND_*`, Redis key `rl:account:${userId}` in `src/lib/server/inboundLimit.ts`). Because that bucket is stored in Redis (`src/lib/server/sharedBucket.ts`), the cap holds across all isolates. When Redis does not answer, the request is allowed. `/api/define` and `/api/languages` are capped per client address at a burst of 30 and 60 per minute (`DEFINE_INBOUND_*`). The client key is the first `x-forwarded-for` hop, otherwise `x-real-ip`, otherwise `local`. That bucket lives in the process, alongside the global firewall rule. A refused request is HTTP 429 and does not reach the handler body.
+Authenticated `Library` and `Account` routes (`/api/bootstrap`, `/api/texts*`, `/api/lookups*`, `/api/contexts`, `/api/preferences`, `/api/account/*`, `/api/realtime`) are capped per signed-in user at a burst of 100 and 120 per minute (`ACCOUNT_INBOUND_*`, Redis key `rl:account:${userId}` in `src/lib/server/inboundLimit.ts`). `GET /api/realtime` takes one token when the connection opens, including each reconnect, and does not take a token for each event. Because that bucket is stored in Redis (`src/lib/server/sharedBucket.ts`), the cap holds across all isolates. When Redis does not answer, the request is allowed. `/api/define` and `/api/languages` are capped per client address at a burst of 30 and 60 per minute (`DEFINE_INBOUND_*`). The client key is the first `x-forwarded-for` hop, otherwise `x-real-ip`, otherwise `local`. That bucket lives in the process, alongside the global firewall rule. A refused request is HTTP 429 and does not reach the handler body.
 
 ### Outbound (Wiktapi)
 
@@ -546,7 +607,9 @@ The Hobby plan allows one rate-limit rule in the firewall (`lookups`: Request Pa
 
 These are behaviors of the current code that are easy to miss from the product description alone.
 
-**No per-user IndexedDB mirror or sync state when signed in.** Signed-in personal data lives directly in Neon Postgres (`texts`, `lookups`, `contexts`, `preferences`), and `glossamer-guest` is used only while signed out. Legacy `glossamer-user-{id}` databases from earlier builds are deleted best-effort upon sign-in.
+**No per-user IndexedDB mirror or sync state when signed in.** Signed-in personal data lives directly in Neon Postgres (`texts`, `lookups`, `contexts`, `preferences`), and `glossamer-guest` is used only while signed out. A committed write publishes a [library event](glossary.md#library-event) so other signed-in tabs reload those rows over HTTP. Legacy `glossamer-user-{id}` databases from earlier builds are deleted best-effort upon sign-in.
+
+**A passage edit matches the millisecond loaded into the form.** `PATCH` and `DELETE /api/texts/[id]` send that `updated_at`. The row changes only when the stored millisecond is the same. A newer row comes back as HTTP 409 with the current text, and the saving tab drops its draft. An event that arrives while the paste form is open reloads the list and leaves the draft.
 
 **Idempotent client UUIDs make single transient retries safe.** `POST /api/texts` and `POST /api/lookups` accept a client-minted UUID (`ON CONFLICT (user_id, id) DO NOTHING`), so if a response drops in flight and `apiFetchJson` retries once after 1.5s, the server returns the already-inserted row with HTTP `200` rather than creating a duplicate.
 
