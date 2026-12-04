@@ -195,7 +195,6 @@ body {
 .site-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 1rem;
   padding: 0 var(--panel-pad);
   border-bottom: 1px solid var(--color-border);
@@ -205,9 +204,11 @@ body {
 
 .brand {
   display: inline-flex;
+  flex: 0 1 auto;
   flex-direction: row;
   flex-wrap: nowrap;
   align-items: center;
+  min-inline-size: 0;
   column-gap: 0.45rem;
   margin: 0;
   font-size: clamp(1.35rem, 2.5vw, 1.75rem);
@@ -215,6 +216,12 @@ body {
   letter-spacing: -0.02em;
   color: var(--color-ink);
   white-space: nowrap;
+}
+
+.brand > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand__mark {
@@ -255,16 +262,54 @@ body {
   --header-action-gap: 0.75rem;
   --header-icon-size: 2.5rem;
   --header-glyph-size: 1.35rem;
+  /* Fill the header after the wordmark so this row has a definite width.
+     Gaps below are flex items: they keep --header-action-gap when it fits,
+     and shrink toward zero before any control leaves the right edge. */
   display: flex;
+  flex: 1 1000 auto;
   align-items: center;
-  gap: var(--header-action-gap);
+  justify-content: flex-end;
+  /* Minimum is the controls with gaps collapsed, so a tight row shortens the
+     wordmark instead of painting the controls on top of it. */
+  min-inline-size: min-content;
+}
+
+.header-gap {
+  --header-gap-size: var(--header-action-gap);
+  /* Shrink long before the wordmark does. */
+  flex: 0 1000 var(--header-gap-size);
+  min-inline-size: 0;
+  pointer-events: none;
+}
+
+/* Icon buttons pad a smaller glyph, so the clear space between them is wider
+   than the flex gap. The avatar has no padding. These gaps add that inset,
+   and they shrink with the other gaps when the row is tight. Sign out is a
+   bordered button, so the full inset sits on that side. */
+.header-gap--avatar-before {
+  --header-gap-size: calc(
+    (var(--header-icon-size) - var(--header-glyph-size)) / 2
+  );
+}
+
+.header-gap--avatar-after {
+  --header-gap-size: calc(
+    var(--header-action-gap) + (var(--header-icon-size) - var(--header-glyph-size))
+  );
+}
+
+.header-actions > .btn,
+.auth-controls .btn,
+.auth-controls__avatar {
+  flex-shrink: 0;
 }
 
 .auth-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--header-action-gap);
+  display: contents;
+}
+
+.auth-controls .btn {
+  white-space: nowrap;
 }
 
 .auth-controls__name {
@@ -280,18 +325,10 @@ body {
 .auth-controls__avatar {
   width: 1.75rem;
   height: 1.75rem;
-  flex-shrink: 0;
   border-radius: 50%;
   object-fit: cover;
   background: var(--color-bg-soft);
   border: 1px solid var(--color-border);
-  /* Icon buttons pad a smaller glyph, so the clear space between them is wider
-     than the flex gap. Inset the photo by that padding. Sign out is a bordered
-     button, so the full inset sits on that side. */
-  margin-inline-start: calc(
-    (var(--header-icon-size) - var(--header-glyph-size)) / 2
-  );
-  margin-inline-end: calc(var(--header-icon-size) - var(--header-glyph-size));
 }
 
 .sign-in-dialog__actions {
@@ -769,21 +806,18 @@ html.is-panel-splitting-col * {
     --header-action-gap: 0.25rem;
   }
 
-  .header-info--doc {
+  .header-info--doc,
+  .header-gap:has(+ .header-info--doc) {
+    /* Doc buttons move into the menu, so the gap that sat in front of them goes too. */
     display: none;
   }
 
-  .auth-controls {
-    flex-wrap: nowrap;
-    flex-shrink: 0;
-  }
-
-  .auth-controls__name {
+  .auth-controls__name,
+  .auth-controls__name + .header-gap {
     display: none;
   }
 
   .auth-controls .btn {
-    white-space: nowrap;
     padding-inline: 0.65rem;
   }
 
@@ -1842,6 +1876,13 @@ html.is-panel-splitting-col * {
   color: var(--color-ink);
   background: transparent;
   border-color: var(--color-border);
+}
+
+/* The shared border is plum mixed into the page. Ash dialogs are a darker
+   panel, so that mix matches the fill and the outline disappears. Mix the
+   same share of plum into the panel instead. Hover reads this variable. */
+[data-palette="ash"] .btn--ghost {
+  --color-border: color-mix(in oklch, var(--color-plum) 28%, var(--color-bg-panel));
 }
 
 .btn--ghost:hover {

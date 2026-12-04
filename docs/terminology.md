@@ -1,6 +1,7 @@
 # Terminology
 
 - [Relics](#relics)
+- [Text or passage](#text-or-passage)
 - [Lookups](#lookups)
   - [Overview](#overview)
   - [How one target is followed](#how-one-target-is-followed)
@@ -12,6 +13,10 @@
 ## Relics
 
 Check for names that are relics of old ways of doing things that no longer apply, e.g. `sync-dialog__body` (we no longer really sync).
+
+## Text or passage
+
+Decide on one term. Distinguish between the content or body of the passage entry/object/row.
 
 ## Lookups
 

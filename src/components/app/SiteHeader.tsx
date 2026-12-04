@@ -74,29 +74,33 @@ export function SiteHeader({
           </span>
         </button>
         {reading ? (
-          <button
-            type="button"
-            className="btn btn--quiet header-info"
-            aria-pressed={chrome.showWordSearch}
-            aria-controls="definitions-panel"
-            aria-label={
-              chrome.showWordSearch ? "Close word search" : "Search for a word"
-            }
-            onClick={() => {
-              if (chrome.showWordSearch) {
-                chrome.setShowWordSearch(false);
-                return;
+          <>
+            <span className="header-gap" aria-hidden="true" />
+            <button
+              type="button"
+              className="btn btn--quiet header-info"
+              aria-pressed={chrome.showWordSearch}
+              aria-controls="definitions-panel"
+              aria-label={
+                chrome.showWordSearch ? "Close word search" : "Search for a word"
               }
-              chrome.setDefsOpen(true);
-              chrome.setShowWordSearch(true);
-              lookup.clearTryAlternativeSeed();
-            }}
-          >
-            <span className="header-info__glyph" aria-hidden="true">
-              <SearchIcon />
-            </span>
-          </button>
+              onClick={() => {
+                if (chrome.showWordSearch) {
+                  chrome.setShowWordSearch(false);
+                  return;
+                }
+                chrome.setDefsOpen(true);
+                chrome.setShowWordSearch(true);
+                lookup.clearTryAlternativeSeed();
+              }}
+            >
+              <span className="header-info__glyph" aria-hidden="true">
+                <SearchIcon />
+              </span>
+            </button>
+          </>
         ) : null}
+        <span className="header-gap" aria-hidden="true" />
         <button
           type="button"
           className="btn btn--quiet header-info header-info--doc"
@@ -111,6 +115,7 @@ export function SiteHeader({
             i
           </span>
         </button>
+        <span className="header-gap" aria-hidden="true" />
         <button
           type="button"
           className="btn btn--quiet header-info header-info--doc"
@@ -128,6 +133,7 @@ export function SiteHeader({
             ⚖
           </span>
         </button>
+        <span className="header-gap" aria-hidden="true" />
         <AuthControls
           githubConfigured={oauth.github}
           googleConfigured={oauth.google}
@@ -135,6 +141,7 @@ export function SiteHeader({
           signOutPending={account.accountBusy}
           onBusyChange={setAuthBusy}
         />
+        <span className="header-gap" aria-hidden="true" />
         <button
           type="button"
           className="btn btn--quiet header-menu__trigger"

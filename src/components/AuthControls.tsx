@@ -195,21 +195,34 @@ export function AuthControls({
     return (
       <div className="auth-controls">
         {avatar && brokenAvatar !== avatar ? (
-          // eslint-disable-next-line @next/next/no-img-element -- provider URL, not the image optimizer
-          <img
-            className="auth-controls__avatar"
-            src={avatar}
-            alt={accountLabel}
-            title={session.user.email}
-            width={28}
-            height={28}
-            referrerPolicy="no-referrer"
-            onError={() => setBrokenAvatar(avatar)}
-          />
+          <>
+            <span
+              className="header-gap header-gap--avatar-before"
+              aria-hidden="true"
+            />
+            {/* eslint-disable-next-line @next/next/no-img-element -- provider URL, not the image optimizer */}
+            <img
+              className="auth-controls__avatar"
+              src={avatar}
+              alt={accountLabel}
+              title={session.user.email}
+              width={28}
+              height={28}
+              referrerPolicy="no-referrer"
+              onError={() => setBrokenAvatar(avatar)}
+            />
+            <span
+              className="header-gap header-gap--avatar-after"
+              aria-hidden="true"
+            />
+          </>
         ) : (
-          <span className="auth-controls__name" title={session.user.email}>
-            {accountLabel}
-          </span>
+          <>
+            <span className="auth-controls__name" title={session.user.email}>
+              {accountLabel}
+            </span>
+            <span className="header-gap" aria-hidden="true" />
+          </>
         )}
         <button
           type="button"
@@ -223,9 +236,12 @@ export function AuthControls({
           Sign out
         </button>
         {error ? (
-          <p className="field__hint" role="alert">
-            {error}
-          </p>
+          <>
+            <span className="header-gap" aria-hidden="true" />
+            <p className="field__hint" role="alert">
+              {error}
+            </p>
+          </>
         ) : null}
       </div>
     );
