@@ -1,15 +1,15 @@
-import type { Metadata } from "next";
-import { headers } from "next/headers";
-import Script from "next/script";
 import { RealtimeRoot } from "@/components/RealtimeRoot";
 import { fontVariables } from "@/lib/fonts";
 import { PALETTE_BOOT_SCRIPT } from "@/lib/palette";
+import type { Metadata } from "next";
+import { headers } from "next/headers";
+import Script from "next/script";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Glossamer",
   description:
-    "Read texts in another language with Wiktionary definitions beside the page.",
+    "Read texts in any language with Wiktionary definitions beside the page.",
 };
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
@@ -18,7 +18,11 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={fontVariables} suppressHydrationWarning>
       <body>
         <RealtimeRoot>{children}</RealtimeRoot>
-        <Script id="glossamer-palette" strategy="beforeInteractive" nonce={nonce}>
+        <Script
+          id="glossamer-palette"
+          strategy="beforeInteractive"
+          nonce={nonce}
+        >
           {PALETTE_BOOT_SCRIPT}
         </Script>
       </body>
