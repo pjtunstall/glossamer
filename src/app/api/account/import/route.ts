@@ -33,7 +33,7 @@ export type AccountImportResponse =
  * with a validated version-1 export file.
  */
 export async function POST(request: Request): Promise<Response> {
-  const auth = await requireAccountAuth(request, { mutate: true });
+  const auth = await requireAccountAuth(request);
   if (!auth.ok) return auth.response;
 
   let raw: unknown;

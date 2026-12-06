@@ -4,14 +4,29 @@ What [description.md](description.md) and [terminology.md](terminology.md) still
 
 Priority is how soon the item is worth changing.
 
-- **High.** Critical bugs; anything that leaves data in an inconsistent state.
+- **High.** Critical bugs; anything that leaves data in an inconsistent state; security
 - **Medium.** A reader can be left with a stale library, a missed lookup, or a deployment that can be driven past its stated limits.
 - **Low.** Poor style of code or documentation.
 
 ## Contents
 
+- [Security](#security)
 - [Overhaul terminology](#clarify-terminology) — low
 - [Overhaul documentation](#clarify-documentation) — low
+
+## Security
+
+**Priority: high.**
+
+- Force row-level security on texts, lookups, contexts, and preferences, and run app queries as a role that cannot bypass it. Set the session user id on the transaction and keep the owner role for migrations.
+- Restrict which networks can open DATABASE_URL.
+- Require a fresh session for export and import, as wipe already does.
+- Fail closed when the account rate-limit store is down.
+- Log these five account events without logging passage text: Sign-in, export, import, wipe, and close-account. (Wipe is DELETE /api/account/data. Close-account is Better Auth’s deleteUser.)
+
+Done:
+
+- Put the account routes behind one check so a new handler cannot skip it.
 
 ## Overhaul terminology
 

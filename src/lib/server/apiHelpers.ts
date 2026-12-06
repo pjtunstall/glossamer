@@ -1,9 +1,9 @@
+import { auth, type Session } from "@/lib/auth";
 import { normalizePalette, type PaletteId } from "@/lib/palette";
 import { allowAccountRequest } from "@/lib/server/inboundLimit";
 import { readJsonLimited, RequestBodyError } from "@/lib/server/readJson";
 import { mutationOriginAllowed } from "@/lib/server/sameOrigin";
 import type { contexts, lookups, preferences, texts } from "@/lib/server/schema";
-import { getSessionUserId } from "@/lib/server/session";
 import { NextResponse } from "next/server";
 
 export type ApiText = {
@@ -50,17 +50,34 @@ export function privateJson(body: unknown, status = 200): Response {
   });
 }
 
-export async function requireAccountAuth(
+const MUTATING = new Set(["POST", "PATCH", "PUT", "DELETE"]);
+
+/**
+ * Account session for this request.
+ * A mutating method with a missing or foreign Origin is 403.
+ * A cookie that does not name a user is 401.
+ */
+export async function readAccountSession(
   request: Request,
-  options?: { mutate?: boolean },
-): Promise<{ ok: true; userId: string } | { ok: false; response: Response }> {
-  if (options?.mutate && !mutationOriginAllowed(request)) {
+): Promise<
+  { ok: true; session: Session } | { ok: false; response: Response }
+> {
+  if (MUTATING.has(request.method) && !mutationOriginAllowed(request)) {
     return { ok: false, response: privateJson({ error: "Forbidden" }, 403) };
   }
-  const userId = await getSessionUserId();
-  if (!userId) {
+  const session = await auth.api.getSession({ headers: request.headers });
+  if (!session?.user?.id) {
     return { ok: false, response: privateJson({ error: "Unauthorized" }, 401) };
   }
+  return { ok: true, session };
+}
+
+export async function requireAccountAuth(
+  request: Request,
+): Promise<{ ok: true; userId: string } | { ok: false; response: Response }> {
+  const account = await readAccountSession(request);
+  if (!account.ok) return account;
+  const userId = account.session.user.id;
   if (!(await allowAccountRequest(userId))) {
     return {
       ok: false,

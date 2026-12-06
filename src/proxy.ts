@@ -1,7 +1,34 @@
 import { documentContentSecurityPolicy } from "@/lib/securityHeaders";
+import { readAccountSession } from "@/lib/server/apiHelpers";
 import { NextResponse, type NextRequest } from "next/server";
 
-export function proxy(request: NextRequest) {
+const PUBLIC_API = new Set(["/api/define", "/api/languages"]);
+
+function isPublicApi(pathname: string): boolean {
+  if (PUBLIC_API.has(pathname)) return true;
+  return pathname === "/api/auth" || pathname.startsWith("/api/auth/");
+}
+
+/** 401/403 when this /api request is refused. Null when the handler may run. */
+export async function accountApiGate(
+  request: NextRequest,
+): Promise<Response | null> {
+  const { pathname } = request.nextUrl;
+  if (!pathname.startsWith("/api/") || isPublicApi(pathname)) return null;
+
+  const account = await readAccountSession(request);
+  if (!account.ok) return account.response;
+
+  return null;
+}
+
+export async function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname.startsWith("/api/")) {
+    const refused = await accountApiGate(request);
+    if (refused) return refused;
+    return NextResponse.next();
+  }
+
   const nonce = btoa(crypto.randomUUID());
   const policy = documentContentSecurityPolicy(nonce, process.env.NODE_ENV);
   const requestHeaders = new Headers(request.headers);
@@ -24,5 +51,6 @@ export const config = {
         { type: "header", key: "purpose", value: "prefetch" },
       ],
     },
+    { source: "/api/:path*" },
   ],
 };

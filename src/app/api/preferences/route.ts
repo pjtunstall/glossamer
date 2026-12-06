@@ -28,7 +28,7 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function PUT(request: Request): Promise<Response> {
-  const auth = await requireAccountAuth(request, { mutate: true });
+  const auth = await requireAccountAuth(request);
   if (!auth.ok) return auth.response;
 
   const parsed = await readJsonObject(request, MAX_PREFS_BODY_BYTES);

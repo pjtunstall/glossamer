@@ -31,7 +31,7 @@ export async function PATCH(
   request: Request,
   context: RouteContext,
 ): Promise<Response> {
-  const auth = await requireAccountAuth(request, { mutate: true });
+  const auth = await requireAccountAuth(request);
   if (!auth.ok) return auth.response;
 
   const { id } = await context.params;
@@ -161,7 +161,7 @@ export async function DELETE(
   request: Request,
   context: RouteContext,
 ): Promise<Response> {
-  const auth = await requireAccountAuth(request, { mutate: true });
+  const auth = await requireAccountAuth(request);
   if (!auth.ok) return auth.response;
 
   const { id } = await context.params;

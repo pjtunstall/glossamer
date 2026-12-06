@@ -35,7 +35,7 @@ export type AccountMergeResponse =
  * if combined rows would exceed the 20 MiB text quota or 10k row caps.
  */
 export async function POST(request: Request): Promise<Response> {
-  const auth = await requireAccountAuth(request, { mutate: true });
+  const auth = await requireAccountAuth(request);
   if (!auth.ok) return auth.response;
 
   const parsed = await readJsonObject(request, ACCOUNT_MAX_BODY_BYTES);

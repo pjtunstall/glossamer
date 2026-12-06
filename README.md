@@ -34,7 +34,11 @@ There is a detailed, largely AI-generated [description](docs/description.md). Wh
 
 ## What remains to be done?
 
-At the very least, I'd like to clarify the terminology in variable names and documentation, and rewrite the [description](docs/description.md).
+- Clarify the terminology in variable names and documentation, and rewrite the [docs/description](docs/description.md)
+- Beef up security
+- Update docs, including call graphs
+
+See further: [docs/outstanding-issues.md](docs/outstanding-issues.md).
 
 ## Credits
 

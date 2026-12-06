@@ -32,7 +32,7 @@ This document describes the code as it runs, including its limits, failure modes
 
 ## Stack and entry points
 
-- Next.js App Router (`next` 16), with one UI route. `src/app/page.tsx` renders `AppShell`. `AppShell` is the composition root. `useLibrary`, `useLookup`, and `useAccount` own the library, the definitions, and the account flows. The header, the definitions column, the reader column, and the dialogs live under `src/components/app/`.
+- Next.js App Router (`next` 16), with one UI route. `src/app/page.tsx` renders `AppShell`. `AppShell` is the composition root. `useLibrary`, `useLookup`, and `useAccount` own the library, the definitions, and the account flows. The header, the definitions column, the reader column, and the dialogs live under `src/components/shell/`.
 - Client storage goes through [`LibraryStore`](glossary.md#librarystore) (`src/lib/store/LibraryStore.ts`): `GuestStore` (`src/lib/store/guestStore.ts`) when signed out, backed by [Dexie](glossary.md#dexie) on `glossamer-guest` (`src/lib/db/guestDb.ts`) plus `localStorage` (`src/lib/store/guestPreferences.ts`); and `AccountStore` (`src/lib/store/accountStore.ts`) when signed in, calling authenticated route handlers via `apiFetchJson` (`src/lib/store/apiFetch.ts`). Public dictionary definitions use `glossamer-definitions` (`src/lib/db/definitionsDb.ts`).
 - Postgres on Neon via [Drizzle](glossary.md#drizzle) (`src/lib/server/postgres.ts`). App traffic uses the [pooled](glossary.md#pool) `DATABASE_URL`. `sslmode` is always rewritten to `verify-full`, including when the URL says `disable` or `allow`.
 - Auth is [Better Auth](glossary.md#better-auth) with the Drizzle adapter, and [OAuth](glossary.md#oauth) only (`src/lib/auth.ts`). GitHub and Google are registered only when both the client id and the secret are set. The auth config has no email/password provider. `user.deleteUser` is enabled, and it succeeds only while the session is younger than `SESSION_FRESH_AGE_SECONDS` (10 minutes). Sessions are Better Auth cookies (`nextCookies()`). In production the process refuses to boot unless `BETTER_AUTH_URL` starts with `https://`.
@@ -42,7 +42,7 @@ flowchart LR
   ui["Browser UI: AppShell + LibraryStore"]
   guestDb[("glossamer-guest + localStorage")]
   defDb[("glossamer-definitions 100 MB LRU")]
-  proxy["src/proxy.ts CSP nonce"]
+  proxy["src/proxy.ts"]
   routes["Route handlers"]
   auth["Better Auth"]
   neon[("Neon Postgres")]
@@ -52,6 +52,7 @@ flowchart LR
   ui <-->|"guest mode"| guestDb
   ui <-->|"definition cache"| defDb
   ui --> proxy --> routes
+  proxy -->|readAccountSession| auth
   routes -->|define / languages| wiktapi
   routes -->|library CRUD / account| neon
   routes -->|rate limits and library events| redis
@@ -59,7 +60,7 @@ flowchart LR
   auth --> neon
 ```
 
-There is no `middleware.ts`. Document requests go through `src/proxy.ts`, which sets the [CSP](glossary.md#csp) [nonce](glossary.md#nonce) for that request and does not check the session. `GET /api/define` and `GET /api/languages` are public. `/api/auth/[...all]` is Better Auth’s own handler. Every other route checks the session inside the handler before it reads or writes data.
+Document requests and `/api` requests go through `src/proxy.ts`. For a document, the proxy sets the [CSP](glossary.md#csp) [nonce](glossary.md#nonce) for that request. `GET /api/define` and `GET /api/languages` are public. `/api/auth/[...all]` is Better Auth’s own handler. The proxy does not call `readAccountSession` for those three. Every other `/api` path calls `readAccountSession` (`src/lib/server/apiHelpers.ts`). On `POST`, `PATCH`, `PUT`, and `DELETE`, an [`Origin`](glossary.md#origin) that is missing, or that is neither the request URL nor `BETTER_AUTH_URL`, returns 403, and the session is not loaded. A cookie that does not name a user returns 401, and the handler does not run. Next.js calls `src/proxy.ts` on its own, before the route handler. The app does not call that function. The proxy uses the session only to allow or refuse the request, and it does not pass `user.id` onward. The handler loads the session again because the query needs that id. `requireAccountAuth` does that, charges one token on the account rate limit, and returns `user.id` for the query. A route that forgets this second call is still refused when the cookie does not name a user. `DELETE /api/account/data` calls `readAccountSession` itself, then allows the delete only while the session is fresh.
 
 | Route | Auth | What it does |
 | --- | --- | --- |
@@ -83,7 +84,7 @@ There is no `middleware.ts`. Document requests go through `src/proxy.ts`, which 
 | `DELETE /api/account/data` | [Fresh session](glossary.md#fresh-session) | Deletes this user’s `texts`, `lookups`, `contexts`, and `preferences` in one transaction without deleting the auth user. Refused unless the session is younger than `SESSION_FRESH_AGE_SECONDS`. |
 | `GET /api/realtime` | Session | Server-Sent Events for `library.changed` on channel `user:` plus the session user id. Each connection takes one token from the account rate limit. |
 
-Authenticated `Library` and `Account` JSON routes send `Cache-Control: private, no-store` and check `requireAccountAuth`, which verifies the Better Auth session and charges one token against the user’s shared Redis account rate limit (`allowAccountRequest`). The realtime stream sends `Cache-Control: no-cache`. Every Postgres query on app tables includes `user_id = session user`. The app does not add its own [CSRF](glossary.md#csrf) token: mutating routes (`POST`, `PATCH`, `PUT`, `DELETE`) reject a request whose [`Origin`](glossary.md#origin) header is missing or is neither the request URL nor `BETTER_AUTH_URL`. Fetches that change state are same-origin `fetch` calls and send the session cookie (`credentials` defaults to `same-origin`). Request bodies larger than `ACCOUNT_MAX_BODY_BYTES` (48 MiB on import/merge; smaller caps on individual CRUD writes) are refused before they are parsed.
+Authenticated `Library` and `Account` JSON routes send `Cache-Control: private, no-store`. The realtime stream sends `Cache-Control: no-cache`. Every Postgres query on app tables includes `user_id` equal to the `user.id` from `readAccountSession`. The app does not add its own [CSRF](glossary.md#csrf) token. Mutating routes rely on the Origin check in `readAccountSession`. Fetches that change state are same-origin `fetch` calls and send the session cookie (`credentials` defaults to `same-origin`). Request bodies larger than `ACCOUNT_MAX_BODY_BYTES` (48 MiB on import/merge; smaller caps on individual CRUD writes) are refused before they are parsed.
 
 Inbound and outbound rate limits, including the Vercel Firewall rule and Better Auth’s limiter, are described under [Rate limiting](#rate-limiting).
 
@@ -373,7 +374,7 @@ One signed-in tab keeps a chain of `GET /api/realtime` requests. `RealtimeProvid
 
 On start the route opens Upstash’s subscribe stream for the channel. Redis pushes each publish down that stream, and the route writes it to the browser. Tabs that share an instance share one Redis subscription per channel. `@upstash/realtime` does this. The app adds the event schema, the session check, the publishes, and the reload. Realtime uses the Redis database already set as `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`.
 
-The route’s middleware is `requireAccountAuth`. The connection is allowed only when every requested channel is exactly `user:` plus that user id. A missing session is HTTP 401. `default`, an empty channel list, and another user’s id are HTTP 403. Signed-out tabs do not open the stream. The browser does not receive the Redis token. `GET /api/realtime` takes one token from the account rate limit per connection, including each reconnect. It does not take a token per event. If Redis is not configured, the stream does not start and library writes still succeed.
+The route calls `requireAccountAuth`, which calls `readAccountSession` again and charges one account token. The proxy has already accepted the session. The connection is allowed only when every requested channel is exactly `user:` plus that user id. A missing session is HTTP 401. `default`, an empty channel list, and another user’s id are HTTP 403. Signed-out tabs do not open the stream. The browser does not receive the Redis token. `GET /api/realtime` takes one token from the account rate limit per connection, including each reconnect. It does not take a token per event. If Redis is not configured, the stream does not start and library writes still succeed.
 
 The cursor is the Redis stream id of the last applied event, a value Redis assigned, such as `1712345678901-0`. The provider keeps it in memory and sends it on the next request as `last_ack_<channel>`. The new instance reads the stream strictly after that id. It keeps no separate record of earlier deliveries.
 
@@ -509,7 +510,7 @@ flowchart TD
   session --> mode{"Signed in?"}
   mode -->|no| guestBoot["GuestStore.bootstrap(); stay on Checking"]
   mode -->|yes| loading["Loading saved texts…"]
-  loading --> acctBoot["AccountStore.bootstrap() → GET /api/bootstrap"]
+  loading --> acctBoot["GET /api/bootstrap via readAccountSession and requireAccountAuth"]
   acctBoot --> guestCheck{"New account within 60s and guest rows?"}
   guestCheck -->|yes| prompt["SignInSyncDialog (Bring / Leave)"]
   guestCheck -->|no| ready["Show app"]
@@ -570,26 +571,49 @@ flowchart TD
   close["Close account"] --> delUser["Better Auth deleteUser (cascade)"]
 ```
 
+### Account request
+
+`readAccountSession` is the shared check. Next.js runs `src/proxy.ts` before the handler and calls the check for every `/api` path except the three public ones. The proxy then drops the session. It has no way to hand `user.id` to the handler, so the handler loads the session again. `requireAccountAuth` charges the account rate limit and passes `user.id` into the query. Clear data checks that the session is fresh, and it does not charge that limit.
+
+```mermaid
+flowchart TD
+  req["/api request"] --> proxy["src/proxy.ts"]
+  proxy --> pub{"Public path?"}
+  pub -->|"define, languages, auth"| open["Handler runs"]
+  pub -->|other| gate["readAccountSession"]
+  gate -->|bad Origin| deny403["403, session not loaded"]
+  gate -->|no user| deny401["401, handler does not run"]
+  gate -->|session| again["Handler calls readAccountSession again"]
+  again --> which{"Which route?"}
+  which -->|"Library and account JSON, realtime"| limited["requireAccountAuth charges one token"]
+  limited --> query["Query uses user.id"]
+  which -->|"DELETE /api/account/data"| fresh["Fresh session, then delete this user's rows"]
+```
+
 ## Rate limiting
 
 Limits sit in four places. The [Vercel Firewall](#vercel-firewall) has one Hobby rule, shared across the deployment. Authenticated account/library routes and the outbound Wiktapi bucket keep their counters in Redis, so every running copy uses the same numbers. Define and languages also have a token bucket in the process, one per serverless isolate. Better Auth has its own limiter on `/api/auth/*`, also per isolate. The numbers are in the [Configuration](#configuration) table (`ACCOUNT_INBOUND_*`, `DEFINE_INBOUND_*`, `WIKTAPI_RATE_*`).
 
 ```mermaid
 flowchart TD
-  client["Client request"] --> path{"Path?"}
+  client["Client request"] --> proxy["src/proxy.ts"]
+  proxy --> path{"Path?"}
   path -->|"/api/define or /api/languages"| fw["Vercel Firewall: 120 / 60s / IP"]
   fw --> defineIn["Inbound DEFINE bucket per isolate / IP"]
   defineIn --> out["Outbound Wiktapi bucket in Redis"]
   out --> upstream["Wiktapi"]
-  path -->|"Authenticated Library / Account routes"| acctIn["Inbound ACCOUNT bucket in Redis / user"]
-  acctIn --> handler["Handler / Postgres"]
   path -->|"/api/auth/*"| authLim["Better Auth limiter per isolate"]
   authLim --> authH["Better Auth handlers"]
+  path -->|"Every other /api path"| gate["readAccountSession"]
+  gate --> kind{"Handler"}
+  kind -->|"requireAccountAuth"| acctIn["ACCOUNT bucket in Redis / user"]
+  acctIn --> handler["Query Postgres with user.id"]
+  kind -->|"DELETE /api/account/data"| clear["Fresh session, then delete"]
 ```
 
 ### Inbound (this app)
 
-Authenticated `Library` and `Account` routes (`/api/bootstrap`, `/api/texts*`, `/api/lookups*`, `/api/contexts`, `/api/preferences`, `/api/account/*`, `/api/realtime`) are capped per signed-in user at a burst of 100 and 120 per minute (`ACCOUNT_INBOUND_*`, Redis key `rl:account:${userId}` in `src/lib/server/inboundLimit.ts`). `GET /api/realtime` takes one token when the connection opens, including each reconnect, and does not take a token for each event. Because that bucket is stored in Redis (`src/lib/server/sharedBucket.ts`), the cap holds across all isolates. When Redis does not answer, the request is allowed. `/api/define` and `/api/languages` are capped per client address at a burst of 30 and 60 per minute (`DEFINE_INBOUND_*`). The client key is the first `x-forwarded-for` hop, otherwise `x-real-ip`, otherwise `local`. That bucket lives in the process, alongside the global firewall rule. A refused request is HTTP 429 and does not reach the handler body.
+`readAccountSession` runs in the proxy before the handler for every `/api` path except define, languages, and auth. A 401 or 403 from that check does not reach the handler. Routes that then call `requireAccountAuth` (`/api/bootstrap`, `/api/texts*`, `/api/lookups*`, `/api/contexts`, `/api/preferences`, `/api/account/merge`, `/api/account/export`, `/api/account/import`, `/api/realtime`) are capped per signed-in user at a burst of 100 and 120 per minute (`ACCOUNT_INBOUND_*`, Redis key `rl:account:${userId}` in `src/lib/server/inboundLimit.ts`). `DELETE /api/account/data` calls `readAccountSession` and the fresh-session check, and it does not take an account token. `GET /api/realtime` takes one token when the connection opens, including each reconnect, and does not take a token for each event. Because that bucket is stored in Redis (`src/lib/server/sharedBucket.ts`), the cap holds across all isolates. When Redis does not answer, the request is allowed. `/api/define` and `/api/languages` are capped per client address at a burst of 30 and 60 per minute (`DEFINE_INBOUND_*`). The client key is the first `x-forwarded-for` hop, otherwise `x-real-ip`, otherwise `local`. That bucket lives in the process, alongside the global firewall rule. A refused request is HTTP 429 and does not reach the handler body.
 
 ### Outbound (Wiktapi)
 

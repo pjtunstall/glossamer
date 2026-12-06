@@ -39,10 +39,6 @@ const mockState = {
   originAllowed: true,
 };
 
-vi.mock("@/lib/server/session", () => ({
-  getSessionUserId: vi.fn(async () => mockState.userId),
-}));
-
 vi.mock("@/lib/server/inboundLimit", () => ({
   allowAccountRequest: vi.fn(async () => true),
 }));

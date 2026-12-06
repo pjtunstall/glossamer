@@ -1,18 +1,18 @@
 "use client";
 
-import { AccountDialogs } from "@/components/app/AccountDialogs";
-import { DefinitionsColumn } from "@/components/app/DefinitionsColumn";
-import { LoadingScreen } from "@/components/app/LoadingScreen";
-import { PanelSplitter } from "@/components/app/PanelSplitter";
-import { ReaderColumn } from "@/components/app/ReaderColumn";
-import { SiteHeader } from "@/components/app/SiteHeader";
-import { StorageBanner } from "@/components/app/StorageBanner";
-import { useAccount } from "@/components/app/useAccount";
-import { useChrome } from "@/components/app/useChrome";
-import { useLibrary, type RemoteLibrarySink } from "@/components/app/useLibrary";
-import { useLookup } from "@/components/app/useLookup";
-import { usePanelSplit } from "@/components/app/usePanelSplit";
-import { useStorageNote } from "@/components/app/useStorageNote";
+import { AccountDialogs } from "@/components/shell/AccountDialogs";
+import { DefinitionsColumn } from "@/components/shell/DefinitionsColumn";
+import { LoadingScreen } from "@/components/shell/LoadingScreen";
+import { PanelSplitter } from "@/components/shell/PanelSplitter";
+import { ReaderColumn } from "@/components/shell/ReaderColumn";
+import { SiteHeader } from "@/components/shell/SiteHeader";
+import { StorageBanner } from "@/components/shell/StorageBanner";
+import { useAccount } from "@/components/shell/useAccount";
+import { useChrome } from "@/components/shell/useChrome";
+import { useLibrary, type RemoteLibrarySink } from "@/components/shell/useLibrary";
+import { useLookup } from "@/components/shell/useLookup";
+import { usePanelSplit } from "@/components/shell/usePanelSplit";
+import { useStorageNote } from "@/components/shell/useStorageNote";
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
 
 type AppShellProps = {
