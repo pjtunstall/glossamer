@@ -51,7 +51,9 @@ export function InfoNotice() {
         sentences, and preferences. When signed out, <strong>Import</strong>{" "}
         replaces the data in this browser with a previously exported file. When
         signed in, it asks first, then replaces your account data with the
-        backup.
+        backup. A signed-in export or import needs a sign-in from the last 10
+        minutes. If you signed in longer ago, you confirm with your provider,
+        and then the export or the import runs.
       </p>
       <p>
         Definitions are fetched from{" "}

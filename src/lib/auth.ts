@@ -1,4 +1,4 @@
-import { SESSION_FRESH_AGE_SECONDS } from "@/lib/config";
+import { SESSION_RECENT_AGE_SECONDS } from "@/lib/config";
 import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import { withoutOAuthTokens } from "@/lib/authTokens";
 import { assertProductionAuthUrl } from "@/lib/authUrl";
@@ -37,7 +37,8 @@ export const auth = betterAuth({
     ...(google ? { google } : {}),
   },
   session: {
-    freshAge: SESSION_FRESH_AGE_SECONDS,
+    // Better Auth's name for this window. The app calls it a recent session.
+    freshAge: SESSION_RECENT_AGE_SECONDS,
   },
   databaseHooks: {
     account: {

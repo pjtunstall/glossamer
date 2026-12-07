@@ -696,6 +696,8 @@ paths:
           description: The requested channel is not this user's channel.
         "429":
           $ref: "#/components/responses/AccountRateLimited"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /api/preferences:
     get:
@@ -721,6 +723,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "429":
           $ref: "#/components/responses/AccountRateLimited"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
     put:
       operationId: putPreferences
       summary: Create or update signed-in preferences
@@ -808,7 +812,10 @@ paths:
       summary: Export the signed-in user's library as a v1 JSON payload
       description: >
         Returns the signed-in user's preferences (if saved), texts, lookups,
-        and contexts in the version 1 export envelope.
+        and contexts in the version 1 export envelope. Requires a recent
+        session (`SESSION_RECENT_AGE_SECONDS = 600`, signed in within the last
+        10 minutes). A session older than that is HTTP 403 and does not read
+        the library.
       tags: [Account]
       security:
         - sessionCookie: []
@@ -826,6 +833,14 @@ paths:
                 $ref: "#/components/schemas/ExportPayload"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >
+            Session is older than 10 minutes. The body is
+            "Confirm with your sign-in provider, then retry."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
         "429":
           $ref: "#/components/responses/AccountRateLimited"
         "503":
@@ -836,12 +851,14 @@ paths:
       operationId: importAccountData
       summary: Atomically replace the signed-in user's library from a v1 export JSON
       description: >
-        Validates the body with `parseExportPayload` (rejecting unknown formats,
+        Requires a recent session (`SESSION_RECENT_AGE_SECONDS = 600`). Validates
+        the body with `parseExportPayload` (rejecting unknown formats,
         oversized rows, >10,000 lookups or contexts, or >20 MiB UTF-8 total
         texts before touching the database) and atomically replaces the user's
         `texts`, `lookups`, `contexts`, and (when present in the file)
         `preferences` in a single Postgres transaction under per-user advisory
-        locks `(1, 2, 3)`.
+        locks `(1, 2, 3)`. A session older than 10 minutes is HTTP 403 and
+        leaves every stored row as it is.
       tags: [Account]
       security:
         - sessionCookie: []
@@ -867,7 +884,14 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/ForbiddenOrigin"
+          description: >
+            `Origin` is missing or not allowed, or the session is older than
+            10 minutes. A stale session returns
+            "Confirm with your sign-in provider, then retry."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
         "413":
           $ref: "#/components/responses/PayloadTooLarge"
         "429":
@@ -880,7 +904,7 @@ paths:
       operationId: clearAccountData
       summary: Delete all library data for the signed-in user (keeps the account)
       description: >
-        Requires a fresh session (`SESSION_FRESH_AGE_SECONDS = 600`, signed in
+        Requires a recent session (`SESSION_RECENT_AGE_SECONDS = 600`, signed in
         within the last 10 minutes) and an `Origin` of this request’s URL or
         `BETTER_AUTH_URL`. In a single transaction, deletes all rows for the user in
         `texts`, `lookups`, `contexts`, and `preferences` while keeping the
@@ -899,12 +923,13 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           description: >
-            `Origin` is missing or not allowed, or session is older than 10 minutes
-            (`code: "SESSION_NOT_FRESH"` — re-authenticate via OAuth first).
+            `Origin` is missing or not allowed, or the session is older than
+            10 minutes. An old session returns
+            "Confirm with your sign-in provider, then retry."
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CodedErrorMessage"
+                $ref: "#/components/schemas/ErrorMessage"
         "429":
           $ref: "#/components/responses/AccountRateLimited"
         "503":
@@ -970,8 +995,9 @@ paths:
       operationId: authDeleteUser
       summary: Permanently delete the user account and cascade all data
       description: >
-        Handled by Better Auth with `freshAge = 600` (requires signing in within
-        the last 10 minutes). Cascades through `session`, `account`,
+        Handled by Better Auth. Its session `freshAge` is
+        `SESSION_RECENT_AGE_SECONDS` (600), so the call succeeds only while
+        the sign-in is younger than 10 minutes. Cascades through `session`, `account`,
         `preferences`, `texts`, `lookups`, and `contexts`.
       tags: [Auth]
       security:
@@ -985,7 +1011,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          description: Session is not fresh enough (`SESSION_EXPIRED` / `FRESH_SESSION_REQUIRED`).
+          description: Sign-in is older than 10 minutes. Better Auth returns `SESSION_EXPIRED`.
           content:
             application/json:
               schema: {}
@@ -1040,7 +1066,8 @@ components:
     AccountRateLimited:
       description: >
         Per-user account rate limit exceeded (`ACCOUNT_INBOUND_PER_MINUTE = 120`,
-        `ACCOUNT_INBOUND_BURST = 100`).
+        `ACCOUNT_INBOUND_BURST = 100`). A missing or unreachable rate-limit store
+        is HTTP 503, not this response.
       content:
         application/json:
           schema:
@@ -1072,7 +1099,7 @@ components:
           type: string
           description: >
             Optional machine-readable reason (`texts_quota`, `lookups_cap`,
-            `contexts_cap`, `SESSION_NOT_FRESH`).
+            `contexts_cap`).
 
     OkResult:
       type: object

@@ -33,9 +33,9 @@ This document describes the code as it runs, including its limits, failure modes
 ## Stack and entry points
 
 - Next.js App Router (`next` 16), with one UI route. `src/app/page.tsx` renders `AppShell`. `AppShell` is the composition root. `useLibrary`, `useLookup`, and `useAccount` own the library, the definitions, and the account flows. The header, the definitions column, the reader column, and the dialogs live under `src/components/shell/`.
-- Client storage goes through [`LibraryStore`](glossary.md#librarystore) (`src/lib/store/LibraryStore.ts`): `GuestStore` (`src/lib/store/guestStore.ts`) when signed out, backed by [Dexie](glossary.md#dexie) on `glossamer-guest` (`src/lib/db/guestDb.ts`) plus `localStorage` (`src/lib/store/guestPreferences.ts`); and `AccountStore` (`src/lib/store/accountStore.ts`) when signed in, calling authenticated route handlers via `apiFetchJson` (`src/lib/store/apiFetch.ts`). Public dictionary definitions use `glossamer-definitions` (`src/lib/db/definitionsDb.ts`).
+- Client storage goes through [`LibraryStore`](glossary.md#librarystore) (`src/lib/store/LibraryStore.ts`): `GuestStore` (`src/lib/store/guestStore.ts`) when signed out, backed by [Dexie](glossary.md#dexie) on `glossamer-guest` (`src/lib/db/guestDb.ts`) plus `localStorage` (`src/lib/store/guestPreferences.ts`); and `AccountStore` (`src/lib/store/accountStore.ts`) when signed in, calling authenticated route handlers via `apiFetchJson` (`src/lib/store/apiFetch.ts`). Public dictionary definitions use `glossamer-definitions` (`src/lib/db/definitionsDb.ts`). `glossamer-pending-import` holds a signed-in import file only while that import waits for a [recent session](glossary.md#recent-session).
 - Postgres on Neon via [Drizzle](glossary.md#drizzle) (`src/lib/server/postgres.ts`). App traffic uses the [pooled](glossary.md#pool) `DATABASE_URL`. `sslmode` is always rewritten to `verify-full`, including when the URL says `disable` or `allow`.
-- Auth is [Better Auth](glossary.md#better-auth) with the Drizzle adapter, and [OAuth](glossary.md#oauth) only (`src/lib/auth.ts`). GitHub and Google are registered only when both the client id and the secret are set. The auth config has no email/password provider. `user.deleteUser` is enabled, and it succeeds only while the session is younger than `SESSION_FRESH_AGE_SECONDS` (10 minutes). Sessions are Better Auth cookies (`nextCookies()`). In production the process refuses to boot unless `BETTER_AUTH_URL` starts with `https://`.
+- Auth is [Better Auth](glossary.md#better-auth) with the Drizzle adapter, and [OAuth](glossary.md#oauth) only (`src/lib/auth.ts`). GitHub and Google are registered only when both the client id and the secret are set. The auth config has no email/password provider. `user.deleteUser` is enabled, and it succeeds only while the session is younger than `SESSION_RECENT_AGE_SECONDS` (10 minutes). Sessions are Better Auth cookies (`nextCookies()`). In production the process refuses to boot unless `BETTER_AUTH_URL` starts with `https://`.
 
 ```mermaid
 flowchart LR
@@ -60,7 +60,7 @@ flowchart LR
   auth --> neon
 ```
 
-Document requests and `/api` requests go through `src/proxy.ts`. For a document, the proxy sets the [CSP](glossary.md#csp) [nonce](glossary.md#nonce) for that request. `GET /api/define` and `GET /api/languages` are public. `/api/auth/[...all]` is Better Auth’s own handler. The proxy does not call `readAccountSession` for those three. Every other `/api` path calls `readAccountSession` (`src/lib/server/apiHelpers.ts`). On `POST`, `PATCH`, `PUT`, and `DELETE`, an [`Origin`](glossary.md#origin) that is missing, or that is neither the request URL nor `BETTER_AUTH_URL`, returns 403, and the session is not loaded. A cookie that does not name a user returns 401, and the handler does not run. Next.js calls `src/proxy.ts` on its own, before the route handler. The app does not call that function. The proxy uses the session only to allow or refuse the request, and it does not pass `user.id` onward. The handler loads the session again because the query needs that id. `requireAccountAuth` does that, charges one token on the account rate limit, and returns `user.id` for the query. A route that forgets this second call is still refused when the cookie does not name a user. `DELETE /api/account/data` calls `readAccountSession` itself, then allows the delete only while the session is fresh.
+Document requests and `/api` requests go through `src/proxy.ts`. For a document, the proxy sets the [CSP](glossary.md#csp) [nonce](glossary.md#nonce) for that request. `GET /api/define` and `GET /api/languages` are public. `/api/auth/[...all]` is Better Auth’s own handler. The proxy does not call `readAccountSession` for those three. Every other `/api` path calls `readAccountSession` (`src/lib/server/apiHelpers.ts`). On `POST`, `PATCH`, `PUT`, and `DELETE`, an [`Origin`](glossary.md#origin) that is missing, or that is neither the request URL nor `BETTER_AUTH_URL`, returns 403, and the session is not loaded. A cookie that does not name a user returns 401, and the handler does not run. Next.js calls `src/proxy.ts` on its own, before the route handler. The app does not call that function. The proxy uses the session only to allow or refuse the request, and it does not pass `user.id` onward. The handler loads the session again because the query needs that id. `requireAccountAuth` does that, charges one token on the account rate limit, and returns `user.id` for the query. A route that forgets this second call is still refused when the cookie does not name a user. `DELETE /api/account/data` calls `readAccountSession` itself, then allows the delete only while the session is recent.
 
 | Route | Auth | What it does |
 | --- | --- | --- |
@@ -79,9 +79,9 @@ Document requests and `/api` requests go through `src/proxy.ts`. For a document,
 | `GET /api/contexts?lang&lemma` | Session | Lists stored context sentences for `(user_id, lang, lemma)` ordered by `(created_at ASC, id ASC)`. |
 | `PUT /api/preferences` | Session | Upserts the user’s preferences (`language`, `languageLabel`, `highlighting`, `palette`). |
 | `POST /api/account/bring` | Session | Copies guest `{ texts, lookups, contexts }` into an account that has none of those rows yet, in one transaction under advisory locks `(1, 2, 3)`. |
-| `GET /api/account/export` | Session | Exports `{ version: 1, exported_at, preferences?, texts, lookups, contexts }`. |
-| `POST /api/account/import` | Session | Validates a version 1 export JSON and atomically replaces this user’s app rows in one Postgres transaction. |
-| `DELETE /api/account/data` | [Fresh session](glossary.md#fresh-session) | Deletes this user’s `texts`, `lookups`, `contexts`, and `preferences` in one transaction without deleting the auth user. Refused unless the session is younger than `SESSION_FRESH_AGE_SECONDS`. |
+| `GET /api/account/export` | [Recent session](glossary.md#recent-session) | Exports `{ version: 1, exported_at, preferences?, texts, lookups, contexts }`. Refused unless the session is younger than `SESSION_RECENT_AGE_SECONDS`. |
+| `POST /api/account/import` | [Recent session](glossary.md#recent-session) | Validates a version 1 export JSON and, in one Postgres transaction, replaces this user’s texts, lookups, and contexts. Preferences are updated when the file includes them. Refused unless the session is younger than `SESSION_RECENT_AGE_SECONDS`. |
+| `DELETE /api/account/data` | [Recent session](glossary.md#recent-session) | Deletes this user’s `texts`, `lookups`, `contexts`, and `preferences` in one transaction without deleting the auth user. Refused unless the session is younger than `SESSION_RECENT_AGE_SECONDS`. |
 | `GET /api/realtime` | Session | Server-Sent Events for `library.changed` on channel `user:` plus the session user id. Each connection takes one token from the account rate limit. |
 
 Authenticated `Library` and `Account` JSON routes send `Cache-Control: private, no-store`. The realtime stream sends `Cache-Control: no-cache`. Every Postgres query on app tables includes `user_id` equal to the `user.id` from `readAccountSession`. The app does not add its own [CSRF](glossary.md#csrf) token. Mutating routes rely on the Origin check in `readAccountSession`. Fetches that change state are same-origin `fetch` calls and send the session cookie (`credentials` defaults to `same-origin`). Request bodies larger than `ACCOUNT_MAX_BODY_BYTES` (48 MiB on import and bring; smaller caps on individual CRUD writes) are refused before they are parsed.
@@ -122,9 +122,9 @@ The first HTML is the header alone, with the mark spinning. A status sentence wa
 - **Bring into account:** uploads the guest texts, lookups, and contexts to `POST /api/account/bring`, clears `glossamer-guest`, and reloads the account library.
 - **Leave in browser:** stays signed in and does not touch `glossamer-guest`. Esc does the same. Sign out returns to those rows. Clear data, from the menu while signed out, is what deletes them.
 
-Sign-in also performs a best-effort cleanup (`cleanupLegacyUserDb`) of any legacy `glossamer-user-{id}` IndexedDB left over from the earlier local-first version. Sign out ends the session immediately (all signed-in writes were already sent directly to the server) and switches back to `GuestStore` and the guest preference record. An open text form stays open, and saving it writes a new guest text. Menu → Clear data wipes `glossamer-guest` when signed out, or calls `DELETE /api/account/data` when signed in (wiping the user’s `texts`, `lookups`, `contexts`, and `preferences` on the server while keeping the sign-in). Clear data while signed in, and close account, are accepted only while the session is younger than 10 minutes. If that window has passed, the confirmation still stands: this browser stashes the pending action, sends the user through their OAuth provider (or a short provider picker when more than one is linked), and after a fresh session returns finishes the action automatically. Menu → Close account calls `deleteUser` via Better Auth, which [cascades](glossary.md#cascade) through `session`, `account`, `preferences`, `texts`, `lookups`, and `contexts`, and resets preferences to defaults. Before the user row is deleted, a `library` event is published so another signed-in tab reloads. That tab’s next library request finds no session, and the shell returns to the guest library.
+Sign-in also performs a best-effort cleanup (`cleanupLegacyUserDb`) of any legacy `glossamer-user-{id}` IndexedDB left over from the earlier local-first version. Sign out ends the session immediately (all signed-in writes were already sent directly to the server) and switches back to `GuestStore` and the guest preference record. An open text form stays open, and saving it writes a new guest text. Menu → Clear data wipes `glossamer-guest` when signed out, or calls `DELETE /api/account/data` when signed in (wiping the user’s `texts`, `lookups`, `contexts`, and `preferences` on the server while keeping the sign-in). Clear data while signed in, close account, export, and import are accepted only while the session is younger than 10 minutes. If that window has passed, this browser stores the pending action and, for an import, the chosen file. The browser then sends the user through their OAuth provider, or a short provider picker when more than one provider is linked. After a recent session returns, the action runs without asking again. Menu → Close account calls `deleteUser` via Better Auth, which [cascades](glossary.md#cascade) through `session`, `account`, `preferences`, `texts`, `lookups`, and `contexts`, and resets preferences to defaults. Before the user row is deleted, a `library` event is published so another signed-in tab reloads. That tab’s next library request finds no session, and the shell returns to the guest library.
 
-**Export / import.** Export downloads the active library (`GuestStore.exportAll` when signed out, or `GET /api/account/export` when signed in) as a version 1 JSON file. Import replaces texts, lookups, and contexts (plus preferences when present in the file). When the user is signed in, a confirmation says that import replaces the account, that any row absent from the file is deleted, and that a file over a size limit is not imported. Confirming calls `POST /api/account/import`, which validates the file and replaces the server tables in one Postgres transaction before reloading the UI. Guest import validates the file first and replaces `glossamer-guest` in one IndexedDB transaction without touching `glossamer-definitions`.
+**Export / import.** Export downloads the active library as a version 1 JSON file. When the user is signed out, `GuestStore.exportAll` builds that file. When the user is signed in, `GET /api/account/export` builds it, and the route refuses the call unless the session is younger than 10 minutes. Import replaces texts, lookups, and contexts, and it updates preferences when the file includes them. Signed out, import checks the file and replaces `glossamer-guest` in one IndexedDB transaction. `glossamer-definitions` stays as it is. Signed in, a confirmation says that the file replaces the account, that any row absent from the file is deleted, and that a file over a size limit is not imported. Confirming calls `POST /api/account/import`. That route checks the same 10-minute window, validates the file, and replaces the server rows in one Postgres transaction. The UI then reloads. If the signed-in session is older than 10 minutes, the browser stores the pending action and sends the user through OAuth, or through a short provider picker when more than one provider is linked. For import, the browser also stores the chosen file in `glossamer-pending-import` until the recent session returns, the user cancels, or the confirm fails. After the recent session returns, the export downloads, or the import runs, without asking again.
 
 Info and legal copy are in the reader panel (`AppShell`). Dictionary text is rendered as React text nodes. The app does not use `dangerouslySetInnerHTML`. External links use `target="_blank"` and `rel="noreferrer"`.
 
@@ -153,10 +153,10 @@ All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, th
 | `DEFINITIONS_MAX_MB` | 100 | [LRU](glossary.md#lru) cap on `glossamer-definitions`. |
 | `FORM_OF_MAX_DEPTH` | 3 | Auto-followed [form-of](glossary.md#form-of) / [alt-of](glossary.md#alt-of) steps. |
 | `WRITE_BATCH` | 500 | Maximum rows inserted in one database statement during import or bring. |
-| `ACCOUNT_INBOUND_BURST` / `ACCOUNT_INBOUND_PER_MINUTE` | 100 / 120 | Shared per-user cap across authenticated `Library` and `Account` routes (`rl:account:${userId}` in Redis). If Redis does not answer, the request is allowed. |
+| `ACCOUNT_INBOUND_BURST` / `ACCOUNT_INBOUND_PER_MINUTE` | 100 / 120 | Shared per-user cap across authenticated `Library` and `Account` routes (`rl:account:${userId}` in Redis). If Redis is missing or does not answer, the request is refused with HTTP 503. |
 | `DEFINE_INBOUND_BURST` / `DEFINE_INBOUND_PER_MINUTE` | 30 / 60 | Per-[isolate](glossary.md#isolate) cap on `/api/define` and `/api/languages` for one client address. The firewall rule is the cap that holds across isolates. |
 | `ACCOUNT_MAX_BODY_BYTES` | 48 MiB | Largest account import or bring body buffered by the server. |
-| `SESSION_FRESH_AGE_SECONDS` | 600 | Close account and clear account data are accepted only while the session is younger than this. |
+| `SESSION_RECENT_AGE_SECONDS` | 600 | Close account, clear account data, export, and import are accepted only while the session is younger than this. |
 | `API_FETCH_TIMEOUT_MS` | 30,000 | Per-attempt deadline for an authenticated `Library` or `Account` fetch. |
 | `API_RETRY_DELAY_MS` | 1,500 | Pause before retrying a transient account API failure (network error, timeout, or 5xx) once while `navigator.onLine` is true. Skipped on 4xx/429, offline, caller abort, import, and clear-account-data. |
 | `LOOKUP_FETCH_TIMEOUT_MS` | 20,000 | Per-attempt deadline for `/api/define` and `/api/languages` (client and server). |
@@ -183,6 +183,7 @@ Browser IndexedDB databases:
 
 - `glossamer-guest` (`src/lib/db/guestDb.ts`, Dexie version 7) — used only when signed out. Version 6 dropped legacy `definitions`, `deletions`, and `meta` stores and stripped sync metadata from existing guest rows. Version 7 adds the `[language+looked_up_at+id]` index so a history page can be read without loading every row.
 - `glossamer-definitions` (`src/lib/db/definitionsDb.ts`, Dexie version 1) — shared public Wiktionary cache used by both guest and signed-in sessions. Holds no personal data.
+- `glossamer-pending-import` (`src/lib/pendingImportPayload.ts`) — one JSON value, the signed-in import file, held only while the user confirms a recent session. The value is removed when the import runs, when the user cancels, when the confirm fails, and when a later page load has no pending import.
 
 | Database / Store | Contents | Evicted automatically? |
 | --- | --- | --- |
@@ -190,6 +191,7 @@ Browser IndexedDB databases:
 | `glossamer-guest` → `lookups` | `id`, `language`, `edition`, `surface`, `sentence`, `lemma`, `chain` (page titles shown), `status` (`found` \| `not_found`), `looked_up_at`. Indexed by `[language+looked_up_at+id]`. | No. A new row past 10,000 is refused. |
 | `glossamer-guest` → `contexts` | `id` (`ctx_<base64url-sha256>`), `language`, `lemma`, `sentence`, `created_at`. Unique on `[language+lemma+sentence]`. | No. A new row past 10,000 is refused. |
 | `glossamer-definitions` → `definitions` | Key `[edition+language+headword]`, trimmed JSON, `cached_at`, `accessed_at`, `byte_size`, `schema_version` | Yes. LRU above 100 MB. Never sent to the server. |
+| `glossamer-pending-import` → `payload` | The signed-in import file, stored under the key `file`. | Removed when the import runs, the user cancels, or a later page load has no pending import. |
 
 Passage and lookup ids are `crypto.randomUUID()` when created by the app; context ids are computed deterministically from NFC-normalized `(language, lemma, sentence)` via `contextId` (`"ctx_" + 43 base64url chars`). Import and server routes accept an id when it is 1–64 characters of ASCII letters, digits, `_`, or `-` (imported contexts are normalized to their deterministic `contextId`). A lookup that the app inserts has `status: "found"`. `not_found` stays valid on a row that is already stored or imported.
 
@@ -260,7 +262,7 @@ Definitions are not stored on the server. They can be rebuilt from Wiktapi.
 | This origin, `/api/bootstrap`, `/api/texts*`, `/api/lookups*`, `/api/contexts`, `/api/preferences` | Signed in: bootstrap, focus refresh, library events, and user creates/edits/deletes | Saved texts, lookup rows (`surface`, `sentence`, `lemma`, `chain`), context queries, and preferences. |
 | This origin, `GET /api/realtime` | Signed in, while the tab is open | Session cookie. Each event names a scope and, for a lookup, a language. The passage is not in the event. |
 | This origin, `/api/account/bring` | Choosing “Bring” on the first-sign-in prompt | Guest `texts`, `lookups`, and `contexts`. |
-| This origin, `/api/account/export` / `/api/account/import` / `/api/account/data` | Export, import, or clear data while signed in | Export JSON payload on import; session cookie on export/clear. |
+| This origin, `/api/account/export` / `/api/account/import` / `/api/account/data` | Export, import, or clear data while signed in, and only while the session is younger than 10 minutes | Export JSON on import; the session cookie on export and clear. |
 | Better Auth | Sign-in, sign-out, close account | OAuth redirect. Provider receives Better Auth’s authorization request, not the user’s texts. |
 | Wiktapi | Server-side, from the define and languages routes | The looked-up word and optional `lang`. `User-Agent: Glossamer/0.1 (+https://github.com/pjtunstall/glossamer)`. |
 | Neon | Server-side | Signed-in library rows, preferences, and Better Auth tables. |
@@ -374,7 +376,7 @@ One signed-in tab keeps a chain of `GET /api/realtime` requests. `RealtimeProvid
 
 On start the route opens Upstash’s subscribe stream for the channel. Redis pushes each publish down that stream, and the route writes it to the browser. Tabs that share an instance share one Redis subscription per channel. `@upstash/realtime` does this. The app adds the event schema, the session check, the publishes, and the reload. Realtime uses the Redis database already set as `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`.
 
-The route calls `requireAccountAuth`, which calls `readAccountSession` again and charges one account token. The proxy has already accepted the session. The connection is allowed only when every requested channel is exactly `user:` plus that user id. A missing session is HTTP 401. `default`, an empty channel list, and another user’s id are HTTP 403. Signed-out tabs do not open the stream. The browser does not receive the Redis token. `GET /api/realtime` takes one token from the account rate limit per connection, including each reconnect. It does not take a token per event. If Redis is not configured, the stream does not start and library writes still succeed.
+The route calls `requireAccountAuth`, which calls `readAccountSession` again and charges one account token. The proxy has already accepted the session. The connection is allowed only when every requested channel is exactly `user:` plus that user id. A missing session is HTTP 401. `default`, an empty channel list, and another user’s id are HTTP 403. Signed-out tabs do not open the stream. The browser does not receive the Redis token. `GET /api/realtime` takes one token from the account rate limit per connection, including each reconnect. It does not take a token per event. If Redis is missing or does not answer, `requireAccountAuth` returns HTTP 503. The stream does not start, and a library route that takes an account token is refused before it writes.
 
 The cursor is the Redis stream id of the last applied event, a value Redis assigned, such as `1712345678901-0`. The provider keeps it in memory and sends it on the next request as `last_ack_<channel>`. The new instance reads the stream strictly after that id. It keeps no separate record of earlier deliveries.
 
@@ -416,9 +418,11 @@ flowchart TD
   prompt -->|leave| leave["Stay signed in; glossamer-guest stays"]
 
   signedIn["Signed in"] -->|sign out| signOut["signOut() → GuestStore; an open draft stays"]
-  signedIn -->|clear data| clear["DELETE /api/account/data (fresh session)"]
+  signedIn -->|export| exportData["GET /api/account/export (recent session)"]
+  signedIn -->|import| importData["POST /api/account/import (recent session)"]
+  signedIn -->|clear data| clear["DELETE /api/account/data (recent session)"]
   clear --> staySignedIn["Reset account library + prefs, stay signed in"]
-  signedIn -->|close account| close["Better Auth deleteUser (fresh session, cascade)"]
+  signedIn -->|close account| close["Better Auth deleteUser (recent session, cascade)"]
   close --> resetGuest["Switch to GuestStore, reset prefs"]
 ```
 
@@ -452,13 +456,18 @@ flowchart TD
   signed -->|no| guestTx["One IndexedDB tx on glossamer-guest: replace texts/lookups/contexts"]
   guestTx --> guestPrefs["Apply file preferences to localStorage if present"]
   signed -->|yes| confirm["User confirms replace"]
-  confirm --> api["POST /api/account/import"]
-  api --> serverTx["One Postgres tx under advisory locks (1,2,3): replace texts/lookups/contexts/prefs"]
-  serverTx -->|200| reload["Reload UI via bootstrap + history refresh"]
+  confirm --> recent{"Session younger than 10 minutes?"}
+  recent -->|no| reauth["Store the file in glossamer-pending-import, then OAuth"]
+  reauth --> api["POST /api/account/import"]
+  recent -->|yes| api
+  api --> age{"Server: session younger than 10 minutes?"}
+  age -->|no| denied["HTTP 403; stored rows stay"]
+  age -->|yes| serverTx["One Postgres tx under locks 1, 2, and 3: replace texts, lookups, and contexts"]
+  serverTx --> reload["Reload the account library in the UI"]
 ```
 
-- **Signed out (`GuestStore.importAll`):** Clears `texts`, `lookups`, and `contexts` in `glossamer-guest` and inserts the parsed rows in one IndexedDB transaction, leaving `glossamer-definitions` intact.
-- **Signed in (`AccountStore.importAll` → `POST /api/account/import`):** After user confirmation, sends the export JSON to the server (`retry: false`). In one Postgres transaction under advisory locks `(1, 2, 3)`, the server deletes existing `texts`, `lookups`, `contexts`, and (when absent from the file) `preferences`, inserts the imported rows in `WRITE_BATCH` (500) chunks, and upserts `preferences` when provided.
+- **Signed out (`GuestStore.importAll`):** Clears `texts`, `lookups`, and `contexts` in `glossamer-guest` and inserts the parsed rows in one IndexedDB transaction. `glossamer-definitions` stays as it is.
+- **Signed in (`AccountStore.importAll` → `POST /api/account/import`):** After the user confirms, the browser sends the export JSON to the server (`retry: false`) only while the session is younger than 10 minutes. If the session is older, the chosen file stays in `glossamer-pending-import` and the request runs after OAuth returns a recent session. The server checks that window again. An older session is HTTP 403, and every stored row stays as it is. On a recent session, one Postgres transaction under advisory locks `(1, 2, 3)` deletes existing `texts`, `lookups`, and `contexts`, inserts the imported rows in `WRITE_BATCH` (500) chunks, and upserts `preferences` when the file includes them.
 
 ## Wiktapi proxy
 
@@ -572,18 +581,21 @@ flowchart TD
 flowchart TD
   rmText["confirmRemoveActiveText"] --> delT["store.deleteText"]
   rmHist["handleDeleteHistory"] --> delL["store.deleteLookup (also prunes orphan context)"]
-  exp["handleExport"] --> expCall["store.exportAll → JSON download"]
+  exp["handleExport"] --> expWho{"Signed in with an old session?"}
+  expWho -->|yes| expReauth["OAuth confirm, then export"]
+  expWho -->|no| expCall["store.exportAll → JSON download"]
+  expReauth --> expCall
   imp["handleImportFile"] --> parse["parseExportPayload"]
   parse --> ask{"signed in?"}
   ask -->|no| impGuest["GuestStore.importAll"]
-  ask -->|yes| impAcct["Confirm → POST /api/account/import"]
+  ask -->|yes| impAcct["Confirm, then a recent session, then POST /api/account/import"]
   clear["Clear data"] --> clearCall["GuestStore.clearAll or DELETE /api/account/data"]
   close["Close account"] --> delUser["Better Auth deleteUser (cascade)"]
 ```
 
 ### Account request
 
-`readAccountSession` is the shared check. Next.js runs `src/proxy.ts` before the handler and calls the check for every `/api` path except the three public ones. The proxy then drops the session. It has no way to hand `user.id` to the handler, so the handler loads the session again. `requireAccountAuth` charges the account rate limit and passes `user.id` into the query. Clear data checks that the session is fresh, and it does not charge that limit.
+`readAccountSession` is the shared check. Next.js runs `src/proxy.ts` before the handler and calls the check for every `/api` path except the three public ones. The proxy then drops the session. It has no way to hand `user.id` to the handler, so the handler loads the session again. `requireAccountAuth` charges the account rate limit and passes `user.id` into the query. When that store is missing or does not answer, the check returns HTTP 503 and the route does not read or write the library. Clear data checks that the session is recent, then deletes, and leaves the account token unused. Export and import check that the session is recent, and only a recent session takes one account token.
 
 ```mermaid
 flowchart TD
@@ -595,9 +607,11 @@ flowchart TD
   gate -->|no user| deny401["401, handler does not run"]
   gate -->|session| again["Handler calls readAccountSession again"]
   again --> which{"Which route?"}
-  which -->|"Library and account JSON, realtime"| limited["requireAccountAuth charges one token"]
+  which -->|"bootstrap, library JSON, bring, realtime"| limited["requireAccountAuth charges one token"]
   limited --> query["Query uses user.id"]
-  which -->|"DELETE /api/account/data"| fresh["Fresh session, then delete this user's rows"]
+  which -->|"export and import"| recentLimited["Recent session, then one account token"]
+  recentLimited --> query
+  which -->|"DELETE /api/account/data"| recent["Recent session, then delete this user's rows"]
 ```
 
 ## Rate limiting
@@ -616,14 +630,16 @@ flowchart TD
   authLim --> authH["Better Auth handlers"]
   path -->|"Every other /api path"| gate["readAccountSession"]
   gate --> kind{"Handler"}
-  kind -->|"requireAccountAuth"| acctIn["ACCOUNT bucket in Redis / user"]
+  kind -->|"bootstrap, library JSON, bring, realtime"| acctIn["ACCOUNT bucket in Redis / user"]
   acctIn --> handler["Query Postgres with user.id"]
-  kind -->|"DELETE /api/account/data"| clear["Fresh session, then delete"]
+  kind -->|"GET export or POST import"| recentAcct["Recent session, then ACCOUNT bucket"]
+  recentAcct --> handler
+  kind -->|"DELETE /api/account/data"| clear["Recent session, then delete"]
 ```
 
 ### Inbound (this app)
 
-`readAccountSession` runs in the proxy before the handler for every `/api` path except define, languages, and auth. A 401 or 403 from that check does not reach the handler. Routes that then call `requireAccountAuth` (`/api/bootstrap`, `/api/texts*`, `/api/lookups*`, `/api/contexts`, `/api/preferences`, `/api/account/bring`, `/api/account/export`, `/api/account/import`, `/api/realtime`) are capped per signed-in user at a burst of 100 and 120 per minute (`ACCOUNT_INBOUND_*`, Redis key `rl:account:${userId}` in `src/lib/server/inboundLimit.ts`). `DELETE /api/account/data` calls `readAccountSession` and the fresh-session check, and it does not take an account token. `GET /api/realtime` takes one token when the connection opens, including each reconnect, and does not take a token for each event. Because that bucket is stored in Redis (`src/lib/server/sharedBucket.ts`), the cap holds across all isolates. When Redis does not answer, the request is allowed. `/api/define` and `/api/languages` are capped per client address at a burst of 30 and 60 per minute (`DEFINE_INBOUND_*`). The client key is the first `x-forwarded-for` hop, otherwise `x-real-ip`, otherwise `local`. That bucket lives in the process, alongside the global firewall rule. A refused request is HTTP 429 and does not reach the handler body.
+`readAccountSession` runs in the proxy before the handler for every `/api` path except define, languages, and auth. A 401 or 403 from that check does not reach the handler. Routes that then call `requireAccountAuth` (`/api/bootstrap`, `/api/texts*`, `/api/lookups*`, `/api/contexts`, `/api/preferences`, `/api/account/bring`, `/api/account/export`, `/api/account/import`, `/api/realtime`) are capped per signed-in user at a burst of 100 and 120 per minute (`ACCOUNT_INBOUND_*`, Redis key `rl:account:${userId}` in `src/lib/server/inboundLimit.ts`). `DELETE /api/account/data` calls `readAccountSession` and the recent-session check, and it does not take an account token. `GET /api/account/export` and `POST /api/account/import` are in that capped set, and they also require a recent session. A session older than `SESSION_RECENT_AGE_SECONDS` is HTTP 403 before any token is taken. A recent session takes one token, then the handler runs. `GET /api/realtime` takes one token when the connection opens, including each reconnect, and does not take a token for each event. Because that bucket is stored in Redis (`src/lib/server/sharedBucket.ts`), the cap holds across all isolates. When Redis is missing or does not answer, the request is refused with HTTP 503. When the account bucket is empty, the response is HTTP 429. `/api/define` and `/api/languages` are capped per client address at a burst of 30 and 60 per minute (`DEFINE_INBOUND_*`). The client key is the first `x-forwarded-for` hop, otherwise `x-real-ip`, otherwise `local`. That bucket lives in the process, alongside the global firewall rule. When the define bucket refuses, the response is HTTP 429 and the handler body does not run.
 
 ### Outbound (Wiktapi)
 
@@ -641,7 +657,7 @@ The Hobby plan allows one rate-limit rule in the firewall (`lookups`: Request Pa
 
 These are behaviors of the current code that are easy to miss from the product description alone.
 
-**No per-user IndexedDB mirror or sync state when signed in.** Signed-in personal data lives directly in Neon Postgres (`texts`, `lookups`, `contexts`, `preferences`), and `glossamer-guest` is used only while signed out. A committed write publishes a [library event](glossary.md#library-event) so other signed-in tabs reload those rows over HTTP. Legacy `glossamer-user-{id}` databases from earlier builds are deleted best-effort upon sign-in.
+**No per-user IndexedDB mirror or sync state when signed in.** Signed-in personal data lives directly in Neon Postgres (`texts`, `lookups`, `contexts`, `preferences`), and `glossamer-guest` is used only while signed out. `glossamer-pending-import` holds a chosen import file until that import request runs. A committed write publishes a [library event](glossary.md#library-event) so other signed-in tabs reload those rows over HTTP. Legacy `glossamer-user-{id}` databases from earlier builds are deleted best-effort upon sign-in.
 
 **A passage edit matches the millisecond loaded into the form.** `PATCH` and `DELETE /api/texts/[id]` send that `updated_at`. The row changes only when the stored millisecond is the same. A newer row comes back as HTTP 409 with the current text, and the saving tab drops its draft. An event that arrives while the paste form is open reloads the list and leaves the draft.
 

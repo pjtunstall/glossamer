@@ -29,11 +29,12 @@ export type AccountImportResponse =
     };
 
 /**
- * Atomically replace this user's texts, lookups, contexts, and preferences
- * with a validated version-1 export file.
+ * Atomically replace this user's texts, lookups, and contexts
+ * with a validated version-1 export file. Preferences are updated when the
+ * file includes them. Requires a recent session.
  */
 export async function POST(request: Request): Promise<Response> {
-  const auth = await requireAccountAuth(request);
+  const auth = await requireAccountAuth(request, { recent: true });
   if (!auth.ok) return auth.response;
 
   let raw: unknown;

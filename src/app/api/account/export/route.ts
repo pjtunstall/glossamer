@@ -13,9 +13,10 @@ import { asc, desc, eq } from "drizzle-orm";
 /**
  * Export the signed-in user's full account library as a version-1 JSON payload
  * compatible with `parseExportPayload` / `POST /api/account/import`.
+ * Requires a recent session.
  */
 export async function GET(request: Request): Promise<Response> {
-  const auth = await requireAccountAuth(request);
+  const auth = await requireAccountAuth(request, { recent: true });
   if (!auth.ok) return auth.response;
 
   const db = getSql();

@@ -4,6 +4,7 @@ import { allowAccountRequest } from "@/lib/server/inboundLimit";
 import { readJsonLimited, RequestBodyError } from "@/lib/server/readJson";
 import { mutationOriginAllowed } from "@/lib/server/sameOrigin";
 import type { contexts, lookups, preferences, texts } from "@/lib/server/schema";
+import { sessionIsRecent } from "@/lib/sessionRecent";
 import { NextResponse } from "next/server";
 
 export type ApiText = {
@@ -72,13 +73,46 @@ export async function readAccountSession(
   return { ok: true, session };
 }
 
+/**
+ * 403 when the session is older than `SESSION_RECENT_AGE_SECONDS`.
+ * A recent session returns null so the caller can continue.
+ */
+export function recentSessionRefusal(
+  createdAt: Date | string | number,
+): Response | null {
+  if (sessionIsRecent(createdAt)) return null;
+  return privateJson(
+    { error: "Confirm with your sign-in provider, then retry." },
+    403,
+  );
+}
+
+/**
+ * Session, then one account rate-limit token.
+ * `recent` refuses an old session before that token is taken.
+ */
 export async function requireAccountAuth(
   request: Request,
+  options?: { recent?: boolean },
 ): Promise<{ ok: true; userId: string } | { ok: false; response: Response }> {
   const account = await readAccountSession(request);
   if (!account.ok) return account;
+  if (options?.recent) {
+    const stale = recentSessionRefusal(account.session.session.createdAt);
+    if (stale) return { ok: false, response: stale };
+  }
   const userId = account.session.user.id;
-  if (!(await allowAccountRequest(userId))) {
+  const decision = await allowAccountRequest(userId);
+  if (decision === "unavailable") {
+    return {
+      ok: false,
+      response: privateJson(
+        { error: "Glossamer is temporarily unavailable. Please try again." },
+        503,
+      ),
+    };
+  }
+  if (decision !== "allow") {
     return {
       ok: false,
       response: privateJson(

@@ -40,7 +40,7 @@ const mockState = {
 };
 
 vi.mock("@/lib/server/inboundLimit", () => ({
-  allowAccountRequest: vi.fn(async () => true),
+  allowAccountRequest: vi.fn(async () => "allow" as const),
 }));
 
 vi.mock("@/lib/server/sameOrigin", () => ({
@@ -489,7 +489,7 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
     expect(bad.status).toBe(400);
   }, 20_000);
 
-  it("handles preferences PUT, bring, export/import round-trip, and fresh-session data delete", async () => {
+  it("handles preferences PUT, bring, export/import round-trip, and recent-session data delete", async () => {
     // PUT preferences (full, then a partial update).
     const pref1 = await putPreferences(
       jsonReq("http://localhost/api/preferences", "PUT", {
@@ -637,20 +637,46 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
     expect(importBody.counts).toEqual({ texts: 1, lookups: 0, contexts: 0 });
     expect(importBody.preferences.language).toBe("fr");
 
-    // DELETE /api/account/data rejects stale sessions with 403.
+    // Export and import reject a stale session and leave the library in place.
     mockState.sessionCreatedAt = new Date(Date.now() - 3_600_000);
+    const staleExport = await getAccountExport(
+      new Request("http://localhost/api/account/export"),
+    );
+    expect(staleExport.status).toBe(403);
+    expect(await staleExport.json()).toEqual({
+      error: "Confirm with your sign-in provider, then retry.",
+    });
+
+    const staleImport = await postAccountImport(
+      jsonReq("http://localhost/api/account/import", "POST", {
+        version: 1,
+        texts: [],
+        lookups: [],
+        contexts: [],
+      }),
+    );
+    expect(staleImport.status).toBe(403);
+    const afterStale = await getBootstrap(
+      new Request("http://localhost/api/bootstrap"),
+    );
+    const afterStaleBody = await afterStale.json();
+    expect(
+      afterStaleBody.texts.map((row: { id: string }) => row.id),
+    ).toContain("imp-t1");
+
+    // DELETE /api/account/data rejects stale sessions with 403.
     const staleDel = await deleteAccountData(
       jsonReq("http://localhost/api/account/data", "DELETE"),
     );
     expect(staleDel.status).toBe(403);
 
-    // Fresh session wipes all account data.
+    // Recent session wipes all account data.
     mockState.sessionCreatedAt = new Date();
-    const freshDel = await deleteAccountData(
+    const recentDel = await deleteAccountData(
       jsonReq("http://localhost/api/account/data", "DELETE"),
     );
-    expect(freshDel.status).toBe(200);
-    expect(await freshDel.json()).toEqual({ ok: true });
+    expect(recentDel.status).toBe(200);
+    expect(await recentDel.json()).toEqual({ ok: true });
 
     const bootAfter = await getBootstrap(
       new Request("http://localhost/api/bootstrap"),

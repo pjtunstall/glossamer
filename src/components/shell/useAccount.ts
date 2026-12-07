@@ -6,18 +6,24 @@ import { parseExportPayload } from "@/lib/db/exportImport";
 import { cleanupLegacyUserDb } from "@/lib/db/guestDb";
 import { announceLibraryChange } from "@/lib/db/tabSignal";
 import {
-  clearPendingFreshAction,
-  readPendingFreshAction,
-  writePendingFreshAction,
-  type PendingFreshAction,
-} from "@/lib/pendingFreshAction";
+  clearPendingRecentAction,
+  readPendingRecentAction,
+  writePendingRecentAction,
+  type PendingRecentAction,
+} from "@/lib/pendingRecentAction";
 import {
   resolveReauthProviders,
   startSocialSignIn,
   type OAuthFlags,
   type OAuthProviderId,
 } from "@/lib/reauthProviders";
-import { sessionIsFresh } from "@/lib/sessionFresh";
+import {
+  beginPendingImportRead,
+  clearPendingImport,
+  pendingImportReadStarted,
+  writePendingImport,
+} from "@/lib/pendingImportPayload";
+import { sessionIsRecent } from "@/lib/sessionRecent";
 import {
   bringGuestIntoAccount,
   deleteAllAccountData,
@@ -72,7 +78,7 @@ export function useAccount(deps: AccountDeps) {
   const [showCloseAccountPrompt, setShowCloseAccountPrompt] = useState(false);
   const [showReauthPrompt, setShowReauthPrompt] = useState(false);
   const [reauthPurpose, setReauthPurpose] =
-    useState<PendingFreshAction>("close-account");
+    useState<PendingRecentAction>("close-account");
   const [reauthProviders, setReauthProviders] = useState<OAuthProviderId[]>([]);
   const [accountBusy, setAccountBusy] = useState(false);
   const importPendingRef = useRef<unknown>(null);
@@ -87,42 +93,46 @@ export function useAccount(deps: AccountDeps) {
     }
   }
 
-  function failFreshAction(action: PendingFreshAction) {
-    deps.setStorageNote(
+  function failRecentAction(action: PendingRecentAction) {
+    const message =
       action === "close-account"
         ? "Could not close the account. Try again."
-        : "Could not clear account data. Try again.",
-    );
+        : action === "clear-account"
+          ? "Could not clear account data. Try again."
+          : action === "export"
+            ? "Could not export data. Try again."
+            : "Could not import that file. Try again.";
+    deps.setStorageNote(message);
   }
 
-  async function startReauthForAction(action: PendingFreshAction) {
-    writePendingFreshAction(action);
+  async function dropRecentAction(action: PendingRecentAction) {
+    clearPendingRecentAction();
+    await clearPendingImport();
+    failRecentAction(action);
+    setAccountBusy(false);
+  }
+
+  async function startReauthForAction(action: PendingRecentAction) {
+    if (action !== "import") await clearPendingImport();
+    writePendingRecentAction(action);
     setReauthPurpose(action);
     setAccountBusy(true);
     try {
       const providers = await resolveReauthProviders(deps.oauth);
       if (providers.length === 0) {
-        clearPendingFreshAction();
-        failFreshAction(action);
-        setAccountBusy(false);
+        await dropRecentAction(action);
         return;
       }
       if (providers.length === 1) {
         const started = await startSocialSignIn(providers[0]!);
-        if (!started) {
-          clearPendingFreshAction();
-          failFreshAction(action);
-          setAccountBusy(false);
-        }
+        if (!started) await dropRecentAction(action);
         return;
       }
       setReauthProviders(providers);
       setShowReauthPrompt(true);
       setAccountBusy(false);
     } catch {
-      clearPendingFreshAction();
-      failFreshAction(action);
-      setAccountBusy(false);
+      await dropRecentAction(action);
     }
   }
 
@@ -130,15 +140,12 @@ export function useAccount(deps: AccountDeps) {
     setShowReauthPrompt(false);
     setAccountBusy(true);
     const started = await startSocialSignIn(provider);
-    if (!started) {
-      clearPendingFreshAction();
-      failFreshAction(reauthPurpose);
-      setAccountBusy(false);
-    }
+    if (!started) await dropRecentAction(reauthPurpose);
   }
 
   function cancelReauth() {
-    clearPendingFreshAction();
+    clearPendingRecentAction();
+    void clearPendingImport();
     setShowReauthPrompt(false);
     setAccountBusy(false);
   }
@@ -235,7 +242,7 @@ export function useAccount(deps: AccountDeps) {
 
   async function confirmClearAccountData() {
     setShowClearAccountPrompt(false);
-    if (!sessionCreatedAt || !sessionIsFresh(sessionCreatedAt)) {
+    if (!sessionCreatedAt || !sessionIsRecent(sessionCreatedAt)) {
       await startReauthForAction("clear-account");
       return;
     }
@@ -269,7 +276,7 @@ export function useAccount(deps: AccountDeps) {
 
   async function confirmCloseAccount() {
     setShowCloseAccountPrompt(false);
-    if (!sessionCreatedAt || !sessionIsFresh(sessionCreatedAt)) {
+    if (!sessionCreatedAt || !sessionIsRecent(sessionCreatedAt)) {
       await startReauthForAction("close-account");
       return;
     }
@@ -277,23 +284,31 @@ export function useAccount(deps: AccountDeps) {
   }
 
   useEffect(() => {
-    if (
-      resumeHandledRef.current ||
-      !deps.libraryReady ||
-      sessionPending ||
-      !deps.isSignedIn
-    ) {
+    if (resumeHandledRef.current) return;
+    if (!deps.libraryReady || sessionPending) return;
+    if (!deps.isSignedIn) {
+      if (
+        readPendingRecentAction() !== "import" &&
+        !pendingImportReadStarted()
+      ) {
+        void clearPendingImport();
+      }
       return;
     }
-    const pending = readPendingFreshAction();
-    if (!pending) return;
+    const pending = readPendingRecentAction();
+    if (!pending) {
+      if (!pendingImportReadStarted()) void clearPendingImport();
+      return;
+    }
+    const importFile = pending === "import" ? beginPendingImportRead() : null;
     resumeHandledRef.current = true;
-    if (!sessionCreatedAt || !sessionIsFresh(sessionCreatedAt)) {
-      clearPendingFreshAction();
-      failFreshAction(pending);
+    if (!sessionCreatedAt || !sessionIsRecent(sessionCreatedAt)) {
+      clearPendingRecentAction();
+      void clearPendingImport();
+      failRecentAction(pending);
       return;
     }
-    clearPendingFreshAction();
+    clearPendingRecentAction();
     // A full reload after OAuth looks like a new sign-in; do not leave the
     // bring prompt on top of the action the user already confirmed.
     queueMicrotask(() => {
@@ -301,36 +316,53 @@ export function useAccount(deps: AccountDeps) {
       deps.setSignInGuestCounts(null);
       if (pending === "close-account") {
         void performCloseAccount();
-      } else {
+      } else if (pending === "clear-account") {
         void performClearAccountData();
+      } else if (pending === "export") {
+        void performExport();
+      } else if (importFile) {
+        void resumeImport(importFile);
       }
     });
     // Resume once after OAuth return when the library and session are ready.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deps.libraryReady, deps.isSignedIn, sessionPending, sessionCreatedAt]);
 
-  async function handleExport() {
+  async function performExport() {
     const targetStore = deps.storeRef.current;
-    try {
-      const res = await targetStore.exportData();
-      if (deps.storeRef.current !== targetStore) return;
-      if (!res.ok) {
-        deps.setStorageNote(res.error.message);
-        return;
+    await whileAccountBusy(async () => {
+      try {
+        const res = await targetStore.exportData();
+        if (deps.storeRef.current !== targetStore) return;
+        if (!res.ok) {
+          deps.setStorageNote(res.error.message);
+          return;
+        }
+        const blob = new Blob([JSON.stringify(res.value, null, 2)], {
+          type: "application/json",
+        });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `glossamer-export-${new Date().toISOString().slice(0, 10)}.json`;
+        anchor.click();
+        URL.revokeObjectURL(url);
+        deps.setStorageNote(null);
+      } catch {
+        deps.setStorageNote("Could not export data.");
       }
-      const blob = new Blob([JSON.stringify(res.value, null, 2)], {
-        type: "application/json",
-      });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `glossamer-export-${new Date().toISOString().slice(0, 10)}.json`;
-      anchor.click();
-      URL.revokeObjectURL(url);
-      deps.setStorageNote(null);
-    } catch {
-      deps.setStorageNote("Could not export data.");
+    });
+  }
+
+  async function handleExport() {
+    if (
+      deps.isSignedIn &&
+      (!sessionCreatedAt || !sessionIsRecent(sessionCreatedAt))
+    ) {
+      await startReauthForAction("export");
+      return;
     }
+    await performExport();
   }
 
   async function applyImport(raw: unknown, signedIn: boolean): Promise<void> {
@@ -396,11 +428,7 @@ export function useAccount(deps: AccountDeps) {
     }
   }
 
-  async function confirmImportReplace() {
-    const parsed = importPendingRef.current;
-    importPendingRef.current = null;
-    setShowImportPrompt(false);
-    if (!parsed) return;
+  async function runImport(parsed: unknown) {
     await whileAccountBusy(async () => {
       try {
         await applyImport(parsed, true);
@@ -408,6 +436,37 @@ export function useAccount(deps: AccountDeps) {
         deps.setStorageNote("Could not import that file.");
       }
     });
+  }
+
+  async function resumeImport(file: Promise<unknown | null>) {
+    const parsed = await file;
+    await clearPendingImport();
+    if (parsed == null) {
+      deps.setStorageNote("Could not import that file. Try again.");
+      return;
+    }
+    await runImport(parsed);
+  }
+
+  async function confirmImportReplace() {
+    const parsed = importPendingRef.current;
+    importPendingRef.current = null;
+    setShowImportPrompt(false);
+    if (!parsed) return;
+    if (!sessionCreatedAt || !sessionIsRecent(sessionCreatedAt)) {
+      setAccountBusy(true);
+      const stored = await writePendingImport(parsed);
+      if (!stored) {
+        setAccountBusy(false);
+        deps.setStorageNote(
+          "Could not keep that file while confirming your sign-in. Choose it again.",
+        );
+        return;
+      }
+      await startReauthForAction("import");
+      return;
+    }
+    await runImport(parsed);
   }
 
   function cancelImport() {

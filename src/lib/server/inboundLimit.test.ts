@@ -34,20 +34,26 @@ describe("allowAccountRequest", () => {
 
   it("grants and refuses from the shared reply, one key per user", async () => {
     const redis = scripted([1, 0]);
-    await expect(allowAccountRequest("user-a", redis)).resolves.toBe(true);
+    await expect(allowAccountRequest("user-a", redis)).resolves.toBe("allow");
     redis.eval = async (_script, keyList) => {
       redis.keys.push(keyList[0] ?? "");
       return [0, 500];
     };
-    await expect(allowAccountRequest("user-b", redis)).resolves.toBe(false);
+    await expect(allowAccountRequest("user-b", redis)).resolves.toBe("limited");
     expect(redis.keys).toEqual(["rl:account:user-a", "rl:account:user-b"]);
   });
 
-  it("allows the request when the store is missing or fails", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
+  it("refuses the request when the store is missing, fails, or replies unexpectedly", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const down = scripted(new Error("down"));
-    await expect(allowAccountRequest("user-a", down)).resolves.toBe(true);
-    await expect(allowAccountRequest("user-a", null)).resolves.toBe(true);
+    await expect(allowAccountRequest("user-a", down)).resolves.toBe("unavailable");
+    await expect(allowAccountRequest("user-a", null)).resolves.toBe("unavailable");
+    await expect(allowAccountRequest("user-a", scripted("PONG"))).resolves.toBe(
+      "unavailable",
+    );
+    expect(error).toHaveBeenCalledWith(
+      expect.stringMatching(/Requests are refused/),
+    );
   });
 });
 

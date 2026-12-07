@@ -16,7 +16,7 @@ import { textEditKind } from "@/lib/db/textEdit";
 import { truncateTitle } from "@/lib/db/titles";
 import { textTooLongMessage } from "@/lib/limitMessages";
 import { clearDefineCache } from "@/lib/lookup/fetchDefine";
-import { isNewAccountSession } from "@/lib/sessionFresh";
+import { isNewAccountSession } from "@/lib/sessionRecent";
 import { applyPalette, type PaletteId } from "@/lib/palette";
 import { useRealtime } from "@upstash/realtime/client";
 import {

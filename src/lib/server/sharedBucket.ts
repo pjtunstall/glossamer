@@ -1,8 +1,7 @@
 /**
  * One token bucket in Redis, shared by every running copy of the server.
  * The script refills from Redis's clock and takes one token, or reports how
- * long until a token may exist. A missing or failed store is the caller's
- * to allow.
+ * long until a token may exist. A missing or failed store is left to the caller.
  */
 
 export type TokenDraw = {

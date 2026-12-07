@@ -76,10 +76,6 @@ _(Archived offline-sync.)_ _(Archived lessons.md)_ A client-side counter bumped 
 
 A Wiktionary link from an inflected word to the entry it belongs to, such as from “ran” toward “run.” A lookup follows a single link like that automatically, up to a fixed depth. An [alt-of](#alt-of) link is followed on the same rule.
 
-### Fresh session
-
-A sign-in younger than ten minutes (`SESSION_FRESH_AGE_SECONDS`). Close account and clear account data both require one. When the window has passed, the app starts an OAuth confirm and finishes the action after a fresh session returns.
-
 ### Headword
 
 The dictionary form sent to Wiktionary for a click or a search. It can differ from the page title Wiktionary answers with.
@@ -90,7 +86,7 @@ HTTP Strict-Transport-Security. A response header that tells the browser to keep
 
 ### IndexedDB
 
-The database in the browser, accessed through [Dexie](#dexie). Glossamer opens two local databases: `glossamer-guest` (holding guest texts, lookups, and contexts when signed out) and `glossamer-definitions` (the shared 100 MB [LRU](#lru) cache of public Wiktionary definitions used by both guest and signed-in sessions). Signed-in personal data is stored directly on the server rather than mirrored in IndexedDB.
+The database in the browser. Guest texts and the dictionary cache use [Dexie](#dexie). Glossamer opens `glossamer-guest` (guest texts, lookups, and contexts when signed out) and `glossamer-definitions` (the shared 100 MB [LRU](#lru) cache of public Wiktionary definitions used by both guest and signed-in sessions). During a signed-in import that is waiting for a recent session, `glossamer-pending-import` holds the chosen file until the import runs, the user cancels, or the confirm fails. Signed-in personal data is stored on the server rather than mirrored in IndexedDB.
 
 ### IPA
 
@@ -183,6 +179,10 @@ _(Archived offline-sync.)_ _(Archived lessons.md)_ Uploading locally dirty rows 
 ### Push batch
 
 _(Archived offline-sync.)_ One `POST /api/sync` upload payload in the retired offline sync engine.
+
+### Recent session
+
+A sign-in younger than ten minutes (`SESSION_RECENT_AGE_SECONDS`). Close account, clear account data, export, and import all require one. When the window has passed, the app starts an OAuth confirm and finishes the action after a recent session returns. A signed-in import keeps the chosen file in this browser until then.
 
 ### Revision
 

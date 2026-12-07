@@ -56,16 +56,18 @@ const defineLimiter = createKeyedLimiter({
 });
 
 const ACCOUNT_STORE_DOWN =
-  "Account rate limit store is unavailable. Requests are allowed until it responds.";
+  "Account rate limit store is unavailable. Requests are refused until it responds.";
 
-/** Shared per-user cap. A store that does not answer allows the request. */
+export type AccountLimitDecision = "allow" | "limited" | "unavailable";
+
+/** Shared per-user cap. A missing or failed store refuses the request. */
 export async function allowAccountRequest(
   userId: string,
   redis: TokenRedis | null = getRedis(),
-): Promise<boolean> {
+): Promise<AccountLimitDecision> {
   if (!redis) {
     noteStoreDown("account", ACCOUNT_STORE_DOWN);
-    return true;
+    return "unavailable";
   }
   try {
     const drawn = await drawSharedToken(
@@ -74,10 +76,10 @@ export async function allowAccountRequest(
       ACCOUNT_INBOUND_BURST,
       ACCOUNT_INBOUND_PER_MINUTE,
     );
-    return drawn.granted;
+    return drawn.granted ? "allow" : "limited";
   } catch {
     noteStoreDown("account", ACCOUNT_STORE_DOWN);
-    return true;
+    return "unavailable";
   }
 }
 

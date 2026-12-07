@@ -234,6 +234,7 @@ export function createAccountStore(
       return res.ok ? { ok: true, value: res.value.preferences } : res;
     },
 
+    /** Full library JSON. The route requires a recent session. */
     async exportData(): Promise<StoreResult<ExportPayload>> {
       return apiFetchJson<ExportPayload>("/api/account/export", {
         ...netOpts,
@@ -241,6 +242,7 @@ export function createAccountStore(
       });
     },
 
+    /** Replace the library from a v1 export. The route requires a recent session. */
     async importData(raw: unknown): Promise<StoreResult<ImportLibraryOutput>> {
       const res = await apiFetchJson<AccountImportResponse>(
         "/api/account/import",
@@ -307,7 +309,7 @@ export async function bringGuestIntoAccount(
   };
 }
 
-/** Wipe all app data on the server for the signed-in user (requires fresh session). */
+/** Wipe all app data on the server for the signed-in user (requires recent session). */
 export async function deleteAllAccountData(
   options: AccountStoreOptions = {},
 ): Promise<StoreResult<void>> {

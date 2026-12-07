@@ -1,6 +1,7 @@
 "use client";
 
 import { BrandMark } from "@/components/BrandMark";
+import type { PendingRecentAction } from "@/lib/pendingRecentAction";
 import { useEffect, useId, useRef } from "react";
 
 export type GuestDataCounts = {
@@ -164,7 +165,7 @@ export function ConfirmDialog({
 
 type ReauthDialogProps = {
   open: boolean;
-  purpose: "close-account" | "clear-account";
+  purpose: PendingRecentAction;
   github: boolean;
   google: boolean;
   busy: boolean;
@@ -173,8 +174,8 @@ type ReauthDialogProps = {
 };
 
 /**
- * Fresh-session gate for close account / clear data: confirm with a linked
- * OAuth provider without signing out first.
+ * Recent-session gate: confirm with a linked OAuth provider
+ * without signing out first.
  */
 export function ReauthDialog({
   open,
@@ -198,7 +199,13 @@ export function ReauthDialog({
   }, [open]);
 
   const action =
-    purpose === "close-account" ? "Closing your account" : "Clearing account data";
+    purpose === "close-account"
+      ? "Closing your account"
+      : purpose === "clear-account"
+        ? "Clearing account data"
+        : purpose === "export"
+          ? "Exporting your data"
+          : "Importing this file";
 
   return (
     <dialog

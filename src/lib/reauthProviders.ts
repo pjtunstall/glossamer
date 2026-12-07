@@ -15,7 +15,7 @@ function configuredProviders(oauth: OAuthFlags): OAuthProviderId[] {
 }
 
 /**
- * Providers the user can use to mint a fresh session. Prefer linked accounts
+ * Providers the user can use to mint a recent session. Prefer linked accounts
  * when both GitHub and Google are configured; fall back to every configured
  * provider if the account list is unavailable or empty.
  */

@@ -118,7 +118,7 @@ export const DEFINE_INBOUND_PER_MINUTE = 60;
 export const ACCOUNT_MAX_BODY_BYTES = 48 * 1024 * 1024;
 
 /** Close-account is accepted only while the session is younger than this. */
-export const SESSION_FRESH_AGE_SECONDS = 600;
+export const SESSION_RECENT_AGE_SECONDS = 600;
 
 /** 24 hours in milliseconds: how long a server isolate remembers the Wiktapi
  * language list. Matches the public cache lifetime. */

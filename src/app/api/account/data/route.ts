@@ -1,23 +1,22 @@
 import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
-import { privateJson, readAccountSession } from "@/lib/server/apiHelpers";
+import {
+  recentSessionRefusal,
+  privateJson,
+  readAccountSession,
+} from "@/lib/server/apiHelpers";
 import { getSql } from "@/lib/server/postgres";
 import { contexts, lookups, preferences, texts } from "@/lib/server/schema";
-import { sessionIsFresh } from "@/lib/sessionFresh";
 import { eq } from "drizzle-orm";
 
 /**
  * Delete all saved app data for the current user (keeps the auth account).
- * Requires a fresh session.
+ * Requires a recent session.
  */
 export async function DELETE(request: Request): Promise<Response> {
   const account = await readAccountSession(request);
   if (!account.ok) return account.response;
-  if (!sessionIsFresh(account.session.session.createdAt)) {
-    return privateJson(
-      { error: "Confirm with your sign-in provider, then retry." },
-      403,
-    );
-  }
+  const stale = recentSessionRefusal(account.session.session.createdAt);
+  if (stale) return stale;
   const userId = account.session.user.id;
 
   const db = getSql();
