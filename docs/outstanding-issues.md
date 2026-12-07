@@ -5,14 +5,14 @@ What [description.md](description.md) and [terminology.md](terminology.md) still
 Priority is how soon the item is worth changing.
 
 - **High.** Critical bugs; anything that leaves data in an inconsistent state; security
-- **Medium.** A reader can be left with a stale library, a missed lookup, or a deployment that can be driven past its stated limits.
-- **Low.** Poor style of code or documentation.
+- **Medium.** A reader can be left with a stale library, a missed lookup, or a deployment that can be driven past its stated limits; poor style of code or documentation.
+- **Low.** UI style that could be better.
 
 ## Contents
 
 - [Security](#security)
-- [Overhaul terminology](#clarify-terminology) — low
-- [Overhaul documentation](#clarify-documentation) — low
+- [Overhaul terminology](#clarify-terminology) — medium
+- [Overhaul documentation](#clarify-documentation) — medium
 
 ## Security
 
@@ -33,7 +33,7 @@ Out of scope:
 
 ## Overhaul terminology
 
-**Priority: low.**
+**Priority: medium.**
 
 Overhaul terminology to make it clearer. Sometimes terms are overloaded. Sometimes we need to pick one consistent term where we currently use various synonyms. See [terminology.md](terminology.md), and then update code and docs, including [glossary](glossary.md) and [openapi.yaml](../openapi.yaml).
 
@@ -41,7 +41,7 @@ Overhaul terminology to make it clearer. Sometimes terms are overloaded. Sometim
 
 ## Overhaul documentation
 
-**Priority: low.**
+**Priority: medium.**
 
 Once known issues of terminology have been fixed, overhaul the documentation to make it readable.
 
