@@ -30,7 +30,7 @@ tags:
   - name: Library
     description: Direct CRUD routes for signed-in texts, lookups, contexts, and preferences.
   - name: Account
-    description: First-sign-in guest merge, export, import, and clear account data.
+    description: First-sign-in copy of browser data into an empty account, plus export, import, and clear.
   - name: Auth
     description: Better Auth OAuth and session endpoints (`/api/auth/*`).
 
@@ -760,20 +760,19 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
-  /api/account/merge:
+  /api/account/bring:
     post:
-      operationId: mergeGuestData
-      summary: Merge local guest library into the signed-in account
+      operationId: bringGuestData
+      summary: Copy this browser's guest library into an empty account
       description: >
-        Merges guest `texts`, `lookups`, and `contexts` into the signed-in
-        account inside a single transaction under per-user advisory locks
-        `(1, 2, 3)`:
-        - Rows with identical `(id, body)` already in the account are skipped.
-        - Rows whose `id` collides with a different existing row receive a fresh
-          UUID so both copies survive.
-        - Incoming text titles are disambiguated against existing account titles.
-        - Combined 20 MiB UTF-8 text quota and 10,000-row lookup/context caps
-          are verified before committing.
+        Copies guest `texts`, `lookups`, and `contexts` into the signed-in
+        account in one transaction under per-user advisory locks `(1, 2, 3)`.
+        The account must not already have a text, lookup, or context sentence.
+        Invalid rows are skipped. A missing or repeated id in the payload is
+        stored under a new id. A repeated title in the payload gets a suffix.
+        Each context sentence is stored once, under a deterministic id.
+        The 20 MiB UTF-8 text quota and the 10,000-row lookup and context caps
+        are checked on the payload before any write.
       tags: [Account]
       security:
         - sessionCookie: []
@@ -782,14 +781,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/MergeGuestInput"
+              $ref: "#/components/schemas/BringGuestInput"
       responses:
         "200":
-          description: Guest data merged.
+          description: Guest rows copied into the empty account.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/MergeGuestResult"
+                $ref: "#/components/schemas/BringGuestResult"
         "400":
           $ref: "#/components/responses/LimitOrBadRequest"
         "401":
@@ -1459,7 +1458,7 @@ components:
           type: integer
           description: Creation timestamp in epoch milliseconds.
 
-    MergeGuestInput:
+    BringGuestInput:
       type: object
       additionalProperties: false
       properties:
@@ -1476,9 +1475,21 @@ components:
           items:
             $ref: "#/components/schemas/ContextRow"
 
-    MergeGuestResult:
+    BringGuestSkip:
       type: object
-      required: [ok, counts, reassigned, skipped]
+      required: [kind, id, reason]
+      properties:
+        kind:
+          type: string
+          enum: [text, lookup, context]
+        id:
+          type: string
+        reason:
+          type: string
+
+    BringGuestResult:
+      type: object
+      required: [ok, counts, skipped]
       properties:
         ok:
           type: boolean
@@ -1493,16 +1504,10 @@ components:
               type: integer
             contexts:
               type: integer
-        reassigned:
-          type: object
-          required: [texts, lookups]
-          properties:
-            texts:
-              type: integer
-            lookups:
-              type: integer
         skipped:
-          type: integer
+          type: array
+          items:
+            $ref: "#/components/schemas/BringGuestSkip"
 
     ExportPayload:
       type: object

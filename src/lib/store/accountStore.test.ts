@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createAccountStore,
   deleteAllAccountData,
-  mergeGuestIntoAccount,
+  bringGuestIntoAccount,
 } from "./accountStore";
 import { readGuestPreferences, writeGuestPreferences } from "./guestPreferences";
 
@@ -215,17 +215,16 @@ describe("createAccountStore", () => {
     );
   });
 
-  it("merges guest snapshot via POST /api/account/merge", async () => {
+  it("brings a guest snapshot via POST /api/account/bring", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(
       jsonResponse({
         ok: true,
         counts: { texts: 1, lookups: 2, contexts: 1 },
-        reassigned: { texts: 0, lookups: 0 },
         skipped: [],
       }),
     );
 
-    const res = await mergeGuestIntoAccount(
+    const res = await bringGuestIntoAccount(
       { texts: [], lookups: [], contexts: [] },
       { fetchImpl, isOnline: () => true, sleep: async () => undefined },
     );
@@ -234,11 +233,10 @@ describe("createAccountStore", () => {
       ok: true,
       value: {
         counts: { texts: 1, lookups: 2, contexts: 1 },
-        reassigned: { texts: 0, lookups: 0 },
       },
     });
     expect(fetchImpl).toHaveBeenCalledWith(
-      "/api/account/merge",
+      "/api/account/bring",
       expect.objectContaining({ method: "POST" }),
     );
   });

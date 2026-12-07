@@ -9,19 +9,18 @@ import {
 } from "@/lib/server/apiHelpers";
 import { limitFailureFromDbError } from "@/lib/server/dbErrors";
 import {
-  planGuestMerge,
-  type GuestMergeSkip,
-} from "@/lib/server/mergeGuest";
+  planGuestBring,
+  type GuestBringSkip,
+} from "@/lib/server/bringGuest";
 import { getSql } from "@/lib/server/postgres";
 import { contexts, lookups, texts } from "@/lib/server/schema";
 import { eq, sql } from "drizzle-orm";
 
-export type AccountMergeResponse =
+export type AccountBringResponse =
   | {
       ok: true;
       counts: { texts: number; lookups: number; contexts: number };
-      reassigned: { texts: number; lookups: number };
-      skipped: GuestMergeSkip[];
+      skipped: GuestBringSkip[];
     }
   | {
       ok: false;
@@ -29,10 +28,14 @@ export type AccountMergeResponse =
       code?: string;
     };
 
+const ACCOUNT_NOT_EMPTY =
+  "This account already has saved texts, lookups, or context sentences.";
+
 /**
- * Merge local guest IndexedDB rows into the signed-in user's account in one
- * transaction, preserving existing account data. Fails cleanly without writing
- * if combined rows would exceed the 20 MiB text quota or 10k row caps.
+ * Copy local guest IndexedDB rows into a signed-in account that has none yet.
+ * Refuses when the account already has texts, lookups, or context sentences.
+ * Fails without writing if the payload would exceed the 20 MiB text quota
+ * or the 10k row caps.
  */
 export async function POST(request: Request): Promise<Response> {
   const auth = await requireAccountAuth(request);
@@ -40,6 +43,14 @@ export async function POST(request: Request): Promise<Response> {
 
   const parsed = await readJsonObject(request, ACCOUNT_MAX_BODY_BYTES);
   if (!parsed.ok) return parsed.response;
+
+  const plan = planGuestBring(parsed.data);
+  if (!plan.ok) {
+    return privateJson(
+      { ok: false, error: plan.error, code: plan.code },
+      400,
+    );
+  }
 
   const db = getSql();
   try {
@@ -55,46 +66,27 @@ export async function POST(request: Request): Promise<Response> {
         sql`SELECT pg_advisory_xact_lock(3, hashtext(${auth.userId}))`,
       );
 
-      const existingTexts = await tx
-        .select({
-          id: texts.id,
-          title: texts.title,
-          language: texts.language,
-          languageLabel: texts.languageLabel,
-          content: texts.content,
-        })
+      const [existingText] = await tx
+        .select({ id: texts.id })
         .from(texts)
-        .where(eq(texts.userId, auth.userId));
-      const existingLookups = await tx
-        .select({
-          id: lookups.id,
-          language: lookups.language,
-          edition: lookups.edition,
-          surface: lookups.surface,
-          sentence: lookups.sentence,
-          lemma: lookups.lemma,
-          status: lookups.status,
-          chain: lookups.chain,
-        })
+        .where(eq(texts.userId, auth.userId))
+        .limit(1);
+      const [existingLookup] = await tx
+        .select({ id: lookups.id })
         .from(lookups)
-        .where(eq(lookups.userId, auth.userId));
-      const existingContexts = await tx
-        .select({
-          id: contexts.id,
-          language: contexts.language,
-          lemma: contexts.lemma,
-          sentence: contexts.sentence,
-        })
+        .where(eq(lookups.userId, auth.userId))
+        .limit(1);
+      const [existingContext] = await tx
+        .select({ id: contexts.id })
         .from(contexts)
-        .where(eq(contexts.userId, auth.userId));
-
-      const plan = planGuestMerge(parsed.data, {
-        texts: existingTexts,
-        lookups: existingLookups,
-        contexts: existingContexts,
-      });
-      if (!plan.ok) {
-        return plan;
+        .where(eq(contexts.userId, auth.userId))
+        .limit(1);
+      if (existingText || existingLookup || existingContext) {
+        return {
+          ok: false as const,
+          code: "account_not_empty",
+          error: ACCOUNT_NOT_EMPTY,
+        };
       }
 
       for (const chunk of chunkArray(plan.texts, WRITE_BATCH)) {
@@ -134,7 +126,6 @@ export async function POST(request: Request): Promise<Response> {
           lookups: plan.lookups.length,
           contexts: plan.contexts.length,
         },
-        reassigned: plan.reassigned,
         skipped: plan.skipped,
       };
     });

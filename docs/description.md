@@ -78,13 +78,13 @@ Document requests and `/api` requests go through `src/proxy.ts`. For a document,
 | `DELETE /api/lookups/[id]` | Session | Deletes a lookup and, in the same transaction, prunes its context sentence if no sibling lookup for `(user_id, language, lemma)` shares it. |
 | `GET /api/contexts?lang&lemma` | Session | Lists stored context sentences for `(user_id, lang, lemma)` ordered by `(created_at ASC, id ASC)`. |
 | `PUT /api/preferences` | Session | Upserts the user’s preferences (`language`, `languageLabel`, `highlighting`, `palette`). |
-| `POST /api/account/merge` | Session | Merges guest `{ texts, lookups, contexts }` into the account in one transaction under advisory locks `(1, 2, 3)`. |
+| `POST /api/account/bring` | Session | Copies guest `{ texts, lookups, contexts }` into an account that has none of those rows yet, in one transaction under advisory locks `(1, 2, 3)`. |
 | `GET /api/account/export` | Session | Exports `{ version: 1, exported_at, preferences?, texts, lookups, contexts }`. |
 | `POST /api/account/import` | Session | Validates a version 1 export JSON and atomically replaces this user’s app rows in one Postgres transaction. |
 | `DELETE /api/account/data` | [Fresh session](glossary.md#fresh-session) | Deletes this user’s `texts`, `lookups`, `contexts`, and `preferences` in one transaction without deleting the auth user. Refused unless the session is younger than `SESSION_FRESH_AGE_SECONDS`. |
 | `GET /api/realtime` | Session | Server-Sent Events for `library.changed` on channel `user:` plus the session user id. Each connection takes one token from the account rate limit. |
 
-Authenticated `Library` and `Account` JSON routes send `Cache-Control: private, no-store`. The realtime stream sends `Cache-Control: no-cache`. Every Postgres query on app tables includes `user_id` equal to the `user.id` from `readAccountSession`. The app does not add its own [CSRF](glossary.md#csrf) token. Mutating routes rely on the Origin check in `readAccountSession`. Fetches that change state are same-origin `fetch` calls and send the session cookie (`credentials` defaults to `same-origin`). Request bodies larger than `ACCOUNT_MAX_BODY_BYTES` (48 MiB on import/merge; smaller caps on individual CRUD writes) are refused before they are parsed.
+Authenticated `Library` and `Account` JSON routes send `Cache-Control: private, no-store`. The realtime stream sends `Cache-Control: no-cache`. Every Postgres query on app tables includes `user_id` equal to the `user.id` from `readAccountSession`. The app does not add its own [CSRF](glossary.md#csrf) token. Mutating routes rely on the Origin check in `readAccountSession`. Fetches that change state are same-origin `fetch` calls and send the session cookie (`credentials` defaults to `same-origin`). Request bodies larger than `ACCOUNT_MAX_BODY_BYTES` (48 MiB on import and bring; smaller caps on individual CRUD writes) are refused before they are parsed.
 
 Inbound and outbound rate limits, including the Vercel Firewall rule and Better Auth’s limiter, are described under [Rate limiting](#rate-limiting).
 
@@ -119,7 +119,7 @@ The first HTML is the header alone, with the mark spinning. A status sentence wa
 
 **Account.** Sign in is GitHub, Google, or both, whichever credentials exist. Once signed in, the header shows the provider avatar when `user.image` is an `https` URL on `avatars.githubusercontent.com` or a `googleusercontent.com` host. That image’s accessible name is the account name, or the email when the name is empty, and its tooltip is the email. Any other stored image, or an image that fails to load, shows the name instead. A compact layout still hides the name and keeps the avatar. The sign-in dialog says “Choose a provider,” then explains that texts saved while signed in stay with the account, and that texts already in this browser can be added on a new account or otherwise stay here until you sign out. `GET /api/bootstrap` always runs first. When this session created the account (`isNewAccountSession`: the user row and the session are within 60 seconds of each other) and `glossamer-guest` holds saved rows, a dialog (`SignInSyncDialog`) asks whether to bring them in. Signing in to an older account does not ask; guest rows stay in this browser for the next time you are signed out:
 
-- **Bring into account:** uploads the guest texts, lookups, and contexts to `POST /api/account/merge`, clears `glossamer-guest`, and loads the merged account library.
+- **Bring into account:** uploads the guest texts, lookups, and contexts to `POST /api/account/bring`, clears `glossamer-guest`, and reloads the account library.
 - **Leave in browser:** stays signed in and does not touch `glossamer-guest`. Esc does the same. Sign out returns to those rows. Clear data, from the menu while signed out, is what deletes them.
 
 Sign-in also performs a best-effort cleanup (`cleanupLegacyUserDb`) of any legacy `glossamer-user-{id}` IndexedDB left over from the earlier local-first version. Sign out ends the session immediately (all signed-in writes were already sent directly to the server) and switches back to `GuestStore` and the guest preference record. An open text form stays open, and saving it writes a new guest text. Menu → Clear data wipes `glossamer-guest` when signed out, or calls `DELETE /api/account/data` when signed in (wiping the user’s `texts`, `lookups`, `contexts`, and `preferences` on the server while keeping the sign-in). Clear data while signed in, and close account, are accepted only while the session is younger than 10 minutes. If that window has passed, the confirmation still stands: this browser stashes the pending action, sends the user through their OAuth provider (or a short provider picker when more than one is linked), and after a fresh session returns finishes the action automatically. Menu → Close account calls `deleteUser` via Better Auth, which [cascades](glossary.md#cascade) through `session`, `account`, `preferences`, `texts`, `lookups`, and `contexts`, and resets preferences to defaults. Before the user row is deleted, a `library` event is published so another signed-in tab reloads. That tab’s next library request finds no session, and the shell returns to the guest library.
@@ -152,10 +152,10 @@ All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, th
 | `MAX_ID_CHARS` | 64 | Client-generated or deterministic row id (UUIDs are 36; deterministic context ids are 47). Must match `[A-Za-z0-9_-]`. |
 | `DEFINITIONS_MAX_MB` | 100 | [LRU](glossary.md#lru) cap on `glossamer-definitions`. |
 | `FORM_OF_MAX_DEPTH` | 3 | Auto-followed [form-of](glossary.md#form-of) / [alt-of](glossary.md#alt-of) steps. |
-| `WRITE_BATCH` | 500 | Maximum rows inserted in one database statement during import or guest merge. |
+| `WRITE_BATCH` | 500 | Maximum rows inserted in one database statement during import or bring. |
 | `ACCOUNT_INBOUND_BURST` / `ACCOUNT_INBOUND_PER_MINUTE` | 100 / 120 | Shared per-user cap across authenticated `Library` and `Account` routes (`rl:account:${userId}` in Redis). If Redis does not answer, the request is allowed. |
 | `DEFINE_INBOUND_BURST` / `DEFINE_INBOUND_PER_MINUTE` | 30 / 60 | Per-[isolate](glossary.md#isolate) cap on `/api/define` and `/api/languages` for one client address. The firewall rule is the cap that holds across isolates. |
-| `ACCOUNT_MAX_BODY_BYTES` | 48 MiB | Largest account import or guest-merge body buffered by the server. |
+| `ACCOUNT_MAX_BODY_BYTES` | 48 MiB | Largest account import or bring body buffered by the server. |
 | `SESSION_FRESH_AGE_SECONDS` | 600 | Close account and clear account data are accepted only while the session is younger than this. |
 | `API_FETCH_TIMEOUT_MS` | 30,000 | Per-attempt deadline for an authenticated `Library` or `Account` fetch. |
 | `API_RETRY_DELAY_MS` | 1,500 | Pause before retrying a transient account API failure (network error, timeout, or 5xx) once while `navigator.onLine` is true. Skipped on 4xx/429, offline, caller abort, import, and clear-account-data. |
@@ -259,7 +259,7 @@ Definitions are not stored on the server. They can be rebuilt from Wiktapi.
 | This origin, `/api/languages` | Once per page load | Nothing sensitive. |
 | This origin, `/api/bootstrap`, `/api/texts*`, `/api/lookups*`, `/api/contexts`, `/api/preferences` | Signed in: bootstrap, focus refresh, library events, and user creates/edits/deletes | Saved texts, lookup rows (`surface`, `sentence`, `lemma`, `chain`), context queries, and preferences. |
 | This origin, `GET /api/realtime` | Signed in, while the tab is open | Session cookie. Each event names a scope and, for a lookup, a language. The passage is not in the event. |
-| This origin, `/api/account/merge` | Choosing “Bring” on first-sign-in guest prompt | Guest `texts`, `lookups`, and `contexts`. |
+| This origin, `/api/account/bring` | Choosing “Bring” on the first-sign-in prompt | Guest `texts`, `lookups`, and `contexts`. |
 | This origin, `/api/account/export` / `/api/account/import` / `/api/account/data` | Export, import, or clear data while signed in | Export JSON payload on import; session cookie on export/clear. |
 | Better Auth | Sign-in, sign-out, close account | OAuth redirect. Provider receives Better Auth’s authorization request, not the user’s texts. |
 | Wiktapi | Server-side, from the define and languages routes | The looked-up word and optional `lang`. `User-Agent: Glossamer/0.1 (+https://github.com/pjtunstall/glossamer)`. |
@@ -341,7 +341,7 @@ flowchart TD
   retryOk -->|no| err
 ```
 
-1. **Symmetry via `LibraryStore`.** `GuestStore` and `AccountStore` implement the exact same `LibraryStore` methods (`bootstrap`, `listTexts`, `createText`, `updateText`, `deleteText`, `listLookups`, `recordLookup`, `promoteLookup`, `deleteLookup`, `listContexts`, `savePreferences`, `exportAll`, `importAll`, `clearAll`), returning typed `StoreResult<T>` values (`{ ok: true, value }` or `{ ok: false, error }`). Hooks (`useLibrary`, `useLookup`, `useAccount`) do not branch on IndexedDB vs HTTP internals except where signed-in confirmation or guest-merge prompts apply.
+1. **Symmetry via `LibraryStore`.** `GuestStore` and `AccountStore` implement the exact same `LibraryStore` methods (`bootstrap`, `listTexts`, `createText`, `updateText`, `deleteText`, `listLookups`, `recordLookup`, `promoteLookup`, `deleteLookup`, `listContexts`, `savePreferences`, `exportAll`, `importAll`, `clearAll`), returning typed `StoreResult<T>` values (`{ ok: true, value }` or `{ ok: false, error }`). Hooks (`useLibrary`, `useLookup`, `useAccount`) do not branch on IndexedDB vs HTTP internals except where a signed-in confirmation or the bring prompt on first sign-in applies.
 2. **Idempotent writes and bounded transient retry.** When signed in, `AccountStore` mints a UUID on the client before calling `POST /api/texts` or `POST /api/lookups`. `apiFetchJson` sets a 30-second deadline (`API_FETCH_TIMEOUT_MS`). If a call fails due to a transient network error, timeout, or HTTP 5xx while `navigator.onLine` is true, `apiFetchJson` waits `API_RETRY_DELAY_MS` (1,500ms) and retries once with the same request body and UUID. Server `POST /api/texts` and `POST /api/lookups` use `ON CONFLICT (user_id, id) DO NOTHING` and return the existing row with HTTP `200`, so a retry after an ambiguous drop never duplicates a text or lookup. HTTP 4xx, HTTP 429, caller aborts, offline browsers, `POST /api/account/import`, and `DELETE /api/account/data` are not retried.
 
 ### Cross-device library events
@@ -357,7 +357,7 @@ The publish runs only after the Postgres commit has succeeded. If Redis is missi
 | `texts` | `POST /api/texts`, `PATCH /api/texts/[id]`, `DELETE /api/texts/[id]` | `GET /api/texts`, then the first page of lookups for the open text’s language |
 | `lookups` | `POST /api/lookups`, `PATCH /api/lookups/[id]`, `DELETE /api/lookups/[id]` | The first page of `GET /api/lookups?lang=` when the open text uses that language, then context sentences for the open lemma if that panel is showing |
 | `preferences` | `PUT /api/preferences` | `GET /api/preferences` |
-| `library` | `POST /api/account/import`, `POST /api/account/merge`, `DELETE /api/account/data`, and Better Auth `beforeDelete` on close account | Texts, the open language’s lookups, and preferences |
+| `library` | `POST /api/account/import`, `POST /api/account/bring`, `DELETE /api/account/data`, and Better Auth `beforeDelete` on close account | Texts, the open language’s lookups, and preferences |
 
 A lookup write publishes `lookups` with that row’s language. A text whose language changed publishes `texts`. After that text reload, the receiver reloads history for the text that is open. A dictionary miss, a text save that changes nothing, and a definition written only to `glossamer-definitions` publish nothing. A lookup delete that removes no row publishes nothing.
 
@@ -412,7 +412,7 @@ flowchart TD
   boot --> newAccount{"New account within 60s and guest rows?"}
   newAccount -->|yes| prompt["SignInSyncDialog"]
   newAccount -->|no| show["Show the account library"]
-  prompt -->|bring| merge["POST /api/account/merge → clear glossamer-guest → reload"]
+  prompt -->|bring| bring["POST /api/account/bring → clear glossamer-guest → reload"]
   prompt -->|leave| leave["Stay signed in; glossamer-guest stays"]
 
   signedIn["Signed in"] -->|sign out| signOut["signOut() → GuestStore; an open draft stays"]
@@ -422,13 +422,23 @@ flowchart TD
   close --> resetGuest["Switch to GuestStore, reset prefs"]
 ```
 
-Bringing guest data in (`POST /api/account/merge` backed by `planGuestMerge` in `src/lib/server/mergeGuest.ts`) merges guest `texts`, `lookups`, and `contexts` in a single Postgres transaction under per-user advisory locks `(1, 2, 3)`:
+Bringing guest data in (`POST /api/account/bring`, planned by `planGuestBring` in `src/lib/server/bringGuest.ts`) copies this browser’s texts, lookups, and context sentences into an account that has none of those rows yet. The copy runs in one Postgres transaction under per-user advisory locks `(1, 2, 3)`.
 
-- Existing rows with the same `id` and identical fields are skipped idempotently.
-- Guest `texts` or `lookups` whose `id` collides with a different row in the account receive a fresh UUID so both copies are preserved.
-- Incoming text titles are disambiguated against existing account titles (`allocateUniqueTitle`).
-- Contexts normalize `(language, lemma, sentence)` to NFC deterministic `contextId`s and skip duplicates.
-- Combined 20 MiB UTF-8 text quota and 10,000 lookup/context caps are verified before any guest data is cleared locally; if a cap would be exceeded, the merge refuses with a clear limit error and `glossamer-guest` stays untouched.
+```mermaid
+flowchart TD
+  choose["Bring into account"] --> post["POST /api/account/bring"]
+  post --> plan["planGuestBring checks rows and caps"]
+  plan -->|over a cap or invalid body| refuse["400; glossamer-guest stays"]
+  plan -->|ok| empty{"Account already has a text, lookup, or context?"}
+  empty -->|yes| refuse
+  empty -->|no| write["Insert the rows under locks 1, 2, and 3"]
+  write --> clear["Clear glossamer-guest and reload"]
+```
+
+- The server writes only when the account has no text, lookup, or context sentence. If any of those rows exist, the request is refused, nothing is written, and `glossamer-guest` stays in the browser.
+- Invalid rows are left out. A row with a missing id, or an id that appears twice in the payload, is stored under a new id. A title that appears twice in the payload is stored with a numeric suffix.
+- Each context sentence is stored under the deterministic `contextId` for its language, lemma, and sentence. A repeated sentence in the payload is stored once.
+- The 20 MiB UTF-8 text quota and the 10,000-row lookup and context caps are checked on the payload before any write. If a cap would be exceeded, the request is refused and `glossamer-guest` stays in the browser.
 
 ## Import and export
 
@@ -613,7 +623,7 @@ flowchart TD
 
 ### Inbound (this app)
 
-`readAccountSession` runs in the proxy before the handler for every `/api` path except define, languages, and auth. A 401 or 403 from that check does not reach the handler. Routes that then call `requireAccountAuth` (`/api/bootstrap`, `/api/texts*`, `/api/lookups*`, `/api/contexts`, `/api/preferences`, `/api/account/merge`, `/api/account/export`, `/api/account/import`, `/api/realtime`) are capped per signed-in user at a burst of 100 and 120 per minute (`ACCOUNT_INBOUND_*`, Redis key `rl:account:${userId}` in `src/lib/server/inboundLimit.ts`). `DELETE /api/account/data` calls `readAccountSession` and the fresh-session check, and it does not take an account token. `GET /api/realtime` takes one token when the connection opens, including each reconnect, and does not take a token for each event. Because that bucket is stored in Redis (`src/lib/server/sharedBucket.ts`), the cap holds across all isolates. When Redis does not answer, the request is allowed. `/api/define` and `/api/languages` are capped per client address at a burst of 30 and 60 per minute (`DEFINE_INBOUND_*`). The client key is the first `x-forwarded-for` hop, otherwise `x-real-ip`, otherwise `local`. That bucket lives in the process, alongside the global firewall rule. A refused request is HTTP 429 and does not reach the handler body.
+`readAccountSession` runs in the proxy before the handler for every `/api` path except define, languages, and auth. A 401 or 403 from that check does not reach the handler. Routes that then call `requireAccountAuth` (`/api/bootstrap`, `/api/texts*`, `/api/lookups*`, `/api/contexts`, `/api/preferences`, `/api/account/bring`, `/api/account/export`, `/api/account/import`, `/api/realtime`) are capped per signed-in user at a burst of 100 and 120 per minute (`ACCOUNT_INBOUND_*`, Redis key `rl:account:${userId}` in `src/lib/server/inboundLimit.ts`). `DELETE /api/account/data` calls `readAccountSession` and the fresh-session check, and it does not take an account token. `GET /api/realtime` takes one token when the connection opens, including each reconnect, and does not take a token for each event. Because that bucket is stored in Redis (`src/lib/server/sharedBucket.ts`), the cap holds across all isolates. When Redis does not answer, the request is allowed. `/api/define` and `/api/languages` are capped per client address at a burst of 30 and 60 per minute (`DEFINE_INBOUND_*`). The client key is the first `x-forwarded-for` hop, otherwise `x-real-ip`, otherwise `local`. That bucket lives in the process, alongside the global firewall rule. A refused request is HTTP 429 and does not reach the handler body.
 
 ### Outbound (Wiktapi)
 

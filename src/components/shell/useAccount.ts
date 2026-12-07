@@ -19,8 +19,8 @@ import {
 } from "@/lib/reauthProviders";
 import { sessionIsFresh } from "@/lib/sessionFresh";
 import {
+  bringGuestIntoAccount,
   deleteAllAccountData,
-  mergeGuestIntoAccount,
 } from "@/lib/store/accountStore";
 import {
   cacheBootPreferences,
@@ -152,22 +152,17 @@ export function useAccount(deps: AccountDeps) {
       try {
         if (!(await hasGuestData())) return;
         const snapshot = await readGuestSnapshot();
-        const merged = await mergeGuestIntoAccount(snapshot);
+        const brought = await bringGuestIntoAccount(snapshot);
         if (deps.storeRef.current !== targetStore) return;
-        if (!merged.ok) {
-          deps.setStorageNote(merged.error.message);
+        if (!brought.ok) {
+          deps.setStorageNote(brought.error.message);
           return;
         }
         await clearGuestData();
         announceLibraryChange(targetStore.userId);
         await deps.reloadTextsFromStore(targetStore);
-        const totalReassigned =
-          merged.value.reassigned.texts + merged.value.reassigned.lookups;
-        const reassignedNote = totalReassigned
-          ? ` ${totalReassigned} kept under a new id because that id was already in the account with different data.`
-          : "";
         deps.setStorageNote(
-          `Moved ${merged.value.counts.texts} texts, ${merged.value.counts.lookups} lookups, and ${merged.value.counts.contexts} context sentences into this account.${reassignedNote}`,
+          `Moved ${brought.value.counts.texts} texts, ${brought.value.counts.lookups} lookups, and ${brought.value.counts.contexts} context sentences into this account.`,
         );
       } catch {
         deps.setStorageNote("Could not move data from before sign-in.");
@@ -300,7 +295,7 @@ export function useAccount(deps: AccountDeps) {
     }
     clearPendingFreshAction();
     // A full reload after OAuth looks like a new sign-in; do not leave the
-    // guest-merge prompt on top of the action the user already confirmed.
+    // bring prompt on top of the action the user already confirmed.
     queueMicrotask(() => {
       deps.setShowSignInSyncPrompt(false);
       deps.setSignInGuestCounts(null);

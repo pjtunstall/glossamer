@@ -667,7 +667,7 @@ export async function countGuestData(
   return { texts, lookups, contexts };
 }
 
-/** Read all local guest rows to send to `POST /api/account/merge`. */
+/** Read all local guest rows to send to `POST /api/account/bring`. */
 export async function readGuestSnapshot(
   db: GuestDB = getLeanGuestDb(),
 ): Promise<GuestSnapshot> {

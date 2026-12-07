@@ -23,39 +23,13 @@ import {
   quotaWouldExceed,
 } from "@/lib/validateLimits";
 
-export type GuestMergeSkip = {
+export type GuestBringSkip = {
   kind: "text" | "lookup" | "context";
   id: string;
   reason: string;
 };
 
-export type ExistingTextForMerge = {
-  id: string;
-  title: string;
-  language: string;
-  languageLabel: string;
-  content: string;
-};
-
-export type ExistingLookupForMerge = {
-  id: string;
-  language: string;
-  edition: string;
-  surface: string;
-  sentence: string;
-  lemma: string | null;
-  status: string;
-  chain: string[] | null;
-};
-
-export type ExistingContextForMerge = {
-  id: string;
-  language: string;
-  lemma: string;
-  sentence: string;
-};
-
-export type MergeTextInsert = {
+export type BringTextInsert = {
   id: string;
   title: string;
   language: string;
@@ -65,7 +39,7 @@ export type MergeTextInsert = {
   updatedAt: Date;
 };
 
-export type MergeLookupInsert = {
+export type BringLookupInsert = {
   id: string;
   language: string;
   edition: string;
@@ -77,7 +51,7 @@ export type MergeLookupInsert = {
   lookedUpAt: Date;
 };
 
-export type MergeContextInsert = {
+export type BringContextInsert = {
   id: string;
   language: string;
   lemma: string;
@@ -85,83 +59,19 @@ export type MergeContextInsert = {
   createdAt: Date;
 };
 
-export type PlanGuestMergeResult =
+export type PlanGuestBringResult =
   | {
       ok: true;
-      texts: MergeTextInsert[];
-      lookups: MergeLookupInsert[];
-      contexts: MergeContextInsert[];
-      reassigned: { texts: number; lookups: number };
-      skipped: GuestMergeSkip[];
+      texts: BringTextInsert[];
+      lookups: BringLookupInsert[];
+      contexts: BringContextInsert[];
+      skipped: GuestBringSkip[];
     }
   | {
       ok: false;
       code: LimitCode | "invalid_payload";
       error: string;
     };
-
-function sameChain(
-  a: readonly string[] | null | undefined,
-  b: readonly string[] | null | undefined,
-): boolean {
-  const left = a ?? [];
-  const right = b ?? [];
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i += 1) {
-    if (left[i] !== right[i]) return false;
-  }
-  return true;
-}
-
-function sameTextBody(
-  a: { language: string; languageLabel: string; content: string },
-  b: { language: string; languageLabel: string; content: string },
-): boolean {
-  return (
-    a.language === b.language &&
-    a.languageLabel === b.languageLabel &&
-    a.content === b.content
-  );
-}
-
-function sameLookupBody(
-  a: {
-    language: string;
-    edition: string;
-    surface: string;
-    sentence: string;
-    lemma: string | null;
-    status: string;
-    chain: readonly string[] | null;
-  },
-  b: {
-    language: string;
-    edition: string;
-    surface: string;
-    sentence: string;
-    lemma: string | null;
-    status: string;
-    chain: readonly string[] | null;
-  },
-): boolean {
-  return (
-    a.language === b.language &&
-    a.edition === b.edition &&
-    a.surface === b.surface &&
-    a.sentence === b.sentence &&
-    a.lemma === b.lemma &&
-    a.status === b.status &&
-    sameChain(a.chain, b.chain)
-  );
-}
-
-function contextTripleKey(
-  language: string,
-  lemma: string,
-  sentence: string,
-): string {
-  return `${language}\0${lemma}\0${sentence}`;
-}
 
 function validTimestamp(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0
@@ -176,23 +86,25 @@ function mintUniqueId(taken: Set<string>, mintId: () => string): string {
   return id;
 }
 
+function contextTripleKey(
+  language: string,
+  lemma: string,
+  sentence: string,
+): string {
+  return `${language}\0${lemma}\0${sentence}`;
+}
+
 /**
- * Validate and plan merging guest IndexedDB rows into an existing account.
- * Pure function so merge rules, id collision handling, title disambiguation,
- * deduplication, and combined quota/cap checks can be unit tested directly.
+ * Validate guest IndexedDB rows for a copy into an empty account.
+ * Checks apply to the payload alone: there is no existing library to reconcile.
  */
-export function planGuestMerge(
+export function planGuestBring(
   payload: Record<string, unknown>,
-  existing: {
-    texts: readonly ExistingTextForMerge[];
-    lookups: readonly ExistingLookupForMerge[];
-    contexts: readonly ExistingContextForMerge[];
-  },
   options?: {
     now?: number;
     mintId?: () => string;
   },
-): PlanGuestMergeResult {
+): PlanGuestBringResult {
   const rawTexts = payload.texts ?? [];
   const rawLookups = payload.lookups ?? [];
   const rawContexts = payload.contexts ?? [];
@@ -205,22 +117,18 @@ export function planGuestMerge(
     return {
       ok: false,
       code: "invalid_payload",
-      error: "Invalid merge payload: expected texts, lookups, and contexts arrays.",
+      error:
+        "Invalid bring payload: expected texts, lookups, and contexts arrays.",
     };
   }
 
   const now = options?.now ?? Date.now();
   const mintId = options?.mintId ?? (() => crypto.randomUUID());
-  const skipped: GuestMergeSkip[] = [];
+  const skipped: GuestBringSkip[] = [];
 
-  // 1. Texts
-  const existingTextsById = new Map(existing.texts.map((row) => [row.id, row]));
-  const takenTextIds = new Set(existing.texts.map((row) => row.id));
-  const takenTitles = new Set(existing.texts.map((row) => row.title));
-  let totalTextBytes = existing.texts.reduce(
-    (sum, row) => sum + estimateTextBytes(row),
-    0,
-  );
+  const takenTextIds = new Set<string>();
+  const takenTitles = new Set<string>();
+  let totalTextBytes = 0;
 
   type NormalizedGuestText = {
     id: string;
@@ -232,40 +140,48 @@ export function planGuestMerge(
     updatedAtMs: number;
   };
   const normalizedGuestTexts: NormalizedGuestText[] = [];
-  const seenGuestTextIds = new Set<string>();
 
   for (const raw of rawTexts) {
     if (!raw || typeof raw !== "object") continue;
     const item = raw as Record<string, unknown>;
     const rawId = typeof item.id === "string" ? item.id : "";
-    if (
-      typeof item.content !== "string" ||
-      typeof item.language !== "string"
-    ) {
-      skipped.push({ kind: "text", id: rawId || "(unknown)", reason: "invalid_text" });
+    if (typeof item.content !== "string" || typeof item.language !== "string") {
+      skipped.push({
+        kind: "text",
+        id: rawId || "(unknown)",
+        reason: "invalid_text",
+      });
       continue;
     }
     const tooLong = contentTooLong(item.content);
     if (tooLong) {
-      skipped.push({ kind: "text", id: rawId || "(unknown)", reason: tooLong.code });
+      skipped.push({
+        kind: "text",
+        id: rawId || "(unknown)",
+        reason: tooLong.code,
+      });
       continue;
     }
     const language = clampLanguage(item.language);
     if (!language) {
-      skipped.push({ kind: "text", id: rawId || "(unknown)", reason: "invalid_text" });
+      skipped.push({
+        kind: "text",
+        id: rawId || "(unknown)",
+        reason: "invalid_text",
+      });
       continue;
     }
     const languageLabel =
       typeof item.languageLabel === "string" && item.languageLabel.trim()
         ? clampLanguageLabel(item.languageLabel)
         : language;
-    const id =
-      isValidId(item.id) && !seenGuestTextIds.has(item.id)
-        ? item.id
-        : mintUniqueId(takenTextIds, mintId);
-    seenGuestTextIds.add(id);
+    let id = isValidId(item.id) ? item.id : "";
+    if (!id || takenTextIds.has(id)) {
+      id = mintUniqueId(takenTextIds, mintId);
+    } else {
+      takenTextIds.add(id);
+    }
     const createdAtMs = validTimestamp(item.created_at, now);
-    const updatedAtMs = validTimestamp(item.updated_at, createdAtMs);
     normalizedGuestTexts.push({
       id,
       rawTitle: typeof item.title === "string" ? item.title : "",
@@ -273,7 +189,7 @@ export function planGuestMerge(
       languageLabel,
       content: item.content,
       createdAtMs,
-      updatedAtMs,
+      updatedAtMs: validTimestamp(item.updated_at, createdAtMs),
     });
   }
 
@@ -287,29 +203,15 @@ export function planGuestMerge(
           : 0,
   );
 
-  const textsToInsert: MergeTextInsert[] = [];
-  let reassignedTexts = 0;
-
+  const textsToInsert: BringTextInsert[] = [];
   for (const guest of normalizedGuestTexts) {
-    const existingRow = existingTextsById.get(guest.id);
-    let targetId = guest.id;
-    if (existingRow) {
-      if (sameTextBody(guest, existingRow)) {
-        continue;
-      }
-      targetId = mintUniqueId(takenTextIds, mintId);
-      reassignedTexts += 1;
-    } else {
-      takenTextIds.add(targetId);
-    }
-
     const title = allocateUniqueTitle(
       guest.rawTitle,
       takenTitles,
       guest.languageLabel,
     );
-    const row: MergeTextInsert = {
-      id: targetId,
+    const row: BringTextInsert = {
+      id: guest.id,
       title,
       language: guest.language,
       languageLabel: guest.languageLabel,
@@ -329,14 +231,8 @@ export function planGuestMerge(
     };
   }
 
-  // 2. Lookups
-  const existingLookupsById = new Map(
-    existing.lookups.map((row) => [row.id, row]),
-  );
-  const takenLookupIds = new Set(existing.lookups.map((row) => row.id));
-  const seenGuestLookupIds = new Set<string>();
-  const lookupsToInsert: MergeLookupInsert[] = [];
-  let reassignedLookups = 0;
+  const takenLookupIds = new Set<string>();
+  const lookupsToInsert: BringLookupInsert[] = [];
 
   for (const raw of rawLookups) {
     if (!raw || typeof raw !== "object") continue;
@@ -378,35 +274,15 @@ export function planGuestMerge(
     const chain = chainArr.length > 0 ? chainArr : null;
     const lookedUpAtMs = validTimestamp(item.looked_up_at, now);
 
-    let targetId =
-      isValidId(item.id) && !seenGuestLookupIds.has(item.id)
-        ? item.id
-        : mintUniqueId(takenLookupIds, mintId);
-    seenGuestLookupIds.add(targetId);
-
-    const candidate = {
-      language,
-      edition,
-      surface,
-      sentence,
-      lemma,
-      status: item.status,
-      chain,
-    };
-
-    const existingRow = existingLookupsById.get(targetId);
-    if (existingRow) {
-      if (sameLookupBody(candidate, existingRow)) {
-        continue;
-      }
-      targetId = mintUniqueId(takenLookupIds, mintId);
-      reassignedLookups += 1;
+    let id = isValidId(item.id) ? item.id : "";
+    if (!id || takenLookupIds.has(id)) {
+      id = mintUniqueId(takenLookupIds, mintId);
     } else {
-      takenLookupIds.add(targetId);
+      takenLookupIds.add(id);
     }
 
     lookupsToInsert.push({
-      id: targetId,
+      id,
       language,
       edition,
       surface,
@@ -418,7 +294,7 @@ export function planGuestMerge(
     });
   }
 
-  if (!admitsRows(existing.lookups.length, lookupsToInsert.length, MAX_LOOKUPS)) {
+  if (!admitsRows(0, lookupsToInsert.length, MAX_LOOKUPS)) {
     return {
       ok: false,
       code: "lookups_cap",
@@ -426,20 +302,10 @@ export function planGuestMerge(
     };
   }
 
-  // 3. Contexts
-  const seenContextIds = new Set(existing.contexts.map((row) => row.id));
-  const seenContextTriples = new Set(
-    existing.contexts.map((row) =>
-      contextTripleKey(row.language, row.lemma, row.sentence),
-    ),
-  );
-  // Also track canonical NFC ids for existing rows so NFC-equivalent guest
-  // contexts don't collide on id or duplicate an existing row.
-  for (const row of existing.contexts) {
-    seenContextIds.add(contextId(row.language, row.lemma, row.sentence));
-  }
+  const seenContextIds = new Set<string>();
+  const seenContextTriples = new Set<string>();
+  const contextsToInsert: BringContextInsert[] = [];
 
-  const contextsToInsert: MergeContextInsert[] = [];
   for (const raw of rawContexts) {
     if (!raw || typeof raw !== "object") continue;
     const item = raw as Record<string, unknown>;
@@ -483,9 +349,7 @@ export function planGuestMerge(
     });
   }
 
-  if (
-    !admitsRows(existing.contexts.length, contextsToInsert.length, MAX_CONTEXTS)
-  ) {
+  if (!admitsRows(0, contextsToInsert.length, MAX_CONTEXTS)) {
     return {
       ok: false,
       code: "contexts_cap",
@@ -498,7 +362,6 @@ export function planGuestMerge(
     texts: textsToInsert,
     lookups: lookupsToInsert,
     contexts: contextsToInsert,
-    reassigned: { texts: reassignedTexts, lookups: reassignedLookups },
     skipped,
   };
 }

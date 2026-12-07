@@ -1,5 +1,5 @@
 import type { AccountImportResponse } from "@/app/api/account/import/route";
-import type { AccountMergeResponse } from "@/app/api/account/merge/route";
+import type { AccountBringResponse } from "@/app/api/account/bring/route";
 import { apiFetchJson, type ApiFetchOptions } from "./apiFetch";
 import { cacheBootPreferences } from "./guestPreferences";
 import type {
@@ -273,17 +273,16 @@ export function createAccountStore(
   };
 }
 
-/** Merge local guest IndexedDB data into the signed-in account. */
-export async function mergeGuestIntoAccount(
+/** Copy local guest IndexedDB data into an empty signed-in account. */
+export async function bringGuestIntoAccount(
   snapshot: GuestSnapshot,
   options: AccountStoreOptions = {},
 ): Promise<
   StoreResult<{
     counts: { texts: number; lookups: number; contexts: number };
-    reassigned: { texts: number; lookups: number };
   }>
 > {
-  const res = await apiFetchJson<AccountMergeResponse>("/api/account/merge", {
+  const res = await apiFetchJson<AccountBringResponse>("/api/account/bring", {
     fetchImpl: options.fetchImpl,
     isOnline: options.isOnline,
     sleep: options.sleep,
@@ -304,7 +303,6 @@ export async function mergeGuestIntoAccount(
     ok: true,
     value: {
       counts: res.value.counts,
-      reassigned: res.value.reassigned,
     },
   };
 }

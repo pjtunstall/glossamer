@@ -101,5 +101,5 @@ The suggestions below are a starting point for disambiguating those three roles.
 | The HTML document this origin serves | page (home page, this page, error page) | document |
 | One Wiktapi response: a title and its entries | page; sometimes `entry` for the whole response | word response |
 | The title of that response | page title | response title |
-| The shared cap of 500 rows per SQL insert statement during import or merge | `WRITE_BATCH` | `WRITE_BATCH` |
+| The shared cap of 500 rows per SQL insert statement during import or bring | `WRITE_BATCH` | `WRITE_BATCH` |
 | Define results kept only for the current load of the app | session cache (“this page load”) | session cache (drop “page load”) |

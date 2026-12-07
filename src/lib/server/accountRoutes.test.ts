@@ -89,7 +89,7 @@ import {
 import { DELETE as deleteAccountData } from "@/app/api/account/data/route";
 import { GET as getAccountExport } from "@/app/api/account/export/route";
 import { POST as postAccountImport } from "@/app/api/account/import/route";
-import { POST as postAccountMerge } from "@/app/api/account/merge/route";
+import { POST as postAccountBring } from "@/app/api/account/bring/route";
 
 function jsonReq(url: string, method: string, body?: unknown): Request {
   return new Request(url, {
@@ -489,8 +489,8 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
     expect(bad.status).toBe(400);
   }, 20_000);
 
-  it("handles preferences PUT, account merge, export/import round-trip, and fresh-session data delete", async () => {
-    // PUT preferences (full, then partial merge).
+  it("handles preferences PUT, bring, export/import round-trip, and fresh-session data delete", async () => {
+    // PUT preferences (full, then a partial update).
     const pref1 = await putPreferences(
       jsonReq("http://localhost/api/preferences", "PUT", {
         language: "la",
@@ -519,45 +519,80 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
       palette: "ash",
     });
 
-    // POST /api/account/merge merges guest data alongside existing account rows.
-    const mergeRes = await postAccountMerge(
-      jsonReq("http://localhost/api/account/merge", "POST", {
-        texts: [
-          {
-            id: "guest-text-1",
-            title: "Poem",
-            language: "grc",
-            languageLabel: "Ancient Greek",
-            content: "μῆνιν ἄειδε θεά",
-            created_at: 1000,
-          },
-        ],
-        lookups: [
-          {
-            id: "guest-lookup-1",
-            language: "grc",
-            surface: "μῆνιν",
-            sentence: "μῆνιν ἄειδε θεά",
-            lemma: "μῆνις",
-            status: "found",
-            looked_up_at: 2000,
-          },
-        ],
-        contexts: [
-          {
-            id: "guest-ctx-1",
-            language: "grc",
-            lemma: "μῆνις",
-            sentence: "μῆνιν ἄειδε θεά",
-            created_at: 2000,
-          },
-        ],
-      }),
+    const guestLibrary = {
+      texts: [
+        {
+          id: "guest-text-1",
+          title: "Poem",
+          language: "grc",
+          languageLabel: "Ancient Greek",
+          content: "μῆνιν ἄειδε θεά",
+          created_at: 1000,
+        },
+      ],
+      lookups: [
+        {
+          id: "guest-lookup-1",
+          language: "grc",
+          surface: "μῆνιν",
+          sentence: "μῆνιν ἄειδε θεά",
+          lemma: "μῆνις",
+          status: "found",
+          looked_up_at: 2000,
+        },
+      ],
+      contexts: [
+        {
+          id: "guest-ctx-1",
+          language: "grc",
+          lemma: "μῆνις",
+          sentence: "μῆνιν ἄειδε θεά",
+          created_at: 2000,
+        },
+      ],
+    };
+
+    // This user already has library rows, so bring refuses and leaves them.
+    const refused = await postAccountBring(
+      jsonReq("http://localhost/api/account/bring", "POST", guestLibrary),
     );
-    expect(mergeRes.status).toBe(200);
-    const mergeBody = await mergeRes.json();
-    expect(mergeBody.ok).toBe(true);
-    expect(mergeBody.counts).toEqual({ texts: 1, lookups: 1, contexts: 1 });
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).code).toBe("account_not_empty");
+
+    // An empty account receives the guest rows with their original ids and title.
+    const bringUserId = `p2-bring-${crypto.randomUUID()}`;
+    await adminPool.query(
+      `insert into "user" (id, name, email, email_verified, created_at, updated_at)
+       values ($1, 'phase2-bring', $2, false, now(), now())`,
+      [bringUserId, `${bringUserId}@example.test`],
+    );
+    try {
+      mockState.userId = bringUserId;
+      const brought = await postAccountBring(
+        jsonReq("http://localhost/api/account/bring", "POST", guestLibrary),
+      );
+      expect(brought.status).toBe(200);
+      const bringBody = await brought.json();
+      expect(bringBody.ok).toBe(true);
+      expect(bringBody.counts).toEqual({ texts: 1, lookups: 1, contexts: 1 });
+
+      const broughtBoot = await getBootstrap(
+        new Request("http://localhost/api/bootstrap"),
+      );
+      const broughtTexts = (await broughtBoot.json()).texts;
+      expect(broughtTexts).toHaveLength(1);
+      expect(broughtTexts[0].id).toBe("guest-text-1");
+      expect(broughtTexts[0].title).toBe("Poem");
+
+      const again = await postAccountBring(
+        jsonReq("http://localhost/api/account/bring", "POST", guestLibrary),
+      );
+      expect(again.status).toBe(400);
+      expect((await again.json()).code).toBe("account_not_empty");
+    } finally {
+      mockState.userId = testUserId;
+      await adminPool.query(`delete from "user" where id = $1`, [bringUserId]);
+    }
 
     // GET /api/account/export produces a valid v1 export payload.
     const exportRes = await getAccountExport(
@@ -567,9 +602,9 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
     const exported = await exportRes.json();
     expect(exported.version).toBe(1);
     expect(exported.preferences.palette).toBe("ash");
-    expect(exported.texts.length).toBeGreaterThanOrEqual(2);
+    expect(exported.texts.length).toBeGreaterThanOrEqual(1);
     expect(exported.lookups.length).toBeGreaterThanOrEqual(2);
-    expect(exported.contexts.length).toBeGreaterThanOrEqual(2);
+    expect(exported.contexts.length).toBeGreaterThanOrEqual(1);
 
     // POST /api/account/import replaces account data atomically.
     const importRes = await postAccountImport(

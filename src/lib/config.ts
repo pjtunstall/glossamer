@@ -96,7 +96,7 @@ export const LOOKUP_STRIP_DIACRITICS_LANGS = ["ang", "la"] as const;
  */
 export const LOOKUP_ETH_TO_THORN_LANG = "ang";
 
-/** Maximum rows written in one database statement during import or merge. */
+/** Maximum rows written in one database statement during import or bring. */
 export const WRITE_BATCH = 500;
 
 /**
@@ -114,7 +114,7 @@ export const ACCOUNT_INBOUND_PER_MINUTE = 120;
 export const DEFINE_INBOUND_BURST = 30;
 export const DEFINE_INBOUND_PER_MINUTE = 60;
 
-/** Largest account import or merge body this server will buffer. */
+/** Largest account import or bring body this server will buffer. */
 export const ACCOUNT_MAX_BODY_BYTES = 48 * 1024 * 1024;
 
 /** Close-account is accepted only while the session is younger than this. */

@@ -395,7 +395,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     // the form and save it as a new text instead of closing it.
     const keepDraft = identitySwitched && showFormRef.current;
     const justSignedIn = Boolean(userId && userId !== previousUserId);
-    const offerGuestMerge =
+    const offerGuestBring =
       justSignedIn &&
       isNewAccountSession(session?.user?.createdAt, session?.session?.createdAt);
 
@@ -453,7 +453,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
           if (rows.length === 0) setShowForm(true);
         }
 
-        if (offerGuestMerge) {
+        if (offerGuestBring) {
           try {
             const counts = await countGuestData();
             if (cancelled || storeRef.current !== targetStore) return;
@@ -462,7 +462,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
               setShowSignInSyncPrompt(true);
             }
           } catch {
-            // IndexedDB unavailable — skip guest merge prompt.
+            // IndexedDB unavailable — skip the bring prompt.
           }
         }
       } catch {
