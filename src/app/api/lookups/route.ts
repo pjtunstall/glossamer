@@ -11,7 +11,7 @@ import {
   serializeLookup,
 } from "@/lib/server/apiHelpers";
 import { limitFailureFromDbError } from "@/lib/server/dbErrors";
-import { getSql } from "@/lib/server/postgres";
+import { withUser } from "@/lib/server/withUser";
 import { contexts, lookups } from "@/lib/server/schema";
 import {
   clampContextSentence,
@@ -69,9 +69,9 @@ export async function GET(request: Request): Promise<Response> {
   if (!parsedCursor.ok) return parsedCursor.response;
   const cursor = parsedCursor.cursor;
 
-  const db = getSql();
-  const rows = await db
-    .select()
+  const rows = await withUser(auth.userId, (tx) =>
+    tx
+      .select()
     .from(lookups)
     .where(
       and(
@@ -83,7 +83,8 @@ export async function GET(request: Request): Promise<Response> {
       ),
     )
     .orderBy(desc(lookups.lookedUpAt), desc(sql`${lookups.id} collate "C"`))
-    .limit(LOOKUP_PAGE_SIZE + 1);
+    .limit(LOOKUP_PAGE_SIZE + 1),
+  );
 
   return privateJson(
     lookupPageFromNewest(rows.map(serializeLookup), LOOKUP_PAGE_SIZE),
@@ -124,10 +125,9 @@ export async function POST(request: Request): Promise<Response> {
       : new Date();
 
   const value = normalized.value;
-  const db = getSql();
 
   try {
-    const result = await db.transaction(async (tx) => {
+    const result = await withUser(auth.userId, async (tx) => {
       const [inserted] = await tx
         .insert(lookups)
         .values({

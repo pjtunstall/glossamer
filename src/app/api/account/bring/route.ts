@@ -12,7 +12,7 @@ import {
   planGuestBring,
   type GuestBringSkip,
 } from "@/lib/server/bringGuest";
-import { getSql } from "@/lib/server/postgres";
+import { withUser } from "@/lib/server/withUser";
 import { contexts, lookups, texts } from "@/lib/server/schema";
 import { eq, sql } from "drizzle-orm";
 
@@ -52,9 +52,8 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  const db = getSql();
   try {
-    const result = await db.transaction(async (tx) => {
+    const result = await withUser(auth.userId, async (tx) => {
       // Lock in trigger order (1 = texts, 2 = lookups, 3 = contexts).
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(1, hashtext(${auth.userId}))`,

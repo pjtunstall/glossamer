@@ -9,7 +9,7 @@ import {
   serializeLookup,
 } from "@/lib/server/apiHelpers";
 import { limitFailureFromDbError } from "@/lib/server/dbErrors";
-import { getSql } from "@/lib/server/postgres";
+import { withUser } from "@/lib/server/withUser";
 import { contexts, lookups } from "@/lib/server/schema";
 import {
   clampContextSentence,
@@ -50,9 +50,8 @@ export async function PATCH(
     typeof body.lemma === "string" ? clampLemma(body.lemma) || null : null;
   const nextChain = clampLookupChain(body.chain);
 
-  const db = getSql();
   try {
-    const result = await db.transaction(async (tx) => {
+    const result = await withUser(auth.userId, async (tx) => {
       const [existing] = await tx
         .select()
         .from(lookups)
@@ -172,9 +171,8 @@ export async function DELETE(
     );
   }
 
-  const db = getSql();
   let removedLanguage: string | null = null;
-  await db.transaction(async (tx) => {
+  await withUser(auth.userId, async (tx) => {
     const [removed] = await tx
       .delete(lookups)
       .where(and(eq(lookups.userId, auth.userId), eq(lookups.id, id)))

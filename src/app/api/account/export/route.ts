@@ -6,7 +6,7 @@ import {
   serializePreferences,
   serializeText,
 } from "@/lib/server/apiHelpers";
-import { getSql } from "@/lib/server/postgres";
+import { withUser } from "@/lib/server/withUser";
 import { contexts, lookups, preferences, texts } from "@/lib/server/schema";
 import { asc, desc, eq } from "drizzle-orm";
 
@@ -19,29 +19,32 @@ export async function GET(request: Request): Promise<Response> {
   const auth = await requireAccountAuth(request, { recent: true });
   if (!auth.ok) return auth.response;
 
-  const db = getSql();
-  const [prefRows, textRows, lookupRows, contextRows] = await Promise.all([
-    db
-      .select()
-      .from(preferences)
-      .where(eq(preferences.userId, auth.userId))
-      .limit(1),
-    db
-      .select()
-      .from(texts)
-      .where(eq(texts.userId, auth.userId))
-      .orderBy(asc(texts.createdAt), asc(texts.id)),
-    db
-      .select()
-      .from(lookups)
-      .where(eq(lookups.userId, auth.userId))
-      .orderBy(desc(lookups.lookedUpAt), desc(lookups.id)),
-    db
-      .select()
-      .from(contexts)
-      .where(eq(contexts.userId, auth.userId))
-      .orderBy(asc(contexts.createdAt), asc(contexts.id)),
-  ]);
+  const [prefRows, textRows, lookupRows, contextRows] = await withUser(
+    auth.userId,
+    async (tx) => {
+      const prefs = await tx
+        .select()
+        .from(preferences)
+        .where(eq(preferences.userId, auth.userId))
+        .limit(1);
+      const savedTexts = await tx
+        .select()
+        .from(texts)
+        .where(eq(texts.userId, auth.userId))
+        .orderBy(asc(texts.createdAt), asc(texts.id));
+      const savedLookups = await tx
+        .select()
+        .from(lookups)
+        .where(eq(lookups.userId, auth.userId))
+        .orderBy(desc(lookups.lookedUpAt), desc(lookups.id));
+      const savedContexts = await tx
+        .select()
+        .from(contexts)
+        .where(eq(contexts.userId, auth.userId))
+        .orderBy(asc(contexts.createdAt), asc(contexts.id));
+      return [prefs, savedTexts, savedLookups, savedContexts] as const;
+    },
+  );
 
   const prefs = serializePreferences(prefRows[0]);
 

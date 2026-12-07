@@ -4,7 +4,7 @@ import {
   privateJson,
   readAccountSession,
 } from "@/lib/server/apiHelpers";
-import { getSql } from "@/lib/server/postgres";
+import { withUser } from "@/lib/server/withUser";
 import { contexts, lookups, preferences, texts } from "@/lib/server/schema";
 import { eq } from "drizzle-orm";
 
@@ -19,8 +19,7 @@ export async function DELETE(request: Request): Promise<Response> {
   if (stale) return stale;
   const userId = account.session.user.id;
 
-  const db = getSql();
-  await db.transaction(async (tx) => {
+  await withUser(userId, async (tx) => {
     await tx.delete(texts).where(eq(texts.userId, userId));
     await tx.delete(lookups).where(eq(lookups.userId, userId));
     await tx.delete(contexts).where(eq(contexts.userId, userId));

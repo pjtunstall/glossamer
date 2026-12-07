@@ -11,7 +11,7 @@ import {
   type ApiPreferences,
 } from "@/lib/server/apiHelpers";
 import { limitFailureFromDbError } from "@/lib/server/dbErrors";
-import { getSql } from "@/lib/server/postgres";
+import { withUser } from "@/lib/server/withUser";
 import { readJsonLimited, RequestBodyError } from "@/lib/server/readJson";
 import { contexts, lookups, preferences, texts } from "@/lib/server/schema";
 import { eq, sql } from "drizzle-orm";
@@ -52,7 +52,6 @@ export async function POST(request: Request): Promise<Response> {
     return privateJson({ ok: false, error: parsed.error }, 400);
   }
 
-  const db = getSql();
   const now = new Date();
   const {
     texts: importedTexts,
@@ -63,7 +62,7 @@ export async function POST(request: Request): Promise<Response> {
   } = parsed.value;
 
   try {
-    const result = await db.transaction(async (tx) => {
+    const result = await withUser(auth.userId, async (tx) => {
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(1, hashtext(${auth.userId}))`,
       );

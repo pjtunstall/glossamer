@@ -17,7 +17,7 @@ import {
   serializeText,
 } from "@/lib/server/apiHelpers";
 import { limitFailureFromDbError } from "@/lib/server/dbErrors";
-import { getSql } from "@/lib/server/postgres";
+import { withUser } from "@/lib/server/withUser";
 import { texts } from "@/lib/server/schema";
 import {
   clampLanguage,
@@ -93,9 +93,8 @@ export async function PATCH(
     );
   }
 
-  const db = getSql();
   try {
-    const result = await db.transaction(async (tx) => {
+    const result = await withUser(auth.userId, async (tx) => {
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(1, hashtext(${auth.userId}))`,
       );
@@ -233,8 +232,7 @@ export async function DELETE(
     );
   }
 
-  const db = getSql();
-  const outcome = await db.transaction(async (tx) => {
+  const outcome = await withUser(auth.userId, async (tx) => {
     const [existing] = await tx
       .select()
       .from(texts)

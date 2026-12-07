@@ -34,7 +34,7 @@ This document describes the code as it runs, including its limits, failure modes
 
 - Next.js App Router (`next` 16), with one UI route. `src/app/page.tsx` renders `AppShell`. `AppShell` is the composition root. `useLibrary`, `useLookup`, and `useAccount` own the library, the definitions, and the account flows. The header, the definitions column, the reader column, and the dialogs live under `src/components/shell/`.
 - Client storage goes through [`LibraryStore`](glossary.md#librarystore) (`src/lib/store/LibraryStore.ts`): `GuestStore` (`src/lib/store/guestStore.ts`) when signed out, backed by [Dexie](glossary.md#dexie) on `glossamer-guest` (`src/lib/db/guestDb.ts`) plus `localStorage` (`src/lib/store/guestPreferences.ts`); and `AccountStore` (`src/lib/store/accountStore.ts`) when signed in, calling authenticated route handlers via `apiFetchJson` (`src/lib/store/apiFetch.ts`). Public dictionary definitions use `glossamer-definitions` (`src/lib/db/definitionsDb.ts`). `glossamer-pending-import` holds a signed-in import file only while that import waits for a [recent session](glossary.md#recent-session).
-- Postgres on Neon via [Drizzle](glossary.md#drizzle) (`src/lib/server/postgres.ts`). App traffic uses the [pooled](glossary.md#pool) `DATABASE_URL`. `sslmode` is always rewritten to `verify-full`, including when the URL says `disable` or `allow`.
+- Postgres on Neon via [Drizzle](glossary.md#drizzle) (`src/lib/server/postgres.ts`). App traffic, including Better Auth, uses the [pooled](glossary.md#pool) `DATABASE_URL`, logged in as `glossamer_app`. Migrations and dumps use the direct `DATABASE_URL_UNPOOLED`, logged in as the database owner (`drizzle.config.ts`). `sslmode` is always rewritten to `verify-full`, including when the URL says `disable` or `allow`.
 - Auth is [Better Auth](glossary.md#better-auth) with the Drizzle adapter, and [OAuth](glossary.md#oauth) only (`src/lib/auth.ts`). GitHub and Google are registered only when both the client id and the secret are set. The auth config has no email/password provider. `user.deleteUser` is enabled, and it succeeds only while the session is younger than `SESSION_RECENT_AGE_SECONDS` (10 minutes). Sessions are Better Auth cookies (`nextCookies()`). In production the process refuses to boot unless `BETTER_AUTH_URL` starts with `https://`.
 
 ```mermaid
@@ -54,10 +54,10 @@ flowchart LR
   ui --> proxy --> routes
   proxy -->|readAccountSession| auth
   routes -->|define / languages| wiktapi
-  routes -->|library CRUD / account| neon
+  routes -->|"library and account, glossamer_app"| neon
   routes -->|rate limits and library events| redis
   routes -->|/api/auth| auth
-  auth --> neon
+  auth -->|"sessions, glossamer_app"| neon
 ```
 
 Document requests and `/api` requests go through `src/proxy.ts`. For a document, the proxy sets the [CSP](glossary.md#csp) [nonce](glossary.md#nonce) for that request. `GET /api/define` and `GET /api/languages` are public. `/api/auth/[...all]` is Better Auth’s own handler. The proxy does not call `readAccountSession` for those three. Every other `/api` path calls `readAccountSession` (`src/lib/server/apiHelpers.ts`). On `POST`, `PATCH`, `PUT`, and `DELETE`, an [`Origin`](glossary.md#origin) that is missing, or that is neither the request URL nor `BETTER_AUTH_URL`, returns 403, and the session is not loaded. A cookie that does not name a user returns 401, and the handler does not run. Next.js calls `src/proxy.ts` on its own, before the route handler. The app does not call that function. The proxy uses the session only to allow or refuse the request, and it does not pass `user.id` onward. The handler loads the session again because the query needs that id. `requireAccountAuth` does that, charges one token on the account rate limit, and returns `user.id` for the query. A route that forgets this second call is still refused when the cookie does not name a user. `DELETE /api/account/data` calls `readAccountSession` itself, then allows the delete only while the session is recent.
@@ -84,7 +84,7 @@ Document requests and `/api` requests go through `src/proxy.ts`. For a document,
 | `DELETE /api/account/data` | [Recent session](glossary.md#recent-session) | Deletes this user’s `texts`, `lookups`, `contexts`, and `preferences` in one transaction without deleting the auth user. Refused unless the session is younger than `SESSION_RECENT_AGE_SECONDS`. |
 | `GET /api/realtime` | Session | Server-Sent Events for `library.changed` on channel `user:` plus the session user id. Each connection takes one token from the account rate limit. |
 
-Authenticated `Library` and `Account` JSON routes send `Cache-Control: private, no-store`. The realtime stream sends `Cache-Control: no-cache`. Every Postgres query on app tables includes `user_id` equal to the `user.id` from `readAccountSession`. The app does not add its own [CSRF](glossary.md#csrf) token. Mutating routes rely on the Origin check in `readAccountSession`. Fetches that change state are same-origin `fetch` calls and send the session cookie (`credentials` defaults to `same-origin`). Request bodies larger than `ACCOUNT_MAX_BODY_BYTES` (48 MiB on import and bring; smaller caps on individual CRUD writes) are refused before they are parsed.
+Authenticated `Library` and `Account` JSON routes send `Cache-Control: private, no-store`. The realtime stream sends `Cache-Control: no-cache`. Every Postgres query on app tables includes `user_id` equal to the `user.id` from `readAccountSession`, and runs inside `withUser`, which sets `glossamer.user_id` for that transaction. Row-level security on those tables is described under [Server](#server). The app does not add its own [CSRF](glossary.md#csrf) token. Mutating routes rely on the Origin check in `readAccountSession`. Fetches that change state are same-origin `fetch` calls and send the session cookie (`credentials` defaults to `same-origin`). Request bodies larger than `ACCOUNT_MAX_BODY_BYTES` (48 MiB on import and bring; smaller caps on individual CRUD writes) are refused before they are parsed.
 
 Inbound and outbound rate limits, including the Vercel Firewall rule and Better Auth’s limiter, are described under [Rate limiting](#rate-limiting).
 
@@ -247,9 +247,33 @@ erDiagram
 - `lookups` — primary key `(user_id, id)`, indexed on `(user_id, language, looked_up_at)`. `CHECK` lengths and `glossamer_lookup_chain_ok`. `BEFORE INSERT` trigger `lookups_enforce_user_cap` takes advisory lock `2` for that user and rejects a new id past 10,000 rows.
 - `contexts` — primary key `(user_id, id)`, unique on `(user_id, language, lemma, sentence)`. `CHECK` lengths. `BEFORE INSERT` trigger `contexts_enforce_user_cap` takes advisory lock `3` for that user and rejects a new id past 10,000 rows.
 
-`ON DELETE CASCADE` from `user.id` removes these rows when the auth user is deleted.
+`ON DELETE CASCADE` from `user.id` removes these rows when the auth user is deleted. That cascade still deletes the library rows when a policy would hide them from `glossamer_app`.
 
 Better Auth’s own tables (`user`, `session`, `account`, `verification`) are in `src/lib/server/schema/auth.ts`. `session` stores `ip_address` and `user_agent`. `account` has columns for the OAuth `access_token`, `refresh_token`, and `id_token`, because that is Better Auth’s table. The hooks for creating and updating an account store null in those three fields, and `drizzle/0008_null_oauth_tokens.sql` clears rows that were already written. The app never reads them. Closing the account still cascades from `user` and removes the row. Clear data does not.
+
+`drizzle/0017_rls.sql` creates the login role `glossamer_app` and enables row-level security on the four library tables. The policies are forced, so owning a table does not skip them. The Neon owner role has `BYPASSRLS`, so the migration connection still skips them. The role password is set on that direct connection, from `GLOSSAMER_APP_PASSWORD`. The migration file does not contain the password.
+
+Row-level security on `texts`, `lookups`, `contexts`, and `preferences` applies to the `glossamer_app` role. Inside a transaction, those tables show and accept only rows whose `user_id` equals `glossamer.user_id`. `withUser` (`src/lib/server/withUser.ts`) sets that value from the signed-in user for the length of the transaction. A library query that omits its `user_id` filter, or that runs with the setting unset, does not return another user's rows. Postgres does not tie the setting to the session cookie. A client with the `glossamer_app` connection string can set any user id, and that role can also read and write the auth tables, which have no policies. The owner connection used for migrations bypasses the policies. Both connection strings are reachable on the public internet. The password in each URL is what keeps other clients out.
+
+`glossamer_app` has `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on the four library tables and on `user`, `session`, `account`, and `verification`. Library and account routes that read or write the four tables call `withUser` with the signed-in user id. Better Auth still calls `getSql()` (`src/lib/auth.ts`) and does not set `glossamer.user_id`.
+
+```mermaid
+flowchart LR
+  routes["Library and account routes"]
+  withUser["withUser sets glossamer.user_id"]
+  auth["Better Auth via getSql"]
+  app["glossamer_app on the pooled URL"]
+  owner["Owner role on the direct URL"]
+  library["texts, lookups, contexts, preferences"]
+  authTables["user, session, account, verification"]
+
+  routes --> withUser --> app
+  auth --> app
+  app -->|"user_id must match the setting"| library
+  app -->|"no policies"| authTables
+  owner -->|"migrations bypass the policies"| library
+  owner --> authTables
+```
 
 Definitions are not stored on the server. They can be rebuilt from Wiktapi.
 
@@ -282,7 +306,7 @@ flowchart LR
   browser -->|"GET /api/realtime"| origin
   browser -->|"OAuth redirect"| oauth
   origin -->|"word + optional lang"| wiktapi
-  origin -->|"user rows + auth"| neon
+  origin -->|"glossamer_app: library and auth rows"| neon
   origin -->|"limits and library events"| redis
 ```
 

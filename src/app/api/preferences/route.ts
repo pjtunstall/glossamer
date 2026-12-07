@@ -6,8 +6,8 @@ import {
   requireAccountAuth,
   serializePreferences,
 } from "@/lib/server/apiHelpers";
-import { getSql } from "@/lib/server/postgres";
 import { preferences } from "@/lib/server/schema";
+import { withUser } from "@/lib/server/withUser";
 import { clampLanguage, clampLanguageLabel } from "@/lib/validateLimits";
 import { eq } from "drizzle-orm";
 
@@ -17,12 +17,13 @@ export async function GET(request: Request): Promise<Response> {
   const auth = await requireAccountAuth(request);
   if (!auth.ok) return auth.response;
 
-  const db = getSql();
-  const [row] = await db
-    .select()
-    .from(preferences)
-    .where(eq(preferences.userId, auth.userId))
-    .limit(1);
+  const [row] = await withUser(auth.userId, (tx) =>
+    tx
+      .select()
+      .from(preferences)
+      .where(eq(preferences.userId, auth.userId))
+      .limit(1),
+  );
 
   return privateJson({ preferences: serializePreferences(row) });
 }
@@ -51,52 +52,55 @@ export async function PUT(request: Request): Promise<Response> {
     return privateJson({ error: "Invalid preferences" }, 400);
   }
 
-  const db = getSql();
-  const [existing] = await db
-    .select()
-    .from(preferences)
-    .where(eq(preferences.userId, auth.userId))
-    .limit(1);
+  const [existing] = await withUser(auth.userId, (tx) =>
+    tx
+      .select()
+      .from(preferences)
+      .where(eq(preferences.userId, auth.userId))
+      .limit(1),
+  );
 
   const language =
     body.language !== undefined
       ? clampLanguage(body.language) || "?"
-      : existing?.language ?? "?";
+      : (existing?.language ?? "?");
   const languageLabel =
     body.languageLabel !== undefined
       ? clampLanguageLabel(body.languageLabel).trim() ||
         (language === "?" ? "Any" : language)
-      : existing?.languageLabel ?? (language === "?" ? "Any" : language);
+      : (existing?.languageLabel ?? (language === "?" ? "Any" : language));
   const highlighting =
     body.highlighting !== undefined
       ? body.highlighting
-      : existing?.highlighting ?? true;
+      : (existing?.highlighting ?? true);
   const palette = normalizePalette(
     body.palette !== undefined ? body.palette : existing?.palette,
   );
   const now = new Date();
 
-  const [saved] = await db
-    .insert(preferences)
-    .values({
-      userId: auth.userId,
-      language,
-      languageLabel,
-      highlighting,
-      palette,
-      updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: preferences.userId,
-      set: {
+  const [saved] = await withUser(auth.userId, (tx) =>
+    tx
+      .insert(preferences)
+      .values({
+        userId: auth.userId,
         language,
         languageLabel,
         highlighting,
         palette,
         updatedAt: now,
-      },
-    })
-    .returning();
+      })
+      .onConflictDoUpdate({
+        target: preferences.userId,
+        set: {
+          language,
+          languageLabel,
+          highlighting,
+          palette,
+          updatedAt: now,
+        },
+      })
+      .returning(),
+  );
 
   await emitLibraryChange(auth.userId, { scope: "preferences" });
   return privateJson({ preferences: serializePreferences(saved) });

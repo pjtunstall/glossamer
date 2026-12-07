@@ -1,5 +1,5 @@
 import { privateJson, requireAccountAuth } from "@/lib/server/apiHelpers";
-import { getSql } from "@/lib/server/postgres";
+import { withUser } from "@/lib/server/withUser";
 import { contexts } from "@/lib/server/schema";
 import { clampLanguage, clampLemma } from "@/lib/validateLimits";
 import { and, asc, eq } from "drizzle-orm";
@@ -18,9 +18,9 @@ export async function GET(request: Request): Promise<Response> {
     return privateJson({ contexts: [] });
   }
 
-  const db = getSql();
-  const rows = await db
-    .select({ sentence: contexts.sentence })
+  const rows = await withUser(auth.userId, (tx) =>
+    tx
+      .select({ sentence: contexts.sentence })
     .from(contexts)
     .where(
       and(
@@ -29,7 +29,8 @@ export async function GET(request: Request): Promise<Response> {
         eq(contexts.lemma, lemma),
       ),
     )
-    .orderBy(asc(contexts.createdAt), asc(contexts.id));
+    .orderBy(asc(contexts.createdAt), asc(contexts.id)),
+  );
 
   return privateJson({ contexts: rows.map((row) => row.sentence) });
 }

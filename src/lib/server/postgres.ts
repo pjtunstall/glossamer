@@ -1,9 +1,11 @@
-import { parseEnv } from "@neon/env";
 import * as schema from "@/lib/server/schema";
+import { parseEnv } from "@neon/env";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import config from "../../../neon";
 import { withVerifyFullSsl } from "./ssl";
+
+export type sqlTx = Parameters<Parameters<SqlDb["transaction"]>[0]>[0];
 
 /**
  * Pooled Postgres for app traffic (Next.js / Vercel).

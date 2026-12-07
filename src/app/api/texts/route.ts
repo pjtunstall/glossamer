@@ -12,7 +12,7 @@ import {
   serializeText,
 } from "@/lib/server/apiHelpers";
 import { limitFailureFromDbError } from "@/lib/server/dbErrors";
-import { getSql } from "@/lib/server/postgres";
+import { withUser } from "@/lib/server/withUser";
 import { texts } from "@/lib/server/schema";
 import {
   clampLanguage,
@@ -29,12 +29,13 @@ export async function GET(request: Request): Promise<Response> {
   const auth = await requireAccountAuth(request);
   if (!auth.ok) return auth.response;
 
-  const db = getSql();
-  const rows = await db
-    .select()
-    .from(texts)
-    .where(eq(texts.userId, auth.userId))
-    .orderBy(asc(texts.createdAt), asc(texts.id));
+  const rows = await withUser(auth.userId, (tx) =>
+    tx
+      .select()
+      .from(texts)
+      .where(eq(texts.userId, auth.userId))
+      .orderBy(asc(texts.createdAt), asc(texts.id)),
+  );
 
   return privateJson({ texts: rows.map(serializeText) });
 }
@@ -77,9 +78,8 @@ export async function POST(request: Request): Promise<Response> {
       : language;
   const rawTitle = typeof body.title === "string" ? body.title : "";
 
-  const db = getSql();
   try {
-    const result = await db.transaction(async (tx) => {
+    const result = await withUser(auth.userId, async (tx) => {
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(1, hashtext(${auth.userId}))`,
       );
