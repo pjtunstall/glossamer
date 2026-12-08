@@ -1,4 +1,5 @@
 import { EDITION, LOOKUP_PAGE_SIZE } from "@/lib/config";
+import { legacyDate, legacyDateFromEpochMilliseconds } from "@/lib/time";
 import { lookupPageFromNewest } from "@/lib/lookup/historyPage";
 import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import { contextId } from "@/lib/contextId";
@@ -78,7 +79,7 @@ export async function GET(request: Request): Promise<Response> {
         eq(lookups.userId, auth.userId),
         lang ? eq(lookups.language, lang) : undefined,
         cursor
-          ? sql`(${lookups.lookedUpAt}, ${lookups.id} collate "C") < (${new Date(cursor.looked_up_at)}, ${cursor.id} collate "C")`
+          ? sql`(${lookups.lookedUpAt}, ${lookups.id} collate "C") < (${legacyDateFromEpochMilliseconds(cursor.looked_up_at)}, ${cursor.id} collate "C")`
           : undefined,
       ),
     )
@@ -121,8 +122,8 @@ export async function POST(request: Request): Promise<Response> {
     typeof body.looked_up_at === "number" &&
     Number.isFinite(body.looked_up_at) &&
     body.looked_up_at > 0
-      ? new Date(body.looked_up_at)
-      : new Date();
+      ? legacyDateFromEpochMilliseconds(body.looked_up_at)
+      : legacyDate(Temporal.Now.instant());
 
   const value = normalized.value;
 
@@ -172,7 +173,7 @@ export async function POST(request: Request): Promise<Response> {
                 language: row.language,
                 lemma: row.lemma!,
                 sentence: ctxSentence,
-                createdAt: new Date(),
+                createdAt: legacyDate(Temporal.Now.instant()),
               })
               .onConflictDoNothing();
           });

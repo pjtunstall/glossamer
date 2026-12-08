@@ -1,4 +1,5 @@
 import { RealtimeRoot } from "@/components/RealtimeRoot";
+import { TemporalReady } from "@/components/TemporalReady";
 import { fontVariables } from "@/lib/fonts";
 import { PALETTE_BOOT_SCRIPT } from "@/lib/palette";
 import type { Metadata } from "next";
@@ -17,7 +18,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={fontVariables} suppressHydrationWarning>
       <body>
-        <RealtimeRoot>{children}</RealtimeRoot>
+        <TemporalReady>
+          <RealtimeRoot>{children}</RealtimeRoot>
+        </TemporalReady>
         <Script
           id="glossamer-palette"
           strategy="beforeInteractive"

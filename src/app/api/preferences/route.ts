@@ -8,6 +8,7 @@ import {
 } from "@/lib/server/apiHelpers";
 import { preferences } from "@/lib/server/schema";
 import { withUser } from "@/lib/server/withUser";
+import { legacyDate } from "@/lib/time";
 import { clampLanguage, clampLanguageLabel } from "@/lib/validateLimits";
 import { eq } from "drizzle-orm";
 
@@ -76,7 +77,7 @@ export async function PUT(request: Request): Promise<Response> {
   const palette = normalizePalette(
     body.palette !== undefined ? body.palette : existing?.palette,
   );
-  const now = new Date();
+  const now = legacyDate(Temporal.Now.instant());
 
   const [saved] = await withUser(auth.userId, (tx) =>
     tx

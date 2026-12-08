@@ -1,4 +1,5 @@
 import { ACCOUNT_MAX_BODY_BYTES, WRITE_BATCH } from "@/lib/config";
+import { legacyDate, legacyDateFromEpochMilliseconds } from "@/lib/time";
 import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import { parseExportPayload, type ImportSkip } from "@/lib/db/exportImport";
 import { dbConstraintMessage } from "@/lib/limitMessages";
@@ -52,7 +53,7 @@ export async function POST(request: Request): Promise<Response> {
     return privateJson({ ok: false, error: parsed.error }, 400);
   }
 
-  const now = new Date();
+  const now = legacyDate(Temporal.Now.instant());
   const {
     texts: importedTexts,
     lookups: importedLookups,
@@ -86,8 +87,10 @@ export async function POST(request: Request): Promise<Response> {
             language: row.language,
             languageLabel: row.languageLabel,
             content: row.content,
-            createdAt: new Date(row.created_at),
-            updatedAt: new Date(row.updated_at ?? row.created_at),
+            createdAt: legacyDateFromEpochMilliseconds(row.created_at),
+            updatedAt: legacyDateFromEpochMilliseconds(
+              row.updated_at ?? row.created_at,
+            ),
           })),
         );
       }
@@ -104,7 +107,7 @@ export async function POST(request: Request): Promise<Response> {
             lemma: row.lemma,
             chain: row.chain && row.chain.length > 0 ? row.chain : null,
             status: row.status,
-            lookedUpAt: new Date(row.looked_up_at),
+            lookedUpAt: legacyDateFromEpochMilliseconds(row.looked_up_at),
           })),
         );
       }
@@ -119,7 +122,7 @@ export async function POST(request: Request): Promise<Response> {
               language: row.language,
               lemma: row.lemma,
               sentence: row.sentence,
-              createdAt: new Date(row.created_at),
+              createdAt: legacyDateFromEpochMilliseconds(row.created_at),
             })),
           )
           .onConflictDoNothing();

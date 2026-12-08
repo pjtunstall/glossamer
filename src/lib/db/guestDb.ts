@@ -103,7 +103,9 @@ export function createGuestDb(name = GUEST_DB_NAME): GuestDB {
         unknown
       >[]) {
         const createdAt =
-          typeof raw.created_at === "number" ? raw.created_at : Date.now();
+          typeof raw.created_at === "number"
+            ? raw.created_at
+            : Temporal.Now.instant().epochMilliseconds;
         const updatedAt =
           typeof raw.updated_at === "number" ? raw.updated_at : createdAt;
         const clean: TextItem = {
@@ -135,7 +137,9 @@ export function createGuestDb(name = GUEST_DB_NAME): GuestDB {
           lemma: typeof raw.lemma === "string" ? raw.lemma : null,
           status: raw.status === "not_found" ? "not_found" : "found",
           looked_up_at:
-            typeof raw.looked_up_at === "number" ? raw.looked_up_at : Date.now(),
+            typeof raw.looked_up_at === "number"
+              ? raw.looked_up_at
+              : Temporal.Now.instant().epochMilliseconds,
           ...(chain.length > 0 ? { chain } : {}),
         };
         await lookupsTable.put(clean);
@@ -161,7 +165,9 @@ export function createGuestDb(name = GUEST_DB_NAME): GuestDB {
           lemma,
           sentence,
           created_at:
-            typeof raw.created_at === "number" ? raw.created_at : Date.now(),
+            typeof raw.created_at === "number"
+              ? raw.created_at
+              : Temporal.Now.instant().epochMilliseconds,
         };
         await contextsTable.put(clean);
       }

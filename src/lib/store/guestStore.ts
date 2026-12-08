@@ -121,7 +121,7 @@ async function addContextInTx(
     language,
     lemma,
     sentence,
-    created_at: Date.now(),
+    created_at: Temporal.Now.instant().epochMilliseconds,
   });
   return undefined;
 }
@@ -220,7 +220,7 @@ export function createGuestStore(options: GuestStoreOptions = {}): LibraryStore 
           return { ok: false as const, error: normalized.error };
         }
 
-        const now = Date.now();
+        const now = Temporal.Now.instant().epochMilliseconds;
         const item: TextItem = {
           id: normalized.value.id,
           title: normalized.value.title,
@@ -315,7 +315,7 @@ export function createGuestStore(options: GuestStoreOptions = {}): LibraryStore 
           languageLabel: normalized.value.languageLabel,
           content: normalized.value.content,
           created_at: existing.created_at,
-          updated_at: Date.now(),
+          updated_at: Temporal.Now.instant().epochMilliseconds,
         };
 
         const quota = quotaWouldExceed(otherBytes + textBytes(updated));
@@ -401,7 +401,7 @@ export function createGuestStore(options: GuestStoreOptions = {}): LibraryStore 
             sentence: normalized.value.sentence,
             lemma: normalized.value.lemma,
             status: normalized.value.status,
-            looked_up_at: Date.now(),
+            looked_up_at: Temporal.Now.instant().epochMilliseconds,
             ...(chain.length > 0 ? { chain } : {}),
           };
           await db.lookups.put(lookup);
@@ -554,7 +554,7 @@ export function createGuestStore(options: GuestStoreOptions = {}): LibraryStore 
         ok: true,
         value: {
           version: 1,
-          exported_at: new Date().toISOString(),
+          exported_at: Temporal.Now.instant().toString(),
           preferences,
           texts: sortTexts(texts),
           lookups: sortLookups(lookups),

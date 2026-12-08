@@ -5,6 +5,7 @@ import { readJsonLimited, RequestBodyError } from "@/lib/server/readJson";
 import { mutationOriginAllowed } from "@/lib/server/sameOrigin";
 import type { contexts, lookups, preferences, texts } from "@/lib/server/schema";
 import { sessionIsRecent } from "@/lib/sessionRecent";
+import type { EpochInput } from "@/lib/time";
 import { NextResponse } from "next/server";
 
 export type ApiText = {
@@ -78,7 +79,7 @@ export async function readAccountSession(
  * A recent session returns null so the caller can continue.
  */
 export function recentSessionRefusal(
-  createdAt: Date | string | number,
+  createdAt: EpochInput,
 ): Response | null {
   if (sessionIsRecent(createdAt)) return null;
   return privateJson(
@@ -167,8 +168,8 @@ export function serializeText(row: typeof texts.$inferSelect): ApiText {
     language: row.language,
     languageLabel: row.languageLabel,
     content: row.content,
-    created_at: row.createdAt.getTime(),
-    updated_at: row.updatedAt.getTime(),
+    created_at: row.createdAt.toTemporalInstant().epochMilliseconds,
+    updated_at: row.updatedAt.toTemporalInstant().epochMilliseconds,
   };
 }
 
@@ -181,7 +182,7 @@ export function serializeLookup(row: typeof lookups.$inferSelect): ApiLookup {
     sentence: row.sentence,
     lemma: row.lemma,
     status: row.status === "not_found" ? "not_found" : "found",
-    looked_up_at: row.lookedUpAt.getTime(),
+    looked_up_at: row.lookedUpAt.toTemporalInstant().epochMilliseconds,
     ...(row.chain && row.chain.length > 0 ? { chain: row.chain } : {}),
   };
 }
@@ -192,7 +193,7 @@ export function serializeContext(row: typeof contexts.$inferSelect): ApiContext 
     language: row.language,
     lemma: row.lemma,
     sentence: row.sentence,
-    created_at: row.createdAt.getTime(),
+    created_at: row.createdAt.toTemporalInstant().epochMilliseconds,
   };
 }
 

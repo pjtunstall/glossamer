@@ -1,3 +1,4 @@
+import { legacyDate } from "@/lib/time";
 import { relations } from "drizzle-orm";
 import { pgTable, text, timestamp, boolean, index } from "drizzle-orm/pg-core";
 
@@ -10,7 +11,7 @@ export const user = pgTable("user", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at")
     .defaultNow()
-    .$onUpdate(() => /* @__PURE__ */ new Date())
+    .$onUpdate(() => /* @__PURE__ */ legacyDate(Temporal.Now.instant()))
     .notNull(),
 });
 
@@ -22,7 +23,7 @@ export const session = pgTable(
     token: text("token").notNull().unique(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
-      .$onUpdate(() => /* @__PURE__ */ new Date())
+      .$onUpdate(() => /* @__PURE__ */ legacyDate(Temporal.Now.instant()))
       .notNull(),
     ipAddress: text("ip_address"),
     userAgent: text("user_agent"),
@@ -51,7 +52,7 @@ export const account = pgTable(
     password: text("password"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
-      .$onUpdate(() => /* @__PURE__ */ new Date())
+      .$onUpdate(() => /* @__PURE__ */ legacyDate(Temporal.Now.instant()))
       .notNull(),
   },
   (table) => [index("account_userId_idx").on(table.userId)],
@@ -67,7 +68,7 @@ export const verification = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
-      .$onUpdate(() => /* @__PURE__ */ new Date())
+      .$onUpdate(() => /* @__PURE__ */ legacyDate(Temporal.Now.instant()))
       .notNull(),
   },
   (table) => [index("verification_identifier_idx").on(table.identifier)],

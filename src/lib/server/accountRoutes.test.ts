@@ -35,7 +35,7 @@ const hasDb = loadEnvFile();
 
 const mockState = {
   userId: null as string | null,
-  sessionCreatedAt: new Date(),
+  sessionCreatedAt: new Date(Temporal.Now.instant().epochMilliseconds),
   originAllowed: true,
 };
 
@@ -127,7 +127,9 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
 
   beforeEach(() => {
     mockState.userId = testUserId;
-    mockState.sessionCreatedAt = new Date();
+    mockState.sessionCreatedAt = new Date(
+      Temporal.Now.instant().epochMilliseconds,
+    );
     mockState.originAllowed = true;
   });
 
@@ -610,7 +612,7 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
     const importRes = await postAccountImport(
       jsonReq("http://localhost/api/account/import", "POST", {
         version: 1,
-        exported_at: new Date().toISOString(),
+        exported_at: Temporal.Now.instant().toString(),
         preferences: {
           language: "fr",
           languageLabel: "French",
@@ -638,7 +640,9 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
     expect(importBody.preferences.language).toBe("fr");
 
     // Export and import reject a stale session and leave the library in place.
-    mockState.sessionCreatedAt = new Date(Date.now() - 3_600_000);
+    mockState.sessionCreatedAt = new Date(
+      Temporal.Now.instant().subtract({ hours: 1 }).epochMilliseconds,
+    );
     const staleExport = await getAccountExport(
       new Request("http://localhost/api/account/export"),
     );
@@ -671,7 +675,9 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
     expect(staleDel.status).toBe(403);
 
     // Recent session wipes all account data.
-    mockState.sessionCreatedAt = new Date();
+    mockState.sessionCreatedAt = new Date(
+      Temporal.Now.instant().epochMilliseconds,
+    );
     const recentDel = await deleteAccountData(
       jsonReq("http://localhost/api/account/data", "DELETE"),
     );

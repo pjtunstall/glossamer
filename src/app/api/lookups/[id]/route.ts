@@ -1,4 +1,5 @@
 import { contextId } from "@/lib/contextId";
+import { legacyDate } from "@/lib/time";
 import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import { dbConstraintMessage, invalidIdMessage } from "@/lib/limitMessages";
 import { clampLookupChain } from "@/lib/lookup/chain";
@@ -93,7 +94,7 @@ export async function PATCH(
                 language: row.language,
                 lemma: row.lemma!,
                 sentence: ctxSentence,
-                createdAt: new Date(),
+                createdAt: legacyDate(Temporal.Now.instant()),
               })
               .onConflictDoNothing();
           });

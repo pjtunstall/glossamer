@@ -1,4 +1,5 @@
 import { SESSION_RECENT_AGE_SECONDS } from "@/lib/config";
+import { epochMillisecondsOf, type EpochInput } from "@/lib/time";
 
 /**
  * A session is recent while it is strictly younger than
@@ -6,10 +7,10 @@ import { SESSION_RECENT_AGE_SECONDS } from "@/lib/config";
  * Better Auth applies the same window through `session.freshAge`.
  */
 export function sessionIsRecent(
-  createdAt: Date | string | number,
-  now = Date.now(),
+  createdAt: EpochInput,
+  now = Temporal.Now.instant().epochMilliseconds,
 ): boolean {
-  const created = new Date(createdAt).getTime();
+  const created = epochMillisecondsOf(createdAt);
   if (Number.isNaN(created)) return false;
   return now - created < SESSION_RECENT_AGE_SECONDS * 1000;
 }
@@ -20,13 +21,13 @@ export function sessionIsRecent(
  * again.
  */
 export function isNewAccountSession(
-  userCreatedAt: Date | string | number | null | undefined,
-  sessionCreatedAt: Date | string | number | null | undefined,
+  userCreatedAt: EpochInput | null | undefined,
+  sessionCreatedAt: EpochInput | null | undefined,
   slackMs = 60_000,
 ): boolean {
   if (userCreatedAt == null || sessionCreatedAt == null) return false;
-  const userCreated = new Date(userCreatedAt).getTime();
-  const sessionCreated = new Date(sessionCreatedAt).getTime();
+  const userCreated = epochMillisecondsOf(userCreatedAt);
+  const sessionCreated = epochMillisecondsOf(sessionCreatedAt);
   if (Number.isNaN(userCreated) || Number.isNaN(sessionCreated)) return false;
   return Math.abs(sessionCreated - userCreated) <= slackMs;
 }

@@ -27,7 +27,7 @@ export type RateLimiterOptions = {
 };
 
 const realClock: RateClock = {
-  now: () => Date.now(),
+  now: () => Temporal.Now.instant().epochMilliseconds,
   sleep: (ms) =>
     new Promise((resolve) => {
       setTimeout(resolve, ms);

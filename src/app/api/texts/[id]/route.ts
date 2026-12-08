@@ -1,4 +1,5 @@
 import { allocateUniqueTitle } from "@/lib/db/titles";
+import { legacyDate } from "@/lib/time";
 import {
   PASSAGE_CHANGED,
   readUpdatedAtMs,
@@ -157,7 +158,7 @@ export async function PATCH(
           language: normalized.value.language,
           languageLabel: normalized.value.languageLabel,
           content: normalized.value.content,
-          updatedAt: new Date(),
+          updatedAt: legacyDate(Temporal.Now.instant()),
         })
         .where(
           and(

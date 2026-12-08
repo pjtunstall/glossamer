@@ -1,4 +1,5 @@
 import { EDITION, MAX_CONTEXTS, MAX_LOOKUPS } from "@/lib/config";
+import { legacyDateFromEpochMilliseconds } from "@/lib/time";
 import { contextId } from "@/lib/contextId";
 import { allocateUniqueTitle } from "@/lib/db/titles";
 import {
@@ -122,7 +123,7 @@ export function planGuestBring(
     };
   }
 
-  const now = options?.now ?? Date.now();
+  const now = options?.now ?? Temporal.Now.instant().epochMilliseconds;
   const mintId = options?.mintId ?? (() => crypto.randomUUID());
   const skipped: GuestBringSkip[] = [];
 
@@ -216,8 +217,8 @@ export function planGuestBring(
       language: guest.language,
       languageLabel: guest.languageLabel,
       content: guest.content,
-      createdAt: new Date(guest.createdAtMs),
-      updatedAt: new Date(guest.updatedAtMs),
+      createdAt: legacyDateFromEpochMilliseconds(guest.createdAtMs),
+      updatedAt: legacyDateFromEpochMilliseconds(guest.updatedAtMs),
     };
     totalTextBytes += estimateTextBytes(row);
     textsToInsert.push(row);
@@ -290,7 +291,7 @@ export function planGuestBring(
       lemma,
       chain,
       status: item.status,
-      lookedUpAt: new Date(lookedUpAtMs),
+      lookedUpAt: legacyDateFromEpochMilliseconds(lookedUpAtMs),
     });
   }
 
@@ -345,7 +346,9 @@ export function planGuestBring(
       language,
       lemma,
       sentence,
-      createdAt: new Date(validTimestamp(item.created_at, now)),
+      createdAt: legacyDateFromEpochMilliseconds(
+        validTimestamp(item.created_at, now),
+      ),
     });
   }
 

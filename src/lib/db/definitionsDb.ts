@@ -77,7 +77,7 @@ export async function getCachedDefinition(
     return null;
   }
 
-  await table.update(key, { last_accessed_at: Date.now() });
+  await table.update(key, { last_accessed_at: Temporal.Now.instant().epochMilliseconds });
   return row.entry;
 }
 
@@ -93,7 +93,7 @@ export async function putCachedDefinition(
 ): Promise<void> {
   const table = options?.table ?? getDefinitionsDb().definitions;
   const maxBytes = options?.maxBytes ?? DEFINITIONS_MAX_MB * BYTES_PER_MB;
-  const now = options?.now ?? Date.now();
+  const now = options?.now ?? Temporal.Now.instant().epochMilliseconds;
 
   const headwords = [entry.word];
   if (requestedHeadword && requestedHeadword !== entry.word) {

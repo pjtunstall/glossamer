@@ -1,4 +1,5 @@
 import { allocateUniqueTitle } from "@/lib/db/titles";
+import { legacyDate } from "@/lib/time";
 import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import {
   dbConstraintMessage,
@@ -111,7 +112,7 @@ export async function POST(request: Request): Promise<Response> {
         return { error: normalized.error };
       }
 
-      const now = new Date();
+      const now = legacyDate(Temporal.Now.instant());
       const [inserted] = await tx
         .insert(texts)
         .values({

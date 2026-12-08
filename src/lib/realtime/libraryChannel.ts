@@ -82,5 +82,5 @@ export function readUpdatedAtMs(value: unknown): number | null {
 
 /** True when the stored timestamp is the millisecond the client edited from. */
 export function updatedAtMatches(stored: Date, expectedMs: number): boolean {
-  return stored.getTime() === expectedMs;
+  return stored.toTemporalInstant().epochMilliseconds === expectedMs;
 }

@@ -9,7 +9,9 @@ vi.mock("@/lib/auth", () => ({
     api: {
       getSession: vi.fn(async () => ({
         user: { id: "user-1" },
-        session: { createdAt: new Date() },
+        session: {
+          createdAt: new Date(Temporal.Now.instant().epochMilliseconds),
+        },
       })),
     },
   },
@@ -61,7 +63,11 @@ describe("requireAccountAuth", () => {
   it("refuses a stale session before taking an account token", async () => {
     vi.mocked(auth.api.getSession).mockResolvedValueOnce({
       user: { id: "user-1" },
-      session: { createdAt: new Date(Date.now() - 3_600_000) },
+      session: {
+        createdAt: new Date(
+          Temporal.Now.instant().subtract({ hours: 1 }).epochMilliseconds,
+        ),
+      },
     } as never);
     const result = await requireAccountAuth(
       new Request("http://localhost/api/account/export"),
@@ -80,7 +86,11 @@ describe("requireAccountAuth", () => {
   it("allows an old session when recency is not required", async () => {
     vi.mocked(auth.api.getSession).mockResolvedValueOnce({
       user: { id: "user-1" },
-      session: { createdAt: new Date(Date.now() - 3_600_000) },
+      session: {
+        createdAt: new Date(
+          Temporal.Now.instant().subtract({ hours: 1 }).epochMilliseconds,
+        ),
+      },
     } as never);
     const result = await requireAccountAuth(
       new Request("http://localhost/api/texts"),

@@ -25,6 +25,6 @@ Overhaul terminology to make it clearer. Sometimes terms are overloaded. Sometim
 
 **Priority: medium.**
 
-Once known issues of terminology have been fixed, overhaul the documentation to make it readable.
+Once known issues of terminology have been fixed, overhaul the documentation to make it readable. (The current drafts are largely AI-generated.)
 
-[description.md](description.md), [lessons](lessons.md).
+[description.md](description.md), [glossary](glossary.md).

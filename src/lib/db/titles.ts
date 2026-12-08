@@ -43,7 +43,9 @@ export function allocateUniqueTitle(
     }
   }
 
-  const fallback = truncateTitle(`${base} ${Date.now()}`);
+  const fallback = truncateTitle(
+    `${base} ${Temporal.Now.instant().epochMilliseconds}`,
+  );
   taken.add(fallback);
   return fallback;
 }

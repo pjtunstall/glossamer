@@ -50,7 +50,7 @@ export async function GET(request: Request): Promise<Response> {
 
   return privateJson({
     version: 1,
-    exported_at: new Date().toISOString(),
+    exported_at: Temporal.Now.instant().toString(),
     ...(prefs ? { preferences: prefs } : {}),
     texts: textRows.map(serializeText),
     lookups: lookupRows.map(serializeLookup),

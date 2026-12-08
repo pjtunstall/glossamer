@@ -585,7 +585,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     function maybeRefresh() {
       if (storeRef.current !== targetStore) return;
       if (showFormRef.current) return;
-      const now = Date.now();
+      const now = Temporal.Now.instant().epochMilliseconds;
       if (now - lastFocusRefreshAtRef.current < FOCUS_REFRESH_INTERVAL_MS) {
         return;
       }

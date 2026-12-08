@@ -97,7 +97,7 @@ export async function loadLanguageOptions(
 
 const languageCache = createLanguageCache({
   ttlMs: LANGUAGE_LIST_TTL_MS,
-  now: () => Date.now(),
+  now: () => Temporal.Now.instant().epochMilliseconds,
   load: () => loadLanguageOptions(),
 });
 

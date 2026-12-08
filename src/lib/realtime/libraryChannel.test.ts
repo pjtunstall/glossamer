@@ -48,9 +48,10 @@ describe("library channel", () => {
     expect(readUpdatedAtMs(1_700_000_000_123)).toBe(1_700_000_000_123);
     expect(readUpdatedAtMs(1.5)).toBeNull();
     expect(readUpdatedAtMs(-1)).toBeNull();
-    const stored = new Date(1_700_000_000_123);
-    expect(updatedAtMatches(stored, stored.getTime())).toBe(true);
-    expect(updatedAtMatches(stored, stored.getTime() - 1)).toBe(false);
+    const instant = Temporal.Instant.fromEpochMilliseconds(1_700_000_000_123);
+    const stored = new Date(instant.epochMilliseconds);
+    expect(updatedAtMatches(stored, instant.epochMilliseconds)).toBe(true);
+    expect(updatedAtMatches(stored, instant.epochMilliseconds - 1)).toBe(false);
   });
 });
 

@@ -22,7 +22,7 @@ export function createKeyedLimiter(options: {
   perMinute: number;
   now?: () => number;
 }) {
-  const now = options.now ?? (() => Date.now());
+  const now = options.now ?? (() => Temporal.Now.instant().epochMilliseconds);
   const buckets = new Map<string, Bucket>();
 
   function allow(key: string): boolean {

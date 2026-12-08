@@ -344,7 +344,7 @@ export function useAccount(deps: AccountDeps) {
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement("a");
         anchor.href = url;
-        anchor.download = `glossamer-export-${new Date().toISOString().slice(0, 10)}.json`;
+        anchor.download = `glossamer-export-${Temporal.Now.plainDateISO("UTC").toString()}.json`;
         anchor.click();
         URL.revokeObjectURL(url);
         deps.setStorageNote(null);
