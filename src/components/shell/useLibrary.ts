@@ -58,6 +58,11 @@ export type RemoteLibrarySink = {
   onHistory: (page: LookupPage) => void;
   /** Newest page only. Leave the list in place when that page is unchanged. */
   onFocusHistory: (page: LookupPage) => void;
+  /**
+   * Generation for this language's history list. A delete bumps it so a page
+   * fetched earlier is not applied.
+   */
+  historyGeneration: (language: string) => number;
 };
 
 type UseLibraryOptions = {
@@ -549,6 +554,25 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     applyPreferencesToUi(res.value);
   }
 
+  function historyGeneration(language: string): number {
+    return remoteLibrary.current?.historyGeneration(language) ?? 0;
+  }
+
+  async function fetchOpenHistory(
+    targetStore: LibraryStore,
+    language: string,
+  ): Promise<LookupPage | null> {
+    const generation = historyGeneration(language);
+    const historyRes = await targetStore.listLookups(language);
+    if (storeRef.current !== targetStore) return null;
+    if (historyGeneration(language) !== generation) return null;
+    if (!historyRes.ok) {
+      noteUnauthorized(historyRes.error.code);
+      return null;
+    }
+    return historyRes.value;
+  }
+
   async function reloadOpenHistory(
     targetStore: LibraryStore,
     rows: TextItem[],
@@ -560,14 +584,11 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
       sink?.onTextMissing();
       return;
     }
-    const historyRes = await targetStore.listLookups(open.language);
-    if (storeRef.current !== targetStore) return;
-    if (!historyRes.ok) {
-      noteUnauthorized(historyRes.error.code);
-      return;
-    }
-    if (apply === "focus") sink?.onFocusHistory(historyRes.value);
-    else sink?.onHistory(historyRes.value);
+    const page = await fetchOpenHistory(targetStore, open.language);
+    if (!page || storeRef.current !== targetStore) return;
+    const latest = remoteLibrary.current;
+    if (apply === "focus") latest?.onFocusHistory(page);
+    else latest?.onHistory(page);
   }
 
   async function catchUp(targetStore: LibraryStore) {
@@ -598,13 +619,9 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
       } else if (plan.lookups) {
         const language = openLanguageRef.current;
         if (!language) return;
-        const historyRes = await targetStore.listLookups(language);
-        if (storeRef.current !== targetStore) return;
-        if (!historyRes.ok) {
-          noteUnauthorized(historyRes.error.code);
-          return;
-        }
-        remoteLibrary.current?.onHistory(historyRes.value);
+        const page = await fetchOpenHistory(targetStore, language);
+        if (!page || storeRef.current !== targetStore) return;
+        remoteLibrary.current?.onHistory(page);
       }
       if (storeRef.current !== targetStore || !plan.preferences) return;
       await reloadPreferences(targetStore);
@@ -614,11 +631,13 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const catchUpRef = useRef(catchUp);
   const refreshOnFocusRef = useRef(refreshOnFocus);
   const reloadTextsRef = useRef(reloadTextsFromStore);
+  const fetchOpenHistoryRef = useRef(fetchOpenHistory);
   const refetchSessionRef = useRef(refetchSession);
   useLayoutEffect(() => {
     catchUpRef.current = catchUp;
     refreshOnFocusRef.current = refreshOnFocus;
     reloadTextsRef.current = reloadTextsFromStore;
+    fetchOpenHistoryRef.current = fetchOpenHistory;
     refetchSessionRef.current = refetchSession;
   });
 
@@ -705,9 +724,9 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
           sink?.onTextMissing();
           return;
         }
-        const historyRes = await targetStore.listLookups(open.language);
-        if (storeRef.current !== targetStore || !historyRes.ok) return;
-        sink?.onHistory(historyRes.value);
+        const page = await fetchOpenHistoryRef.current(targetStore, open.language);
+        if (!page || storeRef.current !== targetStore) return;
+        remoteLibrary.current?.onHistory(page);
       })();
     };
     return () => channel.close();

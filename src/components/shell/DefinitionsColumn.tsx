@@ -80,6 +80,7 @@ export function DefinitionsColumn({
             languageLabel={activeText?.languageLabel ?? ""}
             lookup={lookup.lookup}
             loading={lookup.lookupLoading}
+            loadingLemma={lookup.loadingLemma}
             history={lookup.history}
             tryAlternativeSeed={lookup.tryAlternativeSeed}
             showWordSearch={chrome.showWordSearch}

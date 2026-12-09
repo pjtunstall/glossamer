@@ -57,6 +57,18 @@ export function useLookup({
   /** Kept while the history list is open so ← Previous can restore it. */
   const [stashedLookup, setStashedLookup] = useState<LookupResult | null>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
+  /** Set while a definition link is opening, so the wait names that word. */
+  const [loadingLemma, setLoadingLemma] = useState<string | null>(null);
+
+  function startLookup(lemma: string | null = null) {
+    setLoadingLemma(lemma);
+    setLookupLoading(true);
+  }
+
+  function stopLookup() {
+    setLoadingLemma(null);
+    setLookupLoading(false);
+  }
   const [lastClicked, setLastClicked] = useState<string | null>(null);
   const [lastSentence, setLastSentence] = useState("");
   const [tryAlternativeSeed, setTryAlternativeSeed] = useState<string | null>(
@@ -71,13 +83,18 @@ export function useLookup({
   const historyNextRef = useRef<LookupPage["next"]>(null);
   const historyLoadingRef = useRef(false);
   const historyLanguageRef = useRef<string | null>(activeText?.language ?? null);
+  // Per language. A delete bumps that language so a page fetched earlier
+  // cannot paint the row again after the list has dropped it.
+  const historyGenerationRef = useRef(new Map<string, number>());
+  const pendingHistoryDeletesRef = useRef(new Set<string>());
+  const historyDeleteAttemptRef = useRef(new Map<string, number>());
   const lookupRef = useRef(lookup);
   const [seenActiveId, setSeenActiveId] = useState(activeId);
   if (activeId !== seenActiveId) {
     setSeenActiveId(activeId);
     // Cleared before paint. The request id moves in the layout effect below:
     // react-hooks/refs rejects writing the ref during this render.
-    setLookupLoading(false);
+    stopLookup();
     setLookup(null);
     setStashedLookup(null);
     setLastClicked(null);
@@ -103,11 +120,21 @@ export function useLookup({
     historyLanguageRef.current = activeText?.language ?? null;
   }, [activeText?.language]);
 
+  function historyGeneration(language: string): number {
+    return historyGenerationRef.current.get(language) ?? 0;
+  }
+
+  function withoutPendingHistoryDeletes(lookups: LookupItem[]): LookupItem[] {
+    const pending = pendingHistoryDeletesRef.current;
+    if (pending.size === 0) return lookups;
+    return lookups.filter((item) => !pending.has(item.id));
+  }
+
   function replaceHistory(page: LookupPage) {
     historyEpochRef.current += 1;
     historyLoadingRef.current = false;
     setHistoryEpoch(historyEpochRef.current);
-    setHistory(page.lookups);
+    setHistory(withoutPendingHistoryDeletes(page.lookups));
     setHistoryNext(page.next);
     setHistoryLoadingMore(false);
   }
@@ -134,8 +161,12 @@ export function useLookup({
 
   /** Focus refresh. An unchanged newest page keeps the scroll position and older pages. */
   function onFocusHistory(page: LookupPage) {
-    if (!newestHistoryMatches(historyRowsRef.current, page)) {
-      replaceHistory(page);
+    const visible = {
+      lookups: withoutPendingHistoryDeletes(page.lookups),
+      next: page.next,
+    };
+    if (!newestHistoryMatches(historyRowsRef.current, visible)) {
+      replaceHistory(visible);
     }
     reloadOpenContexts();
   }
@@ -207,7 +238,7 @@ export function useLookup({
   ): Promise<void> {
     if (input.result.status !== "found") {
       if (!lookupIsCurrent(request)) return;
-      setLookupLoading(false);
+      stopLookup();
       setLookup(
         input.displaySurface
           ? { ...input.result, surface: input.displaySurface }
@@ -228,7 +259,7 @@ export function useLookup({
       });
     }
     if (!lookupIsCurrent(request)) return;
-    setLookupLoading(false);
+    stopLookup();
     setLookup({
       ...input.result,
       contexts,
@@ -251,7 +282,7 @@ export function useLookup({
     setLastClicked(word);
     setLastSentence(sentence);
     setTryAlternativeSeed(null);
-    setLookupLoading(true);
+    startLookup();
     const request = beginLookup(activeText.id);
     const result = await runLookup(word, activeText.language);
     await settleLookup(request, {
@@ -264,14 +295,14 @@ export function useLookup({
 
   async function handleOpenLemma(word: string) {
     if (!activeText || !lookup) return;
-    setLookupLoading(true);
+    startLookup(word);
     const request = beginLookup(activeText.id);
     const surface = lookup.surface;
     const sentence = lastSentence;
     const result = await openLemmaLink(lookup, word, activeText.language);
     if (result.linkError) {
       if (!lookupIsCurrent(request)) return;
-      setLookupLoading(false);
+      stopLookup();
       setLookup(result);
       return;
     }
@@ -286,7 +317,7 @@ export function useLookup({
   async function handleRetry() {
     if (!lastClicked || !activeText || !currentPage) return;
     setTryAlternativeSeed(null);
-    setLookupLoading(true);
+    startLookup();
     const request = beginLookup(activeText.id);
     const result = await runLookup(lastClicked, activeText.language, {
       bypassSession: true,
@@ -306,7 +337,7 @@ export function useLookup({
     setShowWordSearch(false);
     setLastClicked(trimmed);
     setTryAlternativeSeed(trimmed);
-    setLookupLoading(true);
+    startLookup();
     const request = beginLookup(activeText.id);
     const result = await runLookup(trimmed, activeText.language, {
       bypassSession: true,
@@ -328,7 +359,7 @@ export function useLookup({
     setLastClicked(trimmed);
     setLastSentence("");
     setTryAlternativeSeed(trimmed);
-    setLookupLoading(true);
+    startLookup();
     const request = beginLookup(activeText.id);
     const result = await runLookup(trimmed, activeText.language, {
       bypassSession: true,
@@ -347,7 +378,7 @@ export function useLookup({
     setLastClicked(row.surface);
     setLastSentence(row.sentence);
     setTryAlternativeSeed(null);
-    setLookupLoading(true);
+    startLookup();
     const request = beginLookup(activeText.id);
 
     if (row.status === "not_found") {
@@ -380,7 +411,7 @@ export function useLookup({
         }
       }
       setLookup({ ...result, contexts });
-      setLookupLoading(false);
+      stopLookup();
       return;
     }
 
@@ -389,25 +420,62 @@ export function useLookup({
     });
     if (!lookupIsCurrent(request)) return;
     setLookup(result);
-    setLookupLoading(false);
+    stopLookup();
+  }
+
+  function restoreHistoryRow(row: LookupItem) {
+    setHistory((current) => {
+      if (current.some((item) => item.id === row.id)) return current;
+      return [...current, row].sort((a, b) => {
+        if (a.looked_up_at !== b.looked_up_at) return b.looked_up_at - a.looked_up_at;
+        if (a.id === b.id) return 0;
+        return a.id < b.id ? 1 : -1;
+      });
+    });
   }
 
   async function handleDeleteHistory(row: LookupItem) {
     const targetStore = storeRef.current;
+    const attempt = (historyDeleteAttemptRef.current.get(row.id) ?? 0) + 1;
+    historyDeleteAttemptRef.current.set(row.id, attempt);
+    pendingHistoryDeletesRef.current.add(row.id);
+    historyGenerationRef.current.set(
+      row.language,
+      historyGeneration(row.language) + 1,
+    );
+    // Drop the row before deleteLookup returns. A slow account write used to
+    // leave it in the list until a later reload.
+    setHistory((current) => current.filter((item) => item.id !== row.id));
+
+    function attemptIsCurrent(): boolean {
+      return (
+        historyDeleteAttemptRef.current.get(row.id) === attempt &&
+        storeRef.current === targetStore
+      );
+    }
+
     try {
       const res = await targetStore.deleteLookup(row.id);
-      if (storeRef.current !== targetStore) return;
+      if (!attemptIsCurrent()) return;
+      historyDeleteAttemptRef.current.delete(row.id);
+      pendingHistoryDeletesRef.current.delete(row.id);
       if (!res.ok) {
+        restoreHistoryRow(row);
         setStorageNote(res.error.message);
         return;
       }
+      historyGenerationRef.current.set(
+        row.language,
+        historyGeneration(row.language) + 1,
+      );
       announceLibraryChange(targetStore.userId);
     } catch {
-      if (storeRef.current !== targetStore) return;
+      if (!attemptIsCurrent()) return;
+      historyDeleteAttemptRef.current.delete(row.id);
+      pendingHistoryDeletesRef.current.delete(row.id);
+      restoreHistoryRow(row);
       setStorageNote("Could not remove that history item.");
-      return;
     }
-    setHistory((current) => current.filter((item) => item.id !== row.id));
   }
 
   function backToHistory() {
@@ -437,6 +505,7 @@ export function useLookup({
     const language = historyLanguageRef.current;
     if (!cursor || !language || historyLoadingRef.current) return;
     const epoch = historyEpochRef.current;
+    const generation = historyGeneration(language);
     const targetStore = storeRef.current;
     historyLoadingRef.current = true;
     setHistoryLoadingMore(true);
@@ -444,6 +513,7 @@ export function useLookup({
       const res = await targetStore.listLookups(language, cursor);
       if (
         historyEpochRef.current !== epoch ||
+        historyGeneration(language) !== generation ||
         storeRef.current !== targetStore ||
         historyLanguageRef.current !== language
       ) {
@@ -455,7 +525,9 @@ export function useLookup({
       }
       setHistory((current) => {
         const seen = new Set(current.map((item) => item.id));
-        const extra = res.value.lookups.filter((item) => !seen.has(item.id));
+        const extra = withoutPendingHistoryDeletes(res.value.lookups).filter(
+          (item) => !seen.has(item.id),
+        );
         return extra.length > 0 ? [...current, ...extra] : current;
       });
       setHistoryNext(res.value.next);
@@ -479,6 +551,12 @@ export function useLookup({
   }
 
   useEffect(() => {
+    pendingHistoryDeletesRef.current.clear();
+    historyDeleteAttemptRef.current.clear();
+    historyGenerationRef.current.clear();
+  }, [store]);
+
+  useEffect(() => {
     if (!activeText) return;
     let cancelled = false;
     const targetStore = store;
@@ -488,11 +566,13 @@ export function useLookup({
       const epoch = historyEpochRef.current + 1;
       historyEpochRef.current = epoch;
       historyLoadingRef.current = false;
+      const generation = historyGeneration(language);
       try {
         const res = await targetStore.listLookups(language);
         if (
           cancelled ||
           epoch !== historyEpochRef.current ||
+          historyGeneration(language) !== generation ||
           storeRef.current !== targetStore
         ) {
           return;
@@ -500,7 +580,7 @@ export function useLookup({
         if (res.ok) {
           historyLoadingRef.current = false;
           setHistoryEpoch(epoch);
-          setHistory(res.value.lookups);
+          setHistory(withoutPendingHistoryDeletes(res.value.lookups));
           setHistoryNext(res.value.next);
           setHistoryLoadingMore(false);
         } else {
@@ -542,6 +622,7 @@ export function useLookup({
     lookup,
     stashedLookup,
     lookupLoading,
+    loadingLemma,
     lastClicked,
     tryAlternativeSeed,
     history,
@@ -562,6 +643,7 @@ export function useLookup({
     onTextMissing,
     onHistory,
     onFocusHistory,
+    historyGeneration,
     clearTryAlternativeSeed,
   };
 }

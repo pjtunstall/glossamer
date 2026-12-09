@@ -186,4 +186,4 @@ export const REALTIME_PING_TIMEOUT_MS = 75_000;
 export const REALTIME_QUIET_JITTER_MS = 10_000;
 
 /** Bump when the trimmed definition shape changes (forces refetch). */
-export const DEFINITION_SCHEMA_VERSION = 1;
+export const DEFINITION_SCHEMA_VERSION = 3;

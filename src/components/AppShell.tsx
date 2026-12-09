@@ -43,8 +43,14 @@ export function AppShell({ oauth }: AppShellProps) {
       onTextMissing: lookup.onTextMissing,
       onHistory: lookup.onHistory,
       onFocusHistory: lookup.onFocusHistory,
+      historyGeneration: lookup.historyGeneration,
     };
-  }, [lookup.onTextMissing, lookup.onHistory, lookup.onFocusHistory]);
+  }, [
+    lookup.onTextMissing,
+    lookup.onHistory,
+    lookup.onFocusHistory,
+    lookup.historyGeneration,
+  ]);
 
   const account = useAccount({
     storeRef: library.storeRef,

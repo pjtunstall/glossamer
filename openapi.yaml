@@ -47,6 +47,16 @@ paths:
         for 24 hours (`stale-while-revalidate=604800`).
 
 
+        For Any (`lang` omitted or `?`), the word route does not name each
+        entry's language. The handler then requests
+        `/v1/en/word/{word}/definitions` and copies `lang_code`, the English
+        language label, and `pos` onto each entry. That second call takes
+        another Wiktapi token. If it fails, or the two lists do not line up,
+        the response still returns the word entries and uses
+        `Cache-Control: no-store`. The browser sends `v` set to
+        `DEFINITION_SCHEMA_VERSION` so a shape change misses an older CDN copy.
+
+
         Rate-limited per isolate by client IP (`DEFINE_INBOUND_BURST = 30`,
         `DEFINE_INBOUND_PER_MINUTE = 60`, alongside the Vercel Firewall rule)
         and globally by a shared Redis token bucket protecting upstream Wiktapi

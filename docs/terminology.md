@@ -76,7 +76,7 @@ Targets are gathered across every entry on the response. A page that has one for
 | The definition text inside a sense | gloss (`raw_glosses`, otherwise `glosses`) | Wiktapi: a gloss |
 | One inflection line, including the canonical form | form | Wiktapi: a form. The forms route describes these as inflected forms. |
 | The language of the passage. History and context are filed under it. | language | Wiktapi query parameter `lang`. Any omits the parameter, so the response keeps every language. |
-| The language of one entry | `lang`, `lang_code` | The same field names. Under Any this language and the passage language can differ. The stored title does not record which entry language was shown. |
+| The language of one entry | `lang`, `lang_code` | The same field names. Under Any this language and the passage language can differ. The panel shows `lang` above the headword in that case. The stored title does not record which entry language was shown. |
 | Which Wiktionary the data comes from | edition (`en`) | Wiktapi path parameter `edition` |
 | The sentence stored once for a passage language, a settled title, and that sentence | context sentence | None. The sentence is not sent to Wiktapi. The title in the key is the settled `lemma`, so every entry on that Wiktionary page shares the context. |
 | The case fold that decides two targets are the same word | fold for the passage language | Wiktapi’s search route uses Unicode case folding. This fold is the lower case of the passage language, and in Turkish `I` and `ı` fold together. |

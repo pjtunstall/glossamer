@@ -67,4 +67,89 @@ describe("fetchTrimmedWord", () => {
     });
     expect(calls).toBe(1);
   });
+
+  it("asks /definitions for Any and copies each entry language", async () => {
+    process.env.WIKTAPI_BASE_URL = "https://wiktapi.test";
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.endsWith("/definitions")) {
+        return new Response(
+          JSON.stringify({
+            word: "casa",
+            edition: "en",
+            definitions: [
+              {
+                lang_code: "es",
+                pos: "noun",
+                senses: [{ glosses: ["house"] }],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          word: "casa",
+          edition: "en",
+          entries: [{ senses: [{ glosses: ["house"] }], sounds: [], forms: [] }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const result = await fetchTrimmedWord("casa", null, fetchImpl);
+    expect(urls).toEqual([
+      "https://wiktapi.test/v1/en/word/casa",
+      "https://wiktapi.test/v1/en/word/casa/definitions",
+    ]);
+    expect(result.entries[0]).toMatchObject({
+      lang: "Spanish",
+      lang_code: "es",
+      pos: "noun",
+    });
+  });
+
+  it("does not ask /definitions for a chosen language", async () => {
+    process.env.WIKTAPI_BASE_URL = "https://wiktapi.test";
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      urls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          word: "casa",
+          edition: "en",
+          entries: [{ senses: [{ glosses: ["house"] }], sounds: [], forms: [] }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const result = await fetchTrimmedWord("casa", "es", fetchImpl);
+    expect(urls).toEqual(["https://wiktapi.test/v1/en/word/casa?lang=es"]);
+    expect(result.entries[0]?.lang).toBeUndefined();
+  });
+
+  it("returns the word entries when /definitions fails", async () => {
+    process.env.WIKTAPI_BASE_URL = "https://wiktapi.test";
+    const fetchImpl: typeof fetch = async (input) => {
+      if (String(input).endsWith("/definitions")) {
+        return new Response("no", { status: 502 });
+      }
+      return new Response(
+        JSON.stringify({
+          word: "casa",
+          edition: "en",
+          entries: [{ senses: [{ glosses: ["house"] }], sounds: [], forms: [] }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const result = await fetchTrimmedWord("casa", null, fetchImpl);
+    expect(result.entries[0]?.senses[0]?.glosses).toEqual(["house"]);
+    expect(result.entries[0]?.lang_code).toBeUndefined();
+  });
 });

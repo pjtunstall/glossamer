@@ -30,6 +30,7 @@ export const LANGUAGE_LABEL_OVERRIDES: Record<string, string> = {
   txb: "Tocharian B",
   bdr: "West Coast Bajau",
   osx: "Old Saxon",
+  okz: "Old Khmer",
   khb: "Lü",
   hbo: "Biblical Hebrew",
   "ru-old": "Russian (pre-reform)",

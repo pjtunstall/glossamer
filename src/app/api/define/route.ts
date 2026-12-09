@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isAnyLanguage } from "@/lib/languages/types";
 import { allowDefineRequest, requestClientKey } from "@/lib/server/inboundLimit";
 import { defineQueryError } from "@/lib/wiktapi/defineQuery";
+import { entriesHaveLanguage } from "@/lib/wiktapi/entryLanguage";
 import { fetchTrimmedWord } from "@/lib/wiktapi/fetchWord";
 import { WiktapiError } from "@/lib/wiktapi/shared";
 
@@ -36,8 +37,11 @@ export async function GET(request: Request) {
   try {
     const data = await fetchTrimmedWord(word, lang);
     const status = data.entries.length === 0 ? 404 : 200;
+    // An Any hit with no language name must not sit in the CDN until the next bump.
     const cache =
-      status === 404 ? "no-store" : CACHE_CONTROL;
+      status === 404 || (lang === null && !entriesHaveLanguage(data.entries))
+        ? "no-store"
+        : CACHE_CONTROL;
 
     return NextResponse.json(data, {
       status,

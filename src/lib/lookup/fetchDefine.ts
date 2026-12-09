@@ -1,10 +1,12 @@
-import { LOOKUP_FETCH_TIMEOUT_MS } from "@/lib/config";
+import { DEFINITION_SCHEMA_VERSION, LOOKUP_FETCH_TIMEOUT_MS } from "@/lib/config";
 import {
   getCachedDefinition,
   putCachedDefinition,
 } from "@/lib/db/definitionsDb";
+import { isAnyLanguage } from "@/lib/languages/types";
 import { readSessionCache, storeDefineInSession } from "@/lib/lookup/chain";
 import { fetchWithDeadline, isTimeoutError } from "@/lib/net/fetchWithDeadline";
+import { entriesHaveLanguage } from "@/lib/wiktapi/entryLanguage";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 
 export class DefineError extends Error {
@@ -58,6 +60,7 @@ export async function fetchDefine(
   const url = new URL("/api/define", window.location.origin);
   url.searchParams.set("word", word);
   url.searchParams.set("lang", lang);
+  url.searchParams.set("v", String(DEFINITION_SCHEMA_VERSION));
 
   let response: Response;
   try {
@@ -89,9 +92,13 @@ export async function fetchDefine(
   }
 
   const data = (await response.json()) as TrimmedWordResponse;
-  if (storeDefineInSession(data.entries.length)) sessionCache.set(key, data);
+  // Any without a language name is shown once and fetched again next time.
+  const labeled = !isAnyLanguage(lang) || entriesHaveLanguage(data.entries);
+  if (labeled && storeDefineInSession(data.entries.length)) {
+    sessionCache.set(key, data);
+  }
 
-  if (data.entries.length > 0) {
+  if (labeled && data.entries.length > 0) {
     try {
       await putCachedDefinition(lang, data, word);
     } catch {

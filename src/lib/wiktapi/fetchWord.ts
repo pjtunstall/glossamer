@@ -1,5 +1,9 @@
 import { EDITION, LOOKUP_FETCH_TIMEOUT_MS, WIKTAPI_MAX_BODY_BYTES } from "@/lib/config";
 import { fetchWithDeadline, isTimeoutError } from "@/lib/net/fetchWithDeadline";
+import {
+  stampEntryLanguages,
+  wordEntriesNeedLanguage,
+} from "./entryLanguage";
 import { acquireWiktapiSlot } from "./rateLimit";
 import { readCappedJson } from "./readBody";
 import {
@@ -12,15 +16,58 @@ import type { TrimmedWordResponse } from "./types";
 
 export { WiktapiError };
 
+const JSON_HEADERS = {
+  Accept: "application/json",
+  "User-Agent": WIKTAPI_USER_AGENT,
+} as const;
+
+/**
+ * The word route omits `lang_code`. `/definitions` lists it in the same order.
+ * A failure here leaves the word entries unlabeled. The caller does not cache that.
+ */
+async function fetchDefinitionList(
+  word: string,
+  timeoutMs: number,
+  fetchImpl: typeof fetch,
+): Promise<unknown | null> {
+  if (timeoutMs <= 0) return null;
+
+  try {
+    await acquireWiktapiSlot();
+    const url = new URL(
+      `${wiktapiBaseUrl()}/v1/${EDITION}/word/${encodeURIComponent(word)}/definitions`,
+    );
+    const upstream = await fetchWithDeadline(
+      url,
+      {
+        redirect: "error",
+        headers: JSON_HEADERS,
+        cache: "no-store",
+      },
+      timeoutMs,
+      fetchImpl,
+    );
+    if (!upstream.ok) {
+      await upstream.body?.cancel();
+      return null;
+    }
+    return await readCappedJson(upstream, WIKTAPI_MAX_BODY_BYTES);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Fetch a trimmed word entry. Pass `lang: null` to omit the Wiktapi
  * language filter (entries for every language that has this spelling).
+ * Any then also requests `/definitions` and copies each entry's language.
  */
 export async function fetchTrimmedWord(
   word: string,
   lang: string | null,
   fetchImpl: typeof fetch = fetch,
 ): Promise<TrimmedWordResponse> {
+  const startedAt = Date.now();
   await acquireWiktapiSlot();
 
   const url = new URL(
@@ -34,10 +81,7 @@ export async function fetchTrimmedWord(
       url,
       {
         redirect: "error",
-        headers: {
-          Accept: "application/json",
-          "User-Agent": WIKTAPI_USER_AGENT,
-        },
+        headers: JSON_HEADERS,
         cache: "no-store",
       },
       LOOKUP_FETCH_TIMEOUT_MS,
@@ -72,6 +116,11 @@ export async function fetchTrimmedWord(
   }
 
   const raw = await readCappedJson(upstream, WIKTAPI_MAX_BODY_BYTES);
+  if (lang === null && wordEntriesNeedLanguage(raw)) {
+    const left = LOOKUP_FETCH_TIMEOUT_MS - (Date.now() - startedAt);
+    const definitions = await fetchDefinitionList(word, left, fetchImpl);
+    if (definitions) stampEntryLanguages(raw, definitions);
+  }
   const trimmed = trimWordResponse(raw, lang);
   if (!trimmed) {
     throw new WiktapiError("Unexpected Wiktapi response shape", 502);

@@ -5,19 +5,28 @@ import { isAnyLanguage } from "@/lib/languages/types";
 import { isFormOfSense } from "@/lib/lookup/lemmas";
 import type { LookupResult } from "@/lib/lookup/runLookup";
 import type { LookupItem } from "@/lib/store/types";
-import { foldForLanguage, stripDiacritics } from "@/lib/text/words";
+import { foldForLanguage } from "@/lib/text/words";
 import type {
   TrimmedEntry,
   TrimmedSense,
   TrimmedWordResponse,
 } from "@/lib/wiktapi/types";
-import { FormEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  FormEvent,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 type DefinitionPanelProps = {
   languageCode: string;
   languageLabel: string;
   lookup: LookupResult | null;
   loading: boolean;
+  /** Word named in “Looking up …”, when a definition link is opening. */
+  loadingLemma?: string | null;
   history: LookupItem[];
   /** Prefill for the not-found alternative form (last attempt, if any). */
   tryAlternativeSeed?: string | null;
@@ -111,21 +120,6 @@ function senseLemmaWords(sense: TrimmedSense): string[] {
   );
 }
 
-function sameWord(a: string, b: string, language: string): boolean {
-  return (
-    foldForLanguage(stripDiacritics(a), language) ===
-    foldForLanguage(stripDiacritics(b), language)
-  );
-}
-
-function sensePointsTo(
-  sense: TrimmedSense,
-  lemma: string,
-  language: string,
-): boolean {
-  return senseLemmaWords(sense).some((word) => sameWord(word, lemma, language));
-}
-
 function isRelationalSense(sense: TrimmedSense): boolean {
   return (
     isFormOfSense(sense.tags) ||
@@ -134,61 +128,14 @@ function isRelationalSense(sense: TrimmedSense): boolean {
   );
 }
 
-/**
- * Senses that only exist to point at `nextLemma` belong visually with that
- * lemma (below the divider), not under the surface headword.
- */
-function partitionForNextLemma(
-  response: TrimmedWordResponse,
-  nextLemma: string | null,
-  language: string,
-): {
-  retained: TrimmedWordResponse;
-  bridgeSenses: TrimmedSense[];
-} {
-  if (!nextLemma) {
-    return { retained: response, bridgeSenses: [] };
-  }
-
-  const bridgeSenses: TrimmedSense[] = [];
-  const entries: TrimmedEntry[] = [];
-
-  for (const entry of response.entries) {
-    const keptSenses: TrimmedSense[] = [];
-    for (const sense of entry.senses) {
-      if (isRelationalSense(sense) && sensePointsTo(sense, nextLemma, language)) {
-        bridgeSenses.push(sense);
-      } else {
-        keptSenses.push(sense);
-      }
-    }
-    if (
-      keptSenses.length > 0 ||
-      entry.forms.length > 0 ||
-      entry.pos ||
-      entry.sounds.length > 0
-    ) {
-      entries.push({ ...entry, senses: keptSenses });
-    }
-  }
-
-  return {
-    retained: { ...response, entries },
-    bridgeSenses,
-  };
-}
-
 function SenseList({
   senses,
   pendingLemmas,
-  hideLemmaLinkTo,
   language,
   onOpenLemma,
 }: {
   senses: TrimmedSense[];
   pendingLemmas: string[];
-  /** When set, omit → links that merely repeat this headword. */
-  hideLemmaLinkTo?: string;
   language: string;
   onOpenLemma: (word: string) => void;
 }) {
@@ -201,9 +148,7 @@ function SenseList({
   return (
     <ol className="def-senses">
       {senses.map((sense, index) => {
-        const lemmas = senseLemmaWords(sense).filter(
-          (word) => !hideLemmaLinkTo || !sameWord(word, hideLemmaLinkTo, language),
-        );
+        const lemmas = senseLemmaWords(sense);
         const tags = displaySenseTags(sense.tags);
         // Form-of/alt-of glosses already spell out the grammar
         // ("genitive plural of …"); don't repeat it as tags.
@@ -269,21 +214,17 @@ function SenseList({
 function EntryBody({
   entry,
   pendingLemmas,
-  hideLemmaLinkTo,
   language,
   onOpenLemma,
 }: {
   entry: TrimmedEntry;
   pendingLemmas: string[];
-  hideLemmaLinkTo?: string;
   language: string;
   onOpenLemma: (word: string) => void;
 }) {
   const forms = entry.forms;
   const genders = entryGenders(entry);
-  const meta = [entry.lang, entry.pos, ...genders]
-    .filter(Boolean)
-    .join(" · ");
+  const meta = [entry.pos, ...genders].filter(Boolean).join(" · ");
 
   return (
     <div className="def-entry__body">
@@ -292,7 +233,6 @@ function EntryBody({
       <SenseList
         senses={entry.senses}
         pendingLemmas={pendingLemmas}
-        hideLemmaLinkTo={hideLemmaLinkTo}
         language={language}
         onOpenLemma={onOpenLemma}
       />
@@ -321,76 +261,64 @@ function EntryBody({
 
 function EntryBlock({
   response,
-  bridgeSenses,
   pendingLemmas,
   language,
   onOpenLemma,
+  chainEnd = false,
 }: {
   response: TrimmedWordResponse;
-  /** Form-of/alt-of senses from the previous word that point here. */
-  bridgeSenses: TrimmedSense[];
   pendingLemmas: string[];
   language: string;
   onOpenLemma: (word: string) => void;
+  /** Last page of a multi-page chain. The column scrolls this page to the top. */
+  chainEnd?: boolean;
 }) {
   const visibleEntries = response.entries.filter(entryHasDisplayContent);
 
-  if (visibleEntries.length === 0 && bridgeSenses.length === 0) {
+  if (visibleEntries.length === 0) {
     return null;
   }
 
   return (
-    <article className="def-entry" lang="en">
-      {bridgeSenses.length > 0 ? (
-        <div className="def-entry__bridge">
-          <SenseList
-            senses={bridgeSenses}
-            pendingLemmas={[]}
-            hideLemmaLinkTo={response.word}
-            language={language}
-            onOpenLemma={onOpenLemma}
-          />
-        </div>
-      ) : null}
-
-      {visibleEntries.length === 0 ? (
-        <header className="def-entry__header">
-          <h3 className="def-entry__word">{response.word}</h3>
-        </header>
-      ) : (
-        visibleEntries.map((entry, entryIndex) => {
-          const displayWord = entryDisplayWord(entry, response.word);
-          const uniqueIpa = [
-            ...new Set(
-              entry.sounds
-                .map((sound) => sound.ipa)
-                .filter((value): value is string => Boolean(value)),
-            ),
-          ];
-          return (
-            <div
-              key={`${displayWord}-${entryIndex}`}
-              className="def-entry__section"
-            >
-              <header className="def-entry__header">
-                <h3 className="def-entry__word">{displayWord}</h3>
-                {uniqueIpa.length > 0 ? (
-                  <p className="def-entry__ipa">{uniqueIpa.join(" · ")}</p>
+    <article
+      className="def-entry"
+      lang="en"
+      {...(chainEnd ? { "data-chain-end": "" } : {})}
+    >
+      {visibleEntries.map((entry, entryIndex) => {
+        const displayWord = entryDisplayWord(entry, response.word);
+        const uniqueIpa = [
+          ...new Set(
+            entry.sounds
+              .map((sound) => sound.ipa)
+              .filter((value): value is string => Boolean(value)),
+          ),
+        ];
+        return (
+          <div
+            key={`${displayWord}-${entryIndex}`}
+            className="def-entry__section"
+          >
+            <header className="def-entry__header">
+              <h3 className="def-entry__word">
+                {isAnyLanguage(language) && entry.lang ? (
+                  <span className="def-entry__lang">{entry.lang}</span>
                 ) : null}
-              </header>
-              <EntryBody
-                entry={entry}
-                pendingLemmas={pendingLemmas}
-                hideLemmaLinkTo={
-                  bridgeSenses.length > 0 ? response.word : undefined
-                }
-                language={language}
-                onOpenLemma={onOpenLemma}
-              />
-            </div>
-          );
-        })
-      )}
+                {displayWord}
+              </h3>
+              {uniqueIpa.length > 0 ? (
+                <p className="def-entry__ipa">{uniqueIpa.join(" · ")}</p>
+              ) : null}
+            </header>
+            <EntryBody
+              entry={entry}
+              pendingLemmas={pendingLemmas}
+              language={language}
+              onOpenLemma={onOpenLemma}
+            />
+          </div>
+        );
+      })}
     </article>
   );
 }
@@ -610,6 +538,7 @@ export function DefinitionPanel({
   languageLabel,
   lookup,
   loading,
+  loadingLemma = null,
   history,
   tryAlternativeSeed,
   showWordSearch = false,
@@ -627,11 +556,51 @@ export function DefinitionPanel({
   onBackToPrevious,
   onCloseWordSearch,
 }: DefinitionPanelProps) {
+  const stackRef = useRef<HTMLDivElement>(null);
+  const chainKey =
+    lookup?.status === "found"
+      ? lookup.opened.map((page) => page.word).join("\0")
+      : "";
+
+  // The last page is appended after every earlier page. On a long Any
+  // lookup that page would otherwise sit below the fold, and the column
+  // would still open on the same senses as before the click.
+  useLayoutEffect(() => {
+    const stack = stackRef.current;
+    if (!stack) return;
+    const root = stack.closest(".panel__body");
+    if (!(root instanceof HTMLElement)) return;
+    const target = stack.querySelector<HTMLElement>("[data-chain-end]");
+    if (!target) {
+      stack.style.paddingBlockEnd = "";
+      return;
+    }
+    stack.style.paddingBlockEnd = "";
+    const toolbar = stack.querySelector<HTMLElement>(".definition-toolbar");
+    const toolbarHeight = toolbar?.offsetHeight ?? 0;
+    const gap = 8;
+    const shortfall =
+      root.clientHeight -
+      toolbarHeight -
+      gap -
+      target.getBoundingClientRect().height;
+    if (shortfall > 0) stack.style.paddingBlockEnd = `${shortfall}px`;
+    const align =
+      root.scrollTop +
+      target.getBoundingClientRect().top -
+      root.getBoundingClientRect().top;
+    root.scrollTop = Math.max(0, align - toolbarHeight - gap);
+  }, [chainKey]);
+
   if (loading) {
     return (
       <div className="definition-empty">
-        <p className="wait-note">
-          <AnimatedEllipsis text="Looking up…" />
+        <p className="wait-note" role="status">
+          <AnimatedEllipsis
+            text={
+              loadingLemma ? `Looking up ${loadingLemma}…` : "Looking up…"
+            }
+          />
         </p>
       </div>
     );
@@ -729,13 +698,8 @@ export function DefinitionPanel({
   const pendingForLast = lookup.pendingLemmas;
   const contexts = lookup.contexts ?? [];
 
-  const chain = lookup.opened.map((response, index) => {
-    const nextLemma = lookup.opened[index + 1]?.word ?? null;
-    return partitionForNextLemma(response, nextLemma, languageCode);
-  });
-
   return (
-    <div className="definition-stack">
+    <div className="definition-stack" ref={stackRef}>
       <div className="definition-toolbar">
         <button type="button" className="btn btn--quiet" onClick={onBackToHistory}>
           ← History
@@ -751,14 +715,14 @@ export function DefinitionPanel({
         ) : null}
       </p>
       {lookup.linkError ? <p role="alert">{lookup.linkError}</p> : null}
-      {chain.map((part, index) => (
+      {lookup.opened.map((response, index) => (
         <EntryBlock
-          key={`${part.retained.word}-${index}`}
-          response={part.retained}
-          bridgeSenses={index > 0 ? chain[index - 1]!.bridgeSenses : []}
-          pendingLemmas={index === chain.length - 1 ? pendingForLast : []}
+          key={`${response.word}-${index}`}
+          response={response}
+          pendingLemmas={index === lookup.opened.length - 1 ? pendingForLast : []}
           language={languageCode}
           onOpenLemma={onOpenLemma}
+          chainEnd={index === lookup.opened.length - 1 && lookup.opened.length > 1}
         />
       ))}
       {last && pendingForLast.length > 1 ? (
