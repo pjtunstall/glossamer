@@ -2,6 +2,7 @@ import {
   RECONNECT_MAX_DELAY_MS,
   RECONNECT_STEP_MS,
   REALTIME_PING_TIMEOUT_MS,
+  REALTIME_QUIET_JITTER_MS,
   RETRY_JITTER_RATIO,
 } from "@/lib/config";
 
@@ -38,15 +39,20 @@ export function randomWaitMs(
 
 /**
  * Wait before opening a failed library stream again.
- * Attempt 1 is {@link RECONNECT_STEP_MS}. The base wait grows by that step
- * until {@link RECONNECT_MAX_DELAY_MS}, then {@link jitteredDelay} shortens it.
+ * Attempt 1 is {@link RECONNECT_STEP_MS}. Each later failure doubles the base
+ * wait until {@link RECONNECT_MAX_DELAY_MS}, then {@link jitteredDelay} shortens it.
  */
 export function reconnectWaitMs(
   attempt: number,
   random: () => number = Math.random,
 ): number {
   const steps = Math.max(1, Math.floor(attempt));
-  const base = Math.min(steps * RECONNECT_STEP_MS, RECONNECT_MAX_DELAY_MS);
+  // Sixteen doublings already pass the cap. A larger power overflows.
+  const doublings = Math.min(steps - 1, 16);
+  const base = Math.min(
+    RECONNECT_STEP_MS * 2 ** doublings,
+    RECONNECT_MAX_DELAY_MS,
+  );
   return jitteredDelay(base, random);
 }
 
@@ -55,5 +61,5 @@ export function reconnectWaitMs(
  * The extra time is only added, so the wait stays past the server's ping.
  */
 export function quietStreamWaitMs(random: () => number = Math.random): number {
-  return REALTIME_PING_TIMEOUT_MS + randomWaitMs(RECONNECT_MAX_DELAY_MS, random);
+  return REALTIME_PING_TIMEOUT_MS + randomWaitMs(REALTIME_QUIET_JITTER_MS, random);
 }

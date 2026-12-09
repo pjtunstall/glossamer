@@ -169,24 +169,21 @@ export const API_RETRY_DELAY_MS = 1_500;
  */
 export const RETRY_JITTER_RATIO = 0.5;
 
-/** First wait after a failed library stream. Each later failure adds this much. */
+/** First wait after a failed library stream. Each later failure doubles it. */
 export const RECONNECT_STEP_MS = 1_000;
 
 /** The stream reconnect wait stops growing here, before jitter shortens it. */
-export const RECONNECT_MAX_DELAY_MS = 10_000;
-
-/**
- * How many times a failed library stream is opened again.
- * A stream that opens starts this count over.
- */
-export const REALTIME_MAX_RECONNECT_ATTEMPTS = 1_000;
+export const RECONNECT_MAX_DELAY_MS = 60_000;
 
 /**
  * How long a quiet library stream may sit before the tab opens it again.
  * Keep this above the server's idle ping (about 60 seconds). The client adds
- * a random extra of up to {@link RECONNECT_MAX_DELAY_MS}.
+ * a random extra of up to {@link REALTIME_QUIET_JITTER_MS}.
  */
 export const REALTIME_PING_TIMEOUT_MS = 75_000;
+
+/** Random extra wait before replacing a stream that stayed open and then went quiet. */
+export const REALTIME_QUIET_JITTER_MS = 10_000;
 
 /** Bump when the trimmed definition shape changes (forces refetch). */
 export const DEFINITION_SCHEMA_VERSION = 1;

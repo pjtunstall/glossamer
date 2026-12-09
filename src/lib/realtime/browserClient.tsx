@@ -10,8 +10,8 @@ import {
   type ContextType,
   type ReactNode,
 } from "react";
-import { REALTIME_MAX_RECONNECT_ATTEMPTS } from "@/lib/config";
 import { quietStreamWaitMs, reconnectWaitMs } from "@/lib/net/jitter";
+import { streamRetryPausedNow } from "@/lib/realtime/streamRetry";
 
 const MAX_REMEMBERED_IDS = 1_000;
 const CHANNEL_DEBOUNCE_MS = 25;
@@ -51,18 +51,18 @@ function userMessage(
 /**
  * One EventSource for the signed-in library stream.
  * A failed stream is closed here, then opened again after {@link reconnectWaitMs}.
- * Leaving it to the browser would retry every tab on the same interval.
+ * That wait does not run while the tab is hidden or the browser is offline.
+ * The next try starts when the tab is visible and the browser is online.
+ * Leaving the retry to the browser would retry every tab on the same interval.
  */
 export function LibraryStreamProvider({
   children,
   url = "/api/realtime",
   withCredentials = true,
-  maxReconnectAttempts = REALTIME_MAX_RECONNECT_ATTEMPTS,
 }: {
   children: ReactNode;
   url?: string;
   withCredentials?: boolean;
-  maxReconnectAttempts?: number;
 }) {
   const [status, setStatus] = useState<Status>("disconnected");
   const subsRef = useRef(new Map<string, Sub>());
@@ -72,6 +72,7 @@ export function LibraryStreamProvider({
   const pingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attemptsRef = useRef(0);
+  const awaitingResumeRef = useRef(false);
   const lastAckRef = useRef(new Map<string, string>());
   const deliveredRef = useRef(new Map<string, Set<string>>());
   const replaySinceRef = useRef<number | null>(null);
@@ -157,23 +158,24 @@ export function LibraryStreamProvider({
     if (!mountedRef.current) return;
 
     attemptsRef.current += 1;
-    if (attemptsRef.current > maxReconnectAttempts) {
-      setStatus("error");
-      return;
-    }
-
     setStatus("disconnected");
     clearTimer(reconnectTimerRef);
+    if (streamRetryPausedNow()) {
+      awaitingResumeRef.current = true;
+      return;
+    }
+    awaitingResumeRef.current = false;
     const wait = reconnectWaitMs(attemptsRef.current);
     reconnectTimerRef.current = setTimeout(() => {
       reconnectTimerRef.current = null;
       connectRef.current();
     }, wait);
-  }, [maxReconnectAttempts]);
+  }, []);
 
   const connect = useCallback((opts?: { replayEventsSince?: number }) => {
     const channels = Array.from(neededChannels());
     if (channels.length === 0 || !mountedRef.current) return;
+    awaitingResumeRef.current = false;
 
     const replayEventsSince =
       opts?.replayEventsSince ?? replaySinceRef.current ?? Date.now();
@@ -192,7 +194,9 @@ export function LibraryStreamProvider({
     let source: EventSource;
     try {
       source = new EventSource(`${url}?${query}`, { withCredentials });
-    } catch {
+    } catch (error) {
+      // The URL could not be parsed. Another try throws the same way.
+      console.error("library stream URL was rejected", error);
       if (mountedRef.current) setStatus("error");
       return;
     }
@@ -275,6 +279,7 @@ export function LibraryStreamProvider({
         clearTimer(pingTimerRef);
         source?.close();
         attemptsRef.current = 0;
+        awaitingResumeRef.current = false;
         setStatus("disconnected");
         return;
       }
@@ -284,9 +289,39 @@ export function LibraryStreamProvider({
   );
 
   useEffect(() => {
+    function resumeIfPaused() {
+      if (!awaitingResumeRef.current || streamRetryPausedNow()) return;
+      awaitingResumeRef.current = false;
+      connectRef.current();
+    }
+
+    function pausePendingRetry() {
+      if (sourceRef.current !== null || !streamRetryPausedNow()) return;
+      if (reconnectTimerRef.current === null && !awaitingResumeRef.current) return;
+      clearTimer(reconnectTimerRef);
+      awaitingResumeRef.current = true;
+    }
+
+    function onVisibility() {
+      if (document.visibilityState === "hidden") pausePendingRetry();
+      else resumeIfPaused();
+    }
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", resumeIfPaused);
+    window.addEventListener("offline", pausePendingRetry);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", resumeIfPaused);
+      window.removeEventListener("offline", pausePendingRetry);
+    };
+  }, []);
+
+  useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      awaitingResumeRef.current = false;
       clearTimer(debounceTimerRef);
       const source = sourceRef.current;
       sourceRef.current = null;

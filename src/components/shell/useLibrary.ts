@@ -26,6 +26,7 @@ import {
   userChannel,
   type LibraryChanged,
 } from "@/lib/realtime/libraryChannel";
+import { sessionRefetchForStreamStatus } from "@/lib/realtime/streamRetry";
 import { createAccountStore } from "@/lib/store/accountStore";
 import {
   adoptLegacyGuestPalette,
@@ -562,10 +563,12 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const catchUpRef = useRef(catchUp);
   const refreshOnFocusRef = useRef(refreshOnFocus);
   const reloadTextsRef = useRef(reloadTextsFromStore);
+  const refetchSessionRef = useRef(refetchSession);
   useLayoutEffect(() => {
     catchUpRef.current = catchUp;
     refreshOnFocusRef.current = refreshOnFocus;
     reloadTextsRef.current = reloadTextsFromStore;
+    refetchSessionRef.current = refetchSession;
   });
 
   const { status: streamStatus } = useRealtime({
@@ -578,10 +581,25 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     },
   });
 
+  const streamStatusRef = useRef(streamStatus);
+  const sessionCheckedRef = useRef(false);
+
   useEffect(() => {
-    if (!userId) return;
+    const previous = streamStatusRef.current;
+    streamStatusRef.current = streamStatus;
+    if (!userId) {
+      sessionCheckedRef.current = false;
+      return;
+    }
+    const decision = sessionRefetchForStreamStatus(
+      previous,
+      streamStatus,
+      sessionCheckedRef.current,
+    );
+    sessionCheckedRef.current = decision.checkedThisSeries;
     if (streamStatus === "disconnected" || streamStatus === "error") {
       streamWasDownRef.current = true;
+      if (decision.refetch) void refetchSessionRef.current();
       return;
     }
     if (streamStatus === "connected" && streamWasDownRef.current) {
@@ -606,7 +624,9 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     }
 
     function onVisibilityChange() {
-      if (document.visibilityState === "visible") maybeRefresh();
+      if (document.visibilityState !== "visible") return;
+      maybeRefresh();
+      if (sessionCheckedRef.current) void refetchSessionRef.current();
     }
 
     window.addEventListener("focus", maybeRefresh);
