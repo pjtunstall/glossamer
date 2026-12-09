@@ -1,6 +1,7 @@
 import { API_FETCH_TIMEOUT_MS, API_RETRY_DELAY_MS } from "@/lib/config";
 import type { LimitCode } from "@/lib/limitMessages";
 import { fetchWithDeadline, isTimeoutError } from "@/lib/net/fetchWithDeadline";
+import { jitteredDelay } from "@/lib/net/jitter";
 import type { StoreError, StoreErrorCode, StoreResult, TextItem } from "./types";
 
 const KNOWN_LIMIT_CODES = new Set<string>([
@@ -27,6 +28,8 @@ export type ApiFetchOptions = {
   retry?: boolean;
   timeoutMs?: number;
   retryDelayMs?: number;
+  /** Rolls the retry wait. Tests pass a fixed value. Production uses Math.random. */
+  random?: () => number;
   fetchImpl?: typeof fetch;
   isOnline?: () => boolean;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -174,8 +177,9 @@ function isCallerAbort(error: unknown, signal?: AbortSignal): boolean {
 
 /**
  * Perform a JSON API request with a single automatic retry after a short
- * backoff on transient failures (network error, timeout, or 5xx) while online.
- * Skips retry on 4xx/429, when offline, or when aborted by the caller.
+ * wait on transient failures (network error, timeout, or 5xx) while online.
+ * The wait is shortened at random so tabs that fail together do not retry
+ * together. Skips retry on 4xx/429, when offline, or when aborted by the caller.
  */
 export async function apiFetchJson<T>(
   url: string,
@@ -188,6 +192,7 @@ export async function apiFetchJson<T>(
     retry = true,
     timeoutMs = API_FETCH_TIMEOUT_MS,
     retryDelayMs = API_RETRY_DELAY_MS,
+    random = Math.random,
     fetchImpl = fetch,
     isOnline = defaultIsOnline,
     sleep = defaultSleep,
@@ -263,7 +268,7 @@ export async function apiFetchJson<T>(
     return { ok: false, error: offlineError() };
   }
 
-  await sleep(retryDelayMs, signal);
+  await sleep(jitteredDelay(retryDelayMs, random), signal);
 
   if (signal?.aborted) {
     return first.result;

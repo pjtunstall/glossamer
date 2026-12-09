@@ -23,6 +23,7 @@ describe("apiFetchJson", () => {
         sleep,
         isOnline: () => true,
         retryDelayMs: 1500,
+        random: () => 1,
       },
     );
 
@@ -30,6 +31,24 @@ describe("apiFetchJson", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(sleep).toHaveBeenCalledTimes(1);
     expect(sleep).toHaveBeenCalledWith(1500, undefined);
+  });
+
+  it("shortens the retry wait when the roll is low", async () => {
+    const sleep = vi.fn(async () => undefined);
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse({ error: "temporary" }, 503))
+      .mockResolvedValueOnce(jsonResponse({ ok: true }, 200));
+
+    await apiFetchJson("/api/bootstrap", {
+      fetchImpl,
+      sleep,
+      isOnline: () => true,
+      retryDelayMs: 1500,
+      random: () => 0,
+    });
+
+    expect(sleep).toHaveBeenCalledWith(750, undefined);
   });
 
   it("retries once on network error or timeout, then returns error if retry also fails", async () => {

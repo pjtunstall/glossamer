@@ -158,7 +158,12 @@ All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, th
 | `ACCOUNT_MAX_BODY_BYTES` | 48 MiB | Largest account import or bring body buffered by the server. |
 | `SESSION_RECENT_AGE_SECONDS` | 600 | Close account, clear account data, export, and import are accepted only while the session is younger than this. |
 | `API_FETCH_TIMEOUT_MS` | 30,000 | Per-attempt deadline for an authenticated `Library` or `Account` fetch. |
-| `API_RETRY_DELAY_MS` | 1,500 | Pause before retrying a transient account API failure (network error, timeout, or 5xx) once while `navigator.onLine` is true. Skipped on 4xx/429, offline, caller abort, import, and clear-account-data. |
+| `API_RETRY_DELAY_MS` | 1,500 | Pause before one retry of a transient account API failure (network error, timeout, or 5xx) while online. Up to half of this pause is removed at random. Skipped on 4xx/429, offline, caller abort, import, and clear-account-data. |
+| `RETRY_JITTER_RATIO` | 0.5 | Largest share of a retry wait that can be removed at random. |
+| `RECONNECT_STEP_MS` | 1,000 | First wait after a library stream fails. Each later failure adds the same amount. |
+| `RECONNECT_MAX_DELAY_MS` | 10,000 | The wait before the next connection stops growing here, before the random share is removed. |
+| `REALTIME_MAX_RECONNECT_ATTEMPTS` | 1,000 | How many times a failed library stream is opened again. A stream that opens starts this count over. |
+| `REALTIME_PING_TIMEOUT_MS` | 75,000 | How long a quiet library stream may sit before the tab opens it again. A random extra of up to `RECONNECT_MAX_DELAY_MS` is added, and the total stays longer than the server's idle ping. |
 | `LOOKUP_FETCH_TIMEOUT_MS` | 20,000 | Per-attempt deadline for `/api/define` and `/api/languages` (client and server). |
 | `WIKTAPI_RATE_PER_MINUTE` | 30 | Refill rate of the outbound [token bucket](glossary.md#token-bucket). One Redis bucket for the whole deployment. |
 | `WIKTAPI_RATE_BURST` | 8 | Bucket capacity, and the deepest queue on one process. A further caller on that process is refused immediately. |
@@ -361,14 +366,14 @@ flowchart TD
   api --> ok{"2xx?"}
   ok -->|yes| update["Update React state + BroadcastChannel"]
   ok -->|"4xx / 429 / offline / retry:false"| err["Return StoreError (limit, unauthorized, rate_limited, network)"]
-  ok -->|"network / timeout / 5xx while online"| wait["Wait 1.5s, retry once with same client UUID"]
+  ok -->|"network / timeout / 5xx while online"| wait["Wait up to 1.5s, retry once with same client UUID"]
   wait --> retryOk{"2xx?"}
   retryOk -->|yes| update
   retryOk -->|no| err
 ```
 
 1. **Symmetry via `LibraryStore`.** `GuestStore` and `AccountStore` implement the exact same `LibraryStore` methods (`bootstrap`, `listTexts`, `createText`, `updateText`, `deleteText`, `listLookups`, `recordLookup`, `promoteLookup`, `deleteLookup`, `listContexts`, `savePreferences`, `exportAll`, `importAll`, `clearAll`), returning typed `StoreResult<T>` values (`{ ok: true, value }` or `{ ok: false, error }`). Hooks (`useLibrary`, `useLookup`, `useAccount`) do not branch on IndexedDB vs HTTP internals except where a signed-in confirmation or the bring prompt on first sign-in applies.
-2. **Idempotent writes and bounded transient retry.** When signed in, `AccountStore` mints a UUID on the client before calling `POST /api/texts` or `POST /api/lookups`. `apiFetchJson` sets a 30-second deadline (`API_FETCH_TIMEOUT_MS`). If a call fails due to a transient network error, timeout, or HTTP 5xx while `navigator.onLine` is true, `apiFetchJson` waits `API_RETRY_DELAY_MS` (1,500ms) and retries once with the same request body and UUID. Server `POST /api/texts` and `POST /api/lookups` use `ON CONFLICT (user_id, id) DO NOTHING` and return the existing row with HTTP `200`, so a retry after an ambiguous drop never duplicates a text or lookup. HTTP 4xx, HTTP 429, caller aborts, offline browsers, `POST /api/account/import`, and `DELETE /api/account/data` are not retried.
+2. **Idempotent writes and bounded transient retry.** When signed in, `AccountStore` mints a UUID on the client before calling `POST /api/texts` or `POST /api/lookups`. `apiFetchJson` sets a 30-second deadline (`API_FETCH_TIMEOUT_MS`). If a call fails due to a transient network error, timeout, or HTTP 5xx while `navigator.onLine` is true, `apiFetchJson` waits and retries once with the same request body and UUID. The wait is `API_RETRY_DELAY_MS` (1,500ms), and up to half of it is removed at random (`RETRY_JITTER_RATIO`), so tabs that fail together do not retry together. Server `POST /api/texts` and `POST /api/lookups` use `ON CONFLICT (user_id, id) DO NOTHING` and return the existing row with HTTP `200`, so a retry after an ambiguous drop never duplicates a text or lookup. HTTP 4xx, HTTP 429, caller aborts, offline browsers, `POST /api/account/import`, and `DELETE /api/account/data` are not retried.
 
 ### Cross-device library events
 
@@ -396,17 +401,17 @@ flowchart LR
   browser --> refetch["Existing GET for texts, lookups, or preferences"]
 ```
 
-One signed-in tab keeps a chain of `GET /api/realtime` requests. `RealtimeProvider` (`src/components/RealtimeRoot.tsx`) sends the session cookie (`withCredentials: true`). `useRealtime` subscribes only while there is a session user id, on `user:` plus that id. Each request stays open until about two seconds before the 300 second limit (`maxDuration` on the route and `maxDurationSecs` on the Realtime client). The handler then tells the browser to open the next request. The next request can land on a different instance. Redis does not start an idle instance. An event published while nobody is subscribed waits in the stream.
+One signed-in tab keeps a chain of `GET /api/realtime` requests. The client in `src/lib/realtime/browserClient.tsx`, mounted from `RealtimeRoot`, sends the session cookie (`withCredentials: true`). `useRealtime` subscribes only while there is a session user id, on `user:` plus that id. Each request stays open until about two seconds before the 300 second limit (`maxDuration` on the route and `maxDurationSecs` on the Realtime client). The handler then tells the browser to open the next request. The next request can land on a different instance. Redis does not start an idle instance. An event published while nobody is subscribed waits in the stream.
 
 On start the route opens Upstash’s subscribe stream for the channel. Redis pushes each publish down that stream, and the route writes it to the browser. Tabs that share an instance share one Redis subscription per channel. `@upstash/realtime` does this. The app adds the event schema, the session check, the publishes, and the reload. Realtime uses the Redis database already set as `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`.
 
 The route calls `requireAccountAuth`, which calls `readAccountSession` again and charges one account token. The proxy has already accepted the session. The connection is allowed only when every requested channel is exactly `user:` plus that user id. A missing session is HTTP 401. `default`, an empty channel list, and another user’s id are HTTP 403. Signed-out tabs do not open the stream. The browser does not receive the Redis token. `GET /api/realtime` takes one token from the account rate limit per connection, including each reconnect. It does not take a token per event. If Redis is missing or does not answer, `requireAccountAuth` returns HTTP 503. The stream does not start, and a library route that takes an account token is refused before it writes.
 
-The cursor is the Redis stream id of the last applied event, a value Redis assigned, such as `1712345678901-0`. The provider keeps it in memory and sends it on the next request as `last_ack_<channel>`. The new instance reads the stream strictly after that id. It keeps no separate record of earlier deliveries.
+The cursor is the Redis stream id of the last applied event, a value Redis assigned, such as `1712345678901-0`. The client keeps it in memory and sends it on the next request as `last_ack_<channel>`. The new instance reads the stream strictly after that id. It keeps no separate record of earlier deliveries.
 
 The route subscribes before it reads the stream. Publishes that arrive during the read sit in a buffer. The route sends the replay, then forwards each buffered event that is still new. Every event is kept across that switch.
 
-The first request of a visit has no Redis id. The client sends its own clock as `last_ack_<channel>`. The route starts the replay after that value and does not replay earlier entries. When the stream reports that it is up after having been down, including that first connection, the tab reloads texts, the open language’s lookups, and preferences. A later request sends the Redis id once it has one, and the replayed events are applied. The provider’s reconnect still passes through `disconnected`, so the same three reloads run again when the stream returns. That includes the reconnect about two seconds before the 300 second limit. A failed replay, or a stream that has been down, is the same reload. If Redis has already dropped events older than the cursor, the read returns the entries it still has. The focus refresh covers texts in that case, and, while the stream is not connected, the open language’s lookups and preferences.
+The first request of a visit has no Redis id. The client sends its own clock as `last_ack_<channel>`. The route starts the replay after that value and does not replay earlier entries. When the stream reports that it is up after having been down, including that first connection, the tab reloads texts, the open language’s lookups, and preferences. A later request sends the Redis id once it has one, and the replayed events are applied. A failed stream passes through `disconnected`, so those three reloads run again when the stream returns. A failed replay is the same reload. The reconnect about two seconds before the 300 second limit opens the next request with the cursor the tab already has, and the replay fills that gap. If Redis has already dropped events older than the cursor, the read returns the entries it still has. The focus refresh covers texts in that case, and, while the stream is not connected, the open language’s lookups and preferences.
 
 The stream keeps the newest 500 events. Each publish sets the key to expire one day later. A quiet channel disappears after a day. A busy one keeps the newest 500.
 
@@ -424,7 +429,7 @@ The stream is open only while `AccountStore` is active. When an event arrives, t
 
 The tab that just wrote already has the response body. The event it receives for its own write causes a second reload of the same lists.
 
-A library request that returns unauthorized refetches the session. When the session is gone, the shell switches to the guest library. The provider retries a failed stream, up to 1000 times, with a delay that grows to 10 seconds. The library is reloaded from events, from a reconnect, and from the focus refresh.
+A library request that returns unauthorized refetches the session. When the session is gone, the shell switches to the guest library. When the stream fails, the tab closes it and tries again, up to 1000 times. The first wait is 1 second, and each later failure adds 1 second, up to 10 seconds. Up to half of each wait is removed at random, so the tabs do not reconnect together. A stream that stays open and then goes quiet is opened again after 75 seconds plus a random extra of up to 10 seconds. The library is reloaded from events, from a reconnect, and from the focus refresh.
 
 Mutations in one tab still broadcast on `BroadcastChannel("glossamer.library")` (`src/lib/db/tabSignal.ts`), so other tabs in this browser reload texts and history when Redis is down. That channel stays in this browser profile. Guest tabs use it too. A signed-in tab that regains focus or visibility still reloads texts while the paste form is closed, at most once every 30 seconds (`FOCUS_REFRESH_INTERVAL_MS`). While the stream is not connected, that refresh also reloads the open language’s lookups and preferences. Define, languages, and auth routes are unchanged.
 
@@ -685,7 +690,7 @@ These are behaviors of the current code that are easy to miss from the product d
 
 **A passage edit matches the millisecond loaded into the form.** `PATCH` and `DELETE /api/texts/[id]` send that `updated_at`. The row changes only when the stored millisecond is the same. A newer row comes back as HTTP 409 with the current text, and the saving tab drops its draft. An event that arrives while the paste form is open reloads the list and leaves the draft.
 
-**Idempotent client UUIDs make single transient retries safe.** `POST /api/texts` and `POST /api/lookups` accept a client-minted UUID (`ON CONFLICT (user_id, id) DO NOTHING`), so if a response drops in flight and `apiFetchJson` retries once after 1.5s, the server returns the already-inserted row with HTTP `200` rather than creating a duplicate.
+**Idempotent client UUIDs make single transient retries safe.** `POST /api/texts` and `POST /api/lookups` accept a client-minted UUID (`ON CONFLICT (user_id, id) DO NOTHING`), so if a response drops in flight and `apiFetchJson` retries once after a wait of up to 1.5s, the server returns the already-inserted row with HTTP `200` rather than creating a duplicate.
 
 **Caps protect storage without silently deleting user data.** Each user can store 20 MiB of UTF-8 texts, 10,000 lookup rows, and 10,000 context rows. Any insert or edit past a cap is refused in `GuestStore` and by Postgres triggers (`texts_enforce_user_quota`, `lookups_enforce_user_cap`, `contexts_enforce_user_cap`) without evicting older user rows. On `POST /api/lookups` and `PATCH /api/lookups/[id]`, context insertion runs inside a savepoint so hitting the 10,000-row context cap leaves the lookup row saved and surfaces `contextError` separately.
 

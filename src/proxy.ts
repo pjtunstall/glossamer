@@ -29,7 +29,8 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const nonce = btoa(crypto.randomUUID());
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const nonce = btoa(String.fromCharCode(...bytes));
   const policy = documentContentSecurityPolicy(nonce, process.env.NODE_ENV);
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
