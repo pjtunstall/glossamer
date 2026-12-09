@@ -88,6 +88,11 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const editBaseUpdatedAtRef = useRef<number | null>(null);
   const streamWasDownRef = useRef(true);
   const openLanguageRef = useRef<string | null>(null);
+  // Bumped when a delete starts and when it succeeds, so a text list fetched
+  // earlier cannot paint that row again after the reader has dropped it.
+  const listGenerationRef = useRef(0);
+  const pendingDeletesRef = useRef(new Set<string>());
+  const deleteAttemptRef = useRef(new Map<string, number>());
 
   const initialPrefs = useMemo(() => {
     const palette = adoptLegacyGuestPalette();
@@ -161,13 +166,19 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   }
 
   async function reloadTextsFromStore(targetStore: LibraryStore = storeRef.current) {
+    const generation = listGenerationRef.current;
     const res = await targetStore.listTexts();
     if (!res.ok) {
       if (storeRef.current === targetStore) noteUnauthorized(res.error.code);
       return null;
     }
     if (storeRef.current !== targetStore) return null;
-    const rows = res.value;
+    if (generation !== listGenerationRef.current) return null;
+    const pending = pendingDeletesRef.current;
+    const rows =
+      pending.size === 0
+        ? res.value
+        : res.value.filter((row) => !pending.has(row.id));
     setTexts(rows);
     setActiveId((current) => {
       if (current && rows.some((row) => row.id === current)) return current;
@@ -344,43 +355,75 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     if (!activeId) return;
     const id = activeId;
     const targetStore = storeRef.current;
+    const removed = texts.find((row) => row.id === id);
+    const updatedAt =
+      editingId === id && editBaseUpdatedAtRef.current != null
+        ? editBaseUpdatedAtRef.current
+        : removed?.updated_at;
+    const reopenId = activeId;
+    const reopenForm = showForm;
+    const attempt = (deleteAttemptRef.current.get(id) ?? 0) + 1;
+    deleteAttemptRef.current.set(id, attempt);
+    pendingDeletesRef.current.add(id);
+    listGenerationRef.current += 1;
+
+    // Close the dialog first, then take the passage off the screen before
+    // deleteText returns. A slow account write used to leave it in place
+    // until a later reload, including one that ran when the tab was focused.
+    const remaining = texts.filter((row) => row.id !== id);
+    setTexts((current) => current.filter((row) => row.id !== id));
+    const follow = followTextRemoval(remaining, id, activeIdRef.current);
+    if (follow.kind === "cleared") {
+      setActiveId(null);
+      startNewText();
+    } else if (follow.kind === "opened") {
+      setActiveId(follow.id);
+      setShowForm(false);
+    }
+
+    function attemptIsCurrent(): boolean {
+      return (
+        deleteAttemptRef.current.get(id) === attempt &&
+        storeRef.current === targetStore
+      );
+    }
+
+    function restoreRemovedText() {
+      if (!removed) return;
+      setTexts((current) => {
+        if (current.some((row) => row.id === removed.id)) return current;
+        return [...current, removed].sort(
+          (a, b) => a.created_at - b.created_at,
+        );
+      });
+      setActiveId(reopenId);
+      setShowForm(reopenForm);
+    }
 
     try {
-      const shown = texts.find((row) => row.id === id);
-      const updatedAt =
-        editingId === id && editBaseUpdatedAtRef.current != null
-          ? editBaseUpdatedAtRef.current
-          : shown?.updated_at;
       const del = await targetStore.deleteText(id, updatedAt);
-      if (storeRef.current !== targetStore) return;
+      if (!attemptIsCurrent()) return;
+      deleteAttemptRef.current.delete(id);
+      pendingDeletesRef.current.delete(id);
       if (!del.ok) {
         if (del.error.code === "conflict" && del.error.text) {
           showServerPassage(del.error.text);
           return;
         }
+        restoreRemovedText();
         noteUnauthorized(del.error.code);
         note.setStorageNote(del.error.message);
         return;
       }
+      listGenerationRef.current += 1;
       announceLibraryChange(targetStore.userId);
     } catch {
-      if (storeRef.current !== targetStore) return;
+      if (!attemptIsCurrent()) return;
+      deleteAttemptRef.current.delete(id);
+      pendingDeletesRef.current.delete(id);
+      restoreRemovedText();
       note.setStorageNote("Could not remove that text.");
-      return;
     }
-
-    setTexts((current) => {
-      const remaining = current.filter((row) => row.id !== id);
-      const follow = followTextRemoval(remaining, id, activeIdRef.current);
-      if (follow.kind === "cleared") {
-        setActiveId(null);
-        startNewText();
-      } else if (follow.kind === "opened") {
-        setActiveId(follow.id);
-        setShowForm(false);
-      }
-      return remaining;
-    });
   }
 
   useEffect(() => {
@@ -403,6 +446,8 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
 
     if (userChanged) {
       clearDefineCache();
+      pendingDeletesRef.current.clear();
+      deleteAttemptRef.current.clear();
     }
     if (keepDraft) {
       setEditingId(null);
@@ -415,8 +460,10 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
           void cleanupLegacyUserDb(userId);
         }
 
+        const generation = listGenerationRef.current;
         const boot = await targetStore.bootstrap();
         if (cancelled || storeRef.current !== targetStore) return;
+        if (generation !== listGenerationRef.current) return;
 
         previousUserIdRef.current = userId;
 
@@ -425,7 +472,11 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
           return;
         }
 
-        const rows = boot.value.texts;
+        const pending = pendingDeletesRef.current;
+        const rows =
+          pending.size === 0
+            ? boot.value.texts
+            : boot.value.texts.filter((row) => !pending.has(row.id));
         const prefs = boot.value.preferences ?? defaultUserPreferences();
 
         if (!userId) {

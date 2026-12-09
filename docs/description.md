@@ -354,7 +354,7 @@ The context sentence (`contextSentenceForOffset`) is the `Intl.Segmenter` senten
 
 Clicking a history row (`reopenHistoryLookup`) does not insert a row. A stored chain is fetched title by title, so a two-step open comes back as the same entries. An older row with no chain still opens: the app requests the surface, then the stored lemma, and a direct form-of target when that target matches the lemma under the case fold of the text’s language. A `not_found` row that is already stored (from an earlier session or an import) is still listed, dimmed. Clicking it fetches again; a hit calls `store.promoteLookup`, updating that same row in place to `found` with the settled lemma and chain and storing its context sentence if applicable. A repeated miss leaves that row as it is. If the row’s lemma is set, saved context sentences are loaded via `store.listContexts`.
 
-Removing a text (`store.deleteText`) deletes that text row only. Lookup history and context sentences for that language stay, including rows that came from other texts. If another text was open, it stays; if the removed text was open and other texts remain, the last remaining row in `created_at` order opens; if the library is empty, the paste form opens. Deleting a history row (`store.deleteLookup`) removes that lookup and, in the same transaction, removes the matching `contexts` row if no remaining lookup in that language has the same `(lemma, clampContextSentence(sentence))`.
+Removing a text (`store.deleteText`) deletes that text row only. The reader drops that text when the remove dialog is confirmed, and then the store deletes the row. If the delete fails, that text comes back and the page shows the error. A text list that was already loading does not bring the text back while the delete is still running. Lookup history and context sentences for that language stay, including rows that came from other texts. If another text was open, it stays; if the removed text was open and other texts remain, the last remaining row in `created_at` order opens; if the library is empty, the paste form opens. Deleting a history row (`store.deleteLookup`) removes that lookup and, in the same transaction, removes the matching `contexts` row if no remaining lookup in that language has the same `(lemma, clampContextSentence(sentence))`.
 
 ## Storage and network model
 
@@ -608,7 +608,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  rmText["confirmRemoveActiveText"] --> delT["store.deleteText"]
+  rmText["confirmRemoveActiveText"] --> hide["Reader drops the text"]
+  hide --> delT["store.deleteText"]
+  delT -->|fails| back["Put that text back"]
   rmHist["handleDeleteHistory"] --> delL["store.deleteLookup (also prunes orphan context)"]
   exp["handleExport"] --> expWho{"Signed in with an old session?"}
   expWho -->|yes| expReauth["OAuth confirm, then export"]
