@@ -1,6 +1,7 @@
 "use client";
 
 import { announceLibraryChange } from "@/lib/db/tabSignal";
+import { newestHistoryMatches } from "@/lib/lookup/historyPage";
 import { reopenHistoryLookup } from "@/lib/lookup/reopenHistory";
 import {
   openLemmaLink,
@@ -66,6 +67,7 @@ export function useLookup({
   const [historyEpoch, setHistoryEpoch] = useState(0);
   const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
   const historyEpochRef = useRef(0);
+  const historyRowsRef = useRef<LookupItem[]>([]);
   const historyNextRef = useRef<LookupPage["next"]>(null);
   const historyLoadingRef = useRef(false);
   const historyLanguageRef = useRef<string | null>(activeText?.language ?? null);
@@ -93,8 +95,9 @@ export function useLookup({
   }, [lookup]);
 
   useLayoutEffect(() => {
+    historyRowsRef.current = history;
     historyNextRef.current = historyNext;
-  }, [historyNext]);
+  }, [history, historyNext]);
 
   useLayoutEffect(() => {
     historyLanguageRef.current = activeText?.language ?? null;
@@ -109,8 +112,7 @@ export function useLookup({
     setHistoryLoadingMore(false);
   }
 
-  function onHistory(page: LookupPage) {
-    replaceHistory(page);
+  function reloadOpenContexts() {
     const lemma = lookupRef.current?.lemma;
     const language = activeText?.language;
     if (!lemma || !language) return;
@@ -123,6 +125,19 @@ export function useLookup({
           : current,
       );
     });
+  }
+
+  function onHistory(page: LookupPage) {
+    replaceHistory(page);
+    reloadOpenContexts();
+  }
+
+  /** Focus refresh. An unchanged newest page keeps the scroll position and older pages. */
+  function onFocusHistory(page: LookupPage) {
+    if (!newestHistoryMatches(historyRowsRef.current, page)) {
+      replaceHistory(page);
+    }
+    reloadOpenContexts();
   }
 
   function beginLookup(textId: string): LookupRequest {
@@ -546,6 +561,7 @@ export function useLookup({
     clearLookup,
     onTextMissing,
     onHistory,
+    onFocusHistory,
     clearTryAlternativeSeed,
   };
 }

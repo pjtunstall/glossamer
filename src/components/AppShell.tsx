@@ -42,8 +42,9 @@ export function AppShell({ oauth }: AppShellProps) {
     remoteLibrary.current = {
       onTextMissing: lookup.onTextMissing,
       onHistory: lookup.onHistory,
+      onFocusHistory: lookup.onFocusHistory,
     };
-  }, [lookup.onTextMissing, lookup.onHistory]);
+  }, [lookup.onTextMissing, lookup.onHistory, lookup.onFocusHistory]);
 
   const account = useAccount({
     storeRef: library.storeRef,

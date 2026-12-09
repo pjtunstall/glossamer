@@ -8,9 +8,9 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-# Rules
+# Other Rules
 
 Read the rule that matches the work. Add a line when a new rule is added.
 
-- **Next.js** — before writing application code. Read the guide in `node_modules/next/dist/docs/`. See the note above.
-- [Documentation](.cursor/rules/documentation.mdc) — when writing or editing documentation: the README, files under `docs/`, and other prose for readers.
+- Follow this [style guide for documentation](.cursor/rules/documentation.mdc) — when writing or editing documentation: the README, files under `docs/`, and other prose for readers. Aim to make documentation readable for a human who has no prior knowledge of this project.
+- Always update [docs/description.md](docs/description.md) as necessary, including any relevant diagrams, after making changes to the codebase. Use [docs/glossary.md](docs/glossary.md) to explain any new terms that might not be obvious to the reader.

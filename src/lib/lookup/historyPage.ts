@@ -33,6 +33,38 @@ export function lookupPageFromNewest(
   };
 }
 
+/**
+ * True when `page` is already the start of `shown`.
+ * Older rows in `shown` can stay while `page.next` is set.
+ * A page with no `next` is the whole history, so extra rows do not match.
+ */
+export function newestHistoryMatches(
+  shown: readonly LookupItem[],
+  page: LookupPage,
+): boolean {
+  const fetched = page.lookups;
+  if (page.next === null) {
+    if (shown.length !== fetched.length) return false;
+  } else if (shown.length < fetched.length) {
+    return false;
+  }
+  for (let i = 0; i < fetched.length; i++) {
+    const current = shown[i];
+    const incoming = fetched[i];
+    if (
+      !current ||
+      !incoming ||
+      current.id !== incoming.id ||
+      current.surface !== incoming.surface ||
+      current.lemma !== incoming.lemma ||
+      current.status !== incoming.status
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function isLookupCursor(value: unknown): value is LookupCursor {
   if (!value || typeof value !== "object") return false;
   const cursor = value as { looked_up_at?: unknown; id?: unknown };

@@ -55,6 +55,8 @@ import type { StorageNoteApi } from "./useStorageNote";
 export type RemoteLibrarySink = {
   onTextMissing: () => void;
   onHistory: (page: LookupPage) => void;
+  /** Newest page only. Leave the list in place when that page is unchanged. */
+  onFocusHistory: (page: LookupPage) => void;
 };
 
 type UseLibraryOptions = {
@@ -83,7 +85,6 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const showFormRef = useRef(true);
   const lastFocusRefreshAtRef = useRef(0);
   const editBaseUpdatedAtRef = useRef<number | null>(null);
-  const streamStatusRef = useRef<string>("disconnected");
   const streamWasDownRef = useRef(true);
   const openLanguageRef = useRef<string | null>(null);
 
@@ -496,7 +497,11 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     applyPreferencesToUi(res.value);
   }
 
-  async function reloadOpenHistory(targetStore: LibraryStore, rows: TextItem[]) {
+  async function reloadOpenHistory(
+    targetStore: LibraryStore,
+    rows: TextItem[],
+    apply: "replace" | "focus" = "replace",
+  ) {
     const open = rows.find((row) => row.id === activeIdRef.current);
     const sink = remoteLibrary.current;
     if (!open) {
@@ -509,13 +514,22 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
       noteUnauthorized(historyRes.error.code);
       return;
     }
-    sink?.onHistory(historyRes.value);
+    if (apply === "focus") sink?.onFocusHistory(historyRes.value);
+    else sink?.onHistory(historyRes.value);
   }
 
   async function catchUp(targetStore: LibraryStore) {
     const rows = await reloadTextsFromStore(targetStore);
     if (!rows || storeRef.current !== targetStore) return;
     await reloadOpenHistory(targetStore, rows);
+    if (storeRef.current !== targetStore) return;
+    await reloadPreferences(targetStore);
+  }
+
+  async function refreshOnFocus(targetStore: LibraryStore) {
+    const rows = await reloadTextsFromStore(targetStore);
+    if (!rows || storeRef.current !== targetStore) return;
+    await reloadOpenHistory(targetStore, rows, "focus");
     if (storeRef.current !== targetStore) return;
     await reloadPreferences(targetStore);
   }
@@ -546,9 +560,11 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   }
 
   const catchUpRef = useRef(catchUp);
+  const refreshOnFocusRef = useRef(refreshOnFocus);
   const reloadTextsRef = useRef(reloadTextsFromStore);
   useLayoutEffect(() => {
     catchUpRef.current = catchUp;
+    refreshOnFocusRef.current = refreshOnFocus;
     reloadTextsRef.current = reloadTextsFromStore;
   });
 
@@ -561,10 +577,6 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
       applyLibraryEvent(data);
     },
   });
-
-  useLayoutEffect(() => {
-    streamStatusRef.current = streamStatus;
-  }, [streamStatus]);
 
   useEffect(() => {
     if (!userId) return;
@@ -590,11 +602,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
         return;
       }
       lastFocusRefreshAtRef.current = now;
-      if (streamStatusRef.current === "connected") {
-        void reloadTextsRef.current(targetStore);
-        return;
-      }
-      void catchUpRef.current(targetStore);
+      void refreshOnFocusRef.current(targetStore);
     }
 
     function onVisibilityChange() {
