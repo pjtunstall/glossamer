@@ -3,7 +3,7 @@
 ## Table of contents
 
 - [What is this?](#what-is-this)
-- [What is it made of?](#what-is-it-made-of)
+- [What is it made with?](#what-is-it-made-with)
 - [How does it work?](#how-does-it-work)
 - [What remains to be done?](#what-remains-to-be-done)
 - [Credits](#credits)
@@ -16,9 +16,9 @@ You don't need an account to use it. If you prefer not to sign in, your texts, l
 
 Alternatively, you can sign in with GitHub or Google. In that case, your data will be saved to the cloud and synced across your devices.
 
-## What is it made of?
+## What is it made with?
 
-- [Next.js](https://nextjs.org) (App Router) and React
+- [Next.js](https://nextjs.org) App Router and [React](https://react.dev/)
 - [TypeScript](https://www.typescriptlang.org)
 - [Tailwind CSS](https://tailwindcss.com)
 - [Dexie](https://dexie.org) / IndexedDB (guest storage and shared local definition cache)
@@ -26,7 +26,8 @@ Alternatively, you can sign in with GitHub or Google. In that case, your data wi
 - [Redis](https://redis.io) via [Upstash](https://upstash.com) (shared rate limiting and event-stream for cross-device synchronization)
 - [Better Auth](https://www.better-auth.com) (GitHub and Google OAuth)
 - [Wiktapi](https://api.wiktapi.dev) (Wiktionary definitions)
-- [Vitest](https://vitest.dev)
+- [Vitest](https://vitest.dev) on [Vite](https://vite.dev/) (unit tests)
+- [Cursor](https://cursor.com) (IDE and agents)
 
 ## How does it work?
 
