@@ -317,7 +317,7 @@ flowchart LR
 
 Source texts, and the sentences around clicked words, are personal content. In guest mode they stay in this browser’s `glossamer-guest` IndexedDB. When signed in they are stored in Neon Postgres. They are never sent to Wiktapi — only the individual headword is.
 
-Wiktionary glosses, examples, [IPA](glossary.md#ipa), and inflection forms are shown in the panel and cached locally in `glossamer-definitions`. They are not written to Postgres.
+Wiktionary glosses, examples, [IPA](glossary.md#ipa), and inflection forms are shown in the panel and cached locally in `glossamer-definitions`. They are not written to Postgres. Each sense in an entry is numbered from 1, in the order that entry lists the senses.
 
 ## Lookup behavior
 
