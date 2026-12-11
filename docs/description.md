@@ -172,7 +172,7 @@ All tunable limits live in `src/lib/config.ts`. Postgres `CHECK` constraints, th
 | `LANGUAGE_LIST_TTL_MS` | 86,400,000 | How long this process reuses a language list without taking a token. |
 | `DEFINITION_SCHEMA_VERSION` | 3 | Stale cached entries are dropped and refetched. The browser sends this number as `v` on `GET /api/define`, so an older CDN copy is not reused. Version 3 stores “Old Khmer” for `okz`. Version 2 stored the language name, and that code was stored as `okz`. |
 | `LOOKUP_STRIP_DIACRITICS_LANGS` | `ang`, `la` | Request only the [headword](glossary.md#headword) with [diacritics](glossary.md#diacritic) removed. Every other language requests the marked spelling first, then the unmarked spelling. |
-| `LOOKUP_ETH_TO_THORN_LANG` | `ang` | Also try lowercase eth rewritten to thorn. History still stores the clicked spelling. |
+| `LOOKUP_ETH_TO_THORN_LANG` | `ang` | Rewrite eth (`ð`, `Ð`) to thorn (`þ`, `Þ`) on each requested form. History still stores the clicked spelling. |
 
 The text quota for each user sums the UTF-8 byte lengths of `title`, `language`, `language_label`, and `content` (`utf8ByteLength` in the browser, `octet_length` in Postgres), compared with 20 MiB. In Postgres, `octet_length` reads each column’s uncompressed length from its row or TOAST header without decompressing stored text. Before a text is inserted or its text fields are updated, `texts_enforce_user_quota` takes an [advisory lock](glossary.md#advisory-lock) for that user until the transaction ends and sums `WHERE user_id = NEW.user_id AND id <> NEW.id`, so in-place edits enforce the 20 MiB cap without double-counting the row’s previous bytes. Lookup history and context sentences use the same kind of per-user advisory lock and a row count: past 10,000 of either kind, a new id is refused and older rows stay.
 
@@ -321,19 +321,36 @@ Wiktionary glosses, examples, [IPA](glossary.md#ipa), and inflection forms are s
 
 ## Lookup behavior
 
-Candidate headwords (`normaliseHeadwords`) start with the [NFC](glossary.md#nfc) surface. Next is that string, lowercased in the language of the text ([`segmenterLocale`](glossary.md#segmenter)). Any uses the [root locale](glossary.md#root-locale) `und`, not the browser’s locale. For every language except Latin and Old English, those two forms are then requested again with [diacritics](glossary.md#diacritic) removed. The marked spelling is asked first. The unmarked spelling is asked only when the marked spelling returned no entry. For Latin (`la`) and Old English (`ang`), diacritics are removed before either form is requested. Wiktapi indexes those headwords without length marks, and the marked spelling is not requested. For Old English, the lowercase form is also requested with `ð` rewritten to `þ`. Eth stays in the request, because it is a letter. The first candidate that returns at least one entry wins. Highlighting and form-of deduplication use the same fold. With language Any (`?`), the define route omits Wiktapi’s `lang` filter and keeps entries for every language. The word response does not name those languages. The server then requests `/definitions` for the same spelling and copies each entry’s language and part of speech onto it. The panel shows that language name above the headword. Any follows the general rule, so a marked Latin or Old English spelling is requested as written and then without marks.
+`normaliseHeadwords` builds the list of candidate [headwords](glossary.md#headword) from the clicked [surface](glossary.md#surface) as follows:
+
+1. The [NFC](glossary.md#nfc) surface.
+2. Lowercase, as defined by the language of the text ([`segmenterLocale`](glossary.md#segmenter)). (If the language is Any (`?`), we use the [root locale](glossary.md#root-locale) `und` rather than the browser’s locale.)
+
+If the surface is marked with diacritics [diacritics](glossary.md#diacritic), we also request unmarked forms:
+
+3. The surface with the diacritics removed.
+4. The lowercase form with the diacritics removed.
+
+The lookup keeps the first spelling that returns at least one entry. Highlighting and form-of deduplication use this same lowercase.
+
+For Latin (`la`) and Old English (`ang`), Wiktapi indexes headwords without diacritics, so, when the passage’s chosen language is one of these, we only send 3 and 4. For Old English, Wiktapi normalizes eth to thorn, so we convert `ð` to `þ`, and `Ð` to `Þ`. The history row still stores the clicked spelling.
+
+When the passage’s chosen language is Any (`?`), the define route omits Wiktapi’s `lang` filter and keeps entries for every language. The word response does not name those languages. The server then requests `/definitions` for the same spelling and copies each entry’s language and part of speech onto it. The panel shows that language name above the headword.
+
+Latin and Old English forms with diacritics are sent, of necessity, when the language chosen for the passage is Any (`?`), since we cannot know, in advance the language of the word itself. Unfortunately, we cannot convert Old English eth to thorn for a passage with language Any (`?`) as that would interfere with the rules for other languages, such as Icelandic and Faroese.
 
 ```mermaid
 flowchart TD
   surface["Clicked surface NFC"] --> lower["Lowercase in text locale"]
   lower --> langKind{"Language?"}
-  langKind -->|"la / ang"| stripFirst["Strip diacritics before request"]
+  langKind -->|"la"| stripFirst["Strip diacritics before request"]
+  langKind -->|"ang"| angRequest["Strip diacritics and rewrite eth to thorn"]
   langKind -->|"other / Any"| marked["Request marked spelling"]
   stripFirst --> try["Try candidates in order"]
+  angRequest --> try
   marked -->|miss| unmarked["Request unmarked spelling"]
   marked -->|hit| win["First non-empty entry wins"]
   unmarked --> try
-  stripFirst -->|"ang also ð→þ"| try
   try --> win
   win --> formOf{"Single form-of / alt-of target?"}
   formOf -->|"yes, depth < 3"| follow["Auto-follow next page"]

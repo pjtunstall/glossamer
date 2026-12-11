@@ -14,8 +14,12 @@ describe("normaliseHeadwords", () => {
     expect(normaliseHeadwords("Wǣron", "ang")).toEqual(["Wæron", "wæron"]);
   });
 
-  it("rewrites Old English eth to thorn on the lowercase candidates", () => {
-    expect(normaliseHeadwords("Wið", "ang")).toEqual(["Wið", "wið", "wiþ"]);
+  it("rewrites Old English eth to thorn on the forms it requests", () => {
+    expect(normaliseHeadwords("Wið", "ang")).toEqual(["Wiþ", "wiþ"]);
+    expect(normaliseHeadwords("wið", "ang")).toEqual(["wiþ"]);
+    expect(normaliseHeadwords("Ðæt", "ang")).toEqual(["Þæt", "þæt"]);
+    expect(normaliseHeadwords("Wīð", "ang")).toEqual(["Wiþ", "wiþ"]);
+    expect(normaliseHeadwords("Wið", "?")).toEqual(["Wið", "wið"]);
   });
 
   it("tries a marked spelling first, then the same spelling without diacritics", () => {

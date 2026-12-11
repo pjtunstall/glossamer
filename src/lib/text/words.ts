@@ -70,9 +70,9 @@ export function lookupStripsDiacritics(lang: string): boolean {
   return STRIP_DIACRITICS_LANGS.has(lang);
 }
 
-/** Wiktapi OE headwords use þ; rewrite eth after lowercasing for the request. */
+/** Wiktapi OE headwords use þ; rewrite ð and Ð to thorn for the request. */
 function replaceEthWithThorn(value: string): string {
-  return value.replaceAll("ð", "þ");
+  return value.replaceAll("ð", "þ").replaceAll("Ð", "Þ");
 }
 
 /**
@@ -82,15 +82,18 @@ function replaceEthWithThorn(value: string): string {
  * removed come after those, and only a form that is not already listed.
  * Latin and Old English are indexed without length marks, so a request
  * that still has those marks misses. Those two languages are queried only
- * after diacritics are removed. Old English also tries the lowercase form
- * with eth rewritten to thorn. Eth and thorn are letters, so eth is still
- * requested.
+ * after diacritics are removed. Old English headwords are indexed with
+ * thorn, so ð and Ð are rewritten to þ and Þ on the forms returned here.
  */
 export function normaliseHeadwords(surface: string, lang: string): string[] {
   const exact = surface.normalize("NFC");
   const stripsFirst = lookupStripsDiacritics(lang);
-  const spelled = stripsFirst ? stripDiacritics(exact) : exact;
-  const lower = foldForLanguage(spelled, lang);
+  let spelled = stripsFirst ? stripDiacritics(exact) : exact;
+  let lower = foldForLanguage(spelled, lang);
+  if (lang === LOOKUP_ETH_TO_THORN_LANG) {
+    spelled = replaceEthWithThorn(spelled);
+    lower = replaceEthWithThorn(lower);
+  }
   const candidates: string[] = [];
   const push = (candidate: string) => {
     if (!candidates.includes(candidate)) candidates.push(candidate);
@@ -101,10 +104,6 @@ export function normaliseHeadwords(surface: string, lang: string): string[] {
   if (!stripsFirst) {
     push(stripDiacritics(spelled));
     push(stripDiacritics(lower));
-  }
-
-  if (lang === LOOKUP_ETH_TO_THORN_LANG) {
-    push(replaceEthWithThorn(lower));
   }
 
   return candidates;

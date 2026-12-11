@@ -91,8 +91,9 @@ export const FORM_OF_MAX_DEPTH = 3;
 export const LOOKUP_STRIP_DIACRITICS_LANGS = ["ang", "la"] as const;
 
 /**
- * Old English: Wiktapi indexes with thorn (þ); eth (ð) in the surface
- * is rewritten to þ for the request only. History still stores eth.
+ * Old English: Wiktapi indexes with thorn (þ). Eth in the surface
+ * (ð, Ð) is rewritten to thorn (þ, Þ) for the request only. History
+ * still stores the clicked spelling.
  */
 export const LOOKUP_ETH_TO_THORN_LANG = "ang";
 
