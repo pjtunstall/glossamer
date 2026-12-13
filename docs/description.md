@@ -1,6 +1,6 @@
 # Glossamer
 
-Glossamer is a single-page web app for language learners. The user picks a language and pastes a passage into the app, then clicks a word to see its definition beside the text. Definitions come from [Wiktapi](https://api.wiktapi.dev) (`GET /v1/en/word/…`), which serves Wiktionary data processed by [Kaikki](glossary.md#kaikki). Rather than calling Wiktapi directly, the browser calls Glossamer’s own route handlers, which fetch the response, then trim, and cache it, before passing it on to the browser.
+Glossamer is a single-page web app for language learners. The user picks a language and pastes a passage into the app, then clicks a word to see its definition beside the text. Definitions come from [Wiktapi](https://api.wiktapi.dev) (`GET /v1/en/word/…`), which serves Wiktionary data processed by [Kaikki](glossary.md#kaikki).
 
 The app works with or without an account. Either way, Wiktionary definitions are cached locally in a shared IndexedDB database (`glossamer-definitions`, 100 MB [LRU](glossary.md#lru)). In guest mode, the app stores user-specific data (texts, lookup history, and [context sentences](glossary.md#context-sentence) in [IndexedDB](glossary.md#indexeddb) (`glossamer-guest`) and preferences) in [`localStorage`](glossary.md#localstorage). When signed in, user-specific data is read and written against a Postgres database hosted by [Neon](glossary.md#neon). Sign-in is via GitHub or Google.
 
@@ -28,7 +28,7 @@ This document describes the code as it runs, including its limits, failure modes
   - [Outbound (Wiktapi)](#outbound-wiktapi)
   - [Auth](#auth)
   - [Vercel Firewall](#vercel-firewall)
-- [Reviewer notes](#reviewer-notes)
+- [Polish](#polish)
 
 ## Stack and entry points
 
@@ -94,8 +94,6 @@ Every response sends `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame
 
 In a landscape layout, definitions are on the left and the reader is on the right. In a portrait layout, the reader is on top, and definitions stay hidden until the header toggle or a word click opens them.
 
-The scrolling area in each panel fades across a short band at the top and at the bottom. A band is present only when more content lies past that edge. When the content fits, or that edge of the content is already in view, that band is absent. While the definitions column shows its sticky History or Back bar, the top band starts at the bottom of that bar. The bar stays solid, and the text just under it fades. The bar’s height is measured when the bar appears and whenever that height changes, and the measurement is written on the scrolling area as `--fade-top`. The toolbars and the Wiktionary attribution are outside the scrolling area, so they do not fade.
-
 ```mermaid
 flowchart TD
   paste["Paste / edit a text"] --> read["Read one page at a time"]
@@ -111,7 +109,7 @@ flowchart TD
   server --> account["Sign out / clear data / close account"]
 ```
 
-The first HTML is the header alone, with the mark spinning. A status sentence waits 200ms. If the shell is still up, a guest load says “Checking for saved texts…”. A signed-in load switches to “Loading saved texts…” as soon as the session is known, before `store.bootstrap()` returns, including when the account has no texts. A load that finishes within those 200ms shows neither sentence. Once the app is showing, the same mark spins during a lookup, while the session or the language list is still loading, while a provider sign-in request is in flight, while sign-out is in progress, and while guest data is being brought into the account.
+The first HTML is the header alone, with the Glossamer cobweb logo spinning. A status sentence waits 200ms. If the shell is still up, a guest load says “Checking for saved texts…”. A signed-in load switches to “Loading saved texts…” as soon as the session is known, before `store.bootstrap()` returns, including when the account has no texts. A load that finishes within those 200ms shows neither sentence. Once the app is showing, the same logo spins during a lookup, while the session or the language list is still loading, while a provider sign-in request is in flight, while sign-out is in progress, and while guest data is being brought into the account.
 
 **Add a text.** The user searches the Wiktapi language list (plus a synthetic “Any | ?”), pastes a passage, and optionally types a title. Submit refuses a passage longer than 20,000 Unicode [code points](glossary.md#code-point), which are not [UTF-16](glossary.md#utf-16) units. When the text fits, `store.createText` writes it to `glossamer-guest` (when signed out) or `POST /api/texts` (when signed in). Titles are automatically disambiguated against existing saved texts (`Title 2`, `Title 3`, …). The reader shows one page at a time.
 
@@ -128,7 +126,7 @@ Sign-in also performs a best-effort cleanup (`cleanupLegacyUserDb`) of any legac
 
 **Export / import.** Export downloads the active library as a version 1 JSON file. When the user is signed out, `GuestStore.exportAll` builds that file. When the user is signed in, `GET /api/account/export` builds it, and the route refuses the call unless the session is younger than 10 minutes. Import replaces texts, lookups, and contexts, and it updates preferences when the file includes them. Signed out, import checks the file and replaces `glossamer-guest` in one IndexedDB transaction. `glossamer-definitions` stays as it is. Signed in, a confirmation says that the file replaces the account, that any row absent from the file is deleted, and that a file over a size limit is not imported. Confirming calls `POST /api/account/import`. That route checks the same 10-minute window, validates the file, and replaces the server rows in one Postgres transaction. The UI then reloads. If the signed-in session is older than 10 minutes, the browser stores the pending action and sends the user through OAuth, or through a short provider picker when more than one provider is linked. For import, the browser also stores the chosen file in `glossamer-pending-import` until the recent session returns, the user cancels, or the confirm fails. After the recent session returns, the export downloads, or the import runs, without asking again.
 
-Info and legal copy are in the reader panel (`AppShell`). Dictionary text is rendered as React text nodes. The app does not use `dangerouslySetInnerHTML`. External links use `target="_blank"` and `rel="noreferrer"`.
+Info and legal copy are in the reader panel (`AppShell`).
 
 ## Configuration
 
@@ -189,7 +187,7 @@ The paste form’s `draftLanguage` and `draftLanguageLabel` are form state. Choo
 Browser IndexedDB databases:
 
 - `glossamer-guest` (`src/lib/db/guestDb.ts`, Dexie version 7) — used only when signed out. Version 6 dropped legacy `definitions`, `deletions`, and `meta` stores and stripped sync metadata from existing guest rows. Version 7 adds the `[language+looked_up_at+id]` index so a history page can be read without loading every row.
-- `glossamer-definitions` (`src/lib/db/definitionsDb.ts`, Dexie version 1) — shared public Wiktionary cache used by both guest and signed-in sessions. Holds no personal data.
+- `glossamer-definitions` (`src/lib/db/definitionsDb.ts`, Dexie version 1) — shared public Wiktionary cache used by both guest and signed-in sessions. Holds no personal data, and it remains when the user signs in or out.
 - `glossamer-pending-import` (`src/lib/pendingImportPayload.ts`) — one JSON value, the signed-in import file, held only while the user confirms a recent session. The value is removed when the import runs, when the user cancels, when the confirm fails, and when a later page load has no pending import.
 
 | Database / Store | Contents | Evicted automatically? |
@@ -367,7 +365,7 @@ Network errors, timeouts, HTTP 429, and a genuine miss are not written to histor
 
 `fetchDefine` keeps an in-memory session cache of hits only, for the lifetime of the page. An empty 404 is not stored there. Empty responses, overlong responses, and error responses from `/api/define`, including 400, 429, 502, and 504, use `Cache-Control: no-store`. Successful definitions use `Cache-Control: public, s-maxage=86400, stale-while-revalidate=604800`. An Any response that still has no language name is shown, and it is not stored in the session cache, in `glossamer-definitions`, or at the CDN. A define request that does not finish within `LOOKUP_FETCH_TIMEOUT_MS` (20 seconds) fails once. The panel clears “Looking up…”, shows the error and Try again, and writes nothing. The server answers 504 with `no-store`. Try again is the only retry. The Wiktapi token bucket waits at most 5 seconds from the moment the lookup asks for a token, then returns 429. That wait is not a retry. The bucket is stored in Redis and shared by every running copy. A caller beyond the burst of 8 on that process is refused immediately and does not join the queue. If Redis does not answer, the lookup proceeds without waiting. The route answers 400, and does not take a token, when the word is longer than 500 code points, or when a language code other than Any is longer than 32.
 
-Found definitions are written to `glossamer-definitions` under the Wiktapi page title (`entry.word`) and also under the headword that was requested, so the next lookup of the clicked surface finds the hit immediately. Both the session cache and `glossamer-definitions` store hits only.
+Found definitions are written to `glossamer-definitions` under the Wiktapi page title (`entry.word`) and also under the headword that was requested, so the next lookup of the clicked surface finds the hit immediately. The session cache, `glossamer-definitions`, and the CDN store hits only.
 
 The context sentence (`contextSentenceForOffset`) is the `Intl.Segmenter` sentence that contains the click, when that sentence is at most 300 code points. Otherwise it is a window of 300 code points around the word, cut on spaces and never inside a [surrogate pair](glossary.md#surrogate-pair). That string is stored on the history row (clamped to 600 code points). When a lemma is settled and the sentence is non-empty, the 300-code-point sentence is also stored in `contexts` under its deterministic `contextId(language, lemma, sentence)` if that triple is new. On the server (`POST /api/lookups` and `PATCH /api/lookups/[id]`), the context insert runs inside a savepoint so hitting the 10,000-row context cap sets `contextError` without failing the lookup itself. A miss gets neither a history row nor a context row. A header search stores an empty sentence when the word is found, and an empty sentence is not inserted into `contexts`.
 
@@ -396,7 +394,7 @@ flowchart TD
 
 ### Cross-device library events
 
-A signed-in change is committed to Postgres, then the route publishes a [library event](glossary.md#library-event) (`emitLibraryChange` in `src/lib/realtime/libraryEvents.ts`). Guest rows stay in this browser. Signed-in rows stay in Postgres. Another device receives a library event for that write. The app does not copy those rows into a per-user IndexedDB database.
+A signed-in change is committed to Postgres, then the route publishes a [library event](glossary.md#library-event) (`emitLibraryChange` in `src/lib/realtime/libraryEvents.ts`). Guest rows stay in this browser. Signed-in rows stay in Postgres. Another device receives a library event for that write. The app does not copy those rows into a per-user IndexedDB database, and the Postgres tables do not keep a revision of each row for later sync.
 
 The event name is `library.changed`. It names a scope and, for a lookup, a language. The row itself is loaded by the GET that follows. The passage stays out of the event. A text or library event reloads `GET /api/texts`, which returns every passage. That download is the same one a same-browser tab already does on `BroadcastChannel`.
 
@@ -571,11 +569,13 @@ flowchart TD
 
 The reader attaches one click handler. It reads `data-word` and `data-start` from the button. `data-start` is an offset into the page, added to the page’s absolute start. Highlighting folds case in the language of the text.
 
+The passage and the dictionary text are rendered as React text nodes. Markup in them is shown as characters. The app does not use `dangerouslySetInnerHTML`. External links use `target="_blank"` and `rel="noreferrer"`.
+
 ## Call graphs
 
 ### Page load
 
-The document renders the header, with the mark spinning, and no sentence. The sentence waits 200ms. A guest load that is still up says “Checking for saved texts…”. A signed-in load says “Loading saved texts…” as soon as the session is known, before bootstrap returns. A load that finishes within 200ms shows neither line. Neither line is in the server HTML.
+The document renders the header, with the logo spinning, and no sentence. The sentence waits 200ms. A guest load that is still up says “Checking for saved texts…”. A signed-in load says “Loading saved texts…” as soon as the session is known, before bootstrap returns. A load that finishes within 200ms shows neither line. Neither line is in the server HTML.
 
 ```mermaid
 flowchart TD
@@ -716,26 +716,6 @@ Better Auth’s own limiter on `/api/auth/*` is held in memory, per isolate. Sig
 
 The Hobby plan allows one rate-limit rule in the firewall (`lookups`: Request Path equals `/api/define` or `/api/languages`, fixed window of 120 requests per 60 seconds per IP address → 429). Together with the per-isolate `DEFINE_INBOUND_*` burst bucket and the shared Redis outbound Wiktapi bucket, this bounds public lookup traffic across the deployment while authenticated routes rely on the shared per-user Redis `ACCOUNT_INBOUND_*` bucket.
 
-## Reviewer notes
+## Polish
 
-These are behaviors of the current code that are easy to miss from the product description alone.
-
-**No per-user IndexedDB mirror or sync state when signed in.** Signed-in personal data lives directly in Neon Postgres (`texts`, `lookups`, `contexts`, `preferences`), and `glossamer-guest` is used only while signed out. `glossamer-pending-import` holds a chosen import file until that import request runs. A committed write publishes a [library event](glossary.md#library-event) so other signed-in tabs reload those rows over HTTP. Legacy `glossamer-user-{id}` databases from earlier builds are deleted best-effort upon sign-in.
-
-**A passage edit matches the millisecond loaded into the form.** `PATCH` and `DELETE /api/texts/[id]` send that `updated_at`. The row changes only when the stored millisecond is the same. A newer row comes back as HTTP 409 with the current text, and the saving tab drops its draft. An event that arrives while the paste form is open reloads the list and leaves the draft.
-
-**Idempotent client UUIDs make single transient retries safe.** `POST /api/texts` and `POST /api/lookups` accept a client-minted UUID (`ON CONFLICT (user_id, id) DO NOTHING`), so if a response drops in flight and `apiFetchJson` retries once after a wait of up to 1.5s, the server returns the already-inserted row with HTTP `200` rather than creating a duplicate.
-
-**Caps protect storage without silently deleting user data.** Each user can store 20 MiB of UTF-8 texts, 10,000 lookup rows, and 10,000 context rows. Any insert or edit past a cap is refused in `GuestStore` and by Postgres triggers (`texts_enforce_user_quota`, `lookups_enforce_user_cap`, `contexts_enforce_user_cap`) without evicting older user rows. On `POST /api/lookups` and `PATCH /api/lookups/[id]`, context insertion runs inside a savepoint so hitting the 10,000-row context cap leaves the lookup row saved and surfaces `contextError` separately.
-
-**Context sentences have deterministic NFC ids and automatic orphan cleanup.** `contextId(language, lemma, sentence)` hashes the NFC-normalized triple into `ctx_<43 base64url chars>`. Deleting a lookup deletes its context row in the same transaction only when no remaining lookup for `(language, lemma)` shares `clampContextSentence(sentence)`.
-
-**The Wiktionary definition cache is shared and contains no personal data.** `glossamer-definitions` caches public trimmed Wiktionary responses up to 100 MB (LRU) across both guest and signed-in sessions, so signing in or out does not discard cached dictionary entries.
-
-**A miss is not cached, and it is not written to history.** Neither the session cache, `glossamer-definitions`, nor the CDN stores an empty definition. A click in the text, a header search, and “Try another form” write a lookup row only when the word is found. A `not_found` row from an import is still listed, and clicking it upgrades it in place (`PATCH /api/lookups/[id]`) when found.
-
-**OAuth provider token columns stay null.** Better Auth’s `account` table still has `access_token`, `refresh_token`, and `id_token`. The hooks for create and update write null, and `drizzle/0008_null_oauth_tokens.sql` cleared rows that already had a token.
-
-**Dictionary content is untrusted text, and it is rendered as text.** Trimmed glosses and the user’s own passage go through React children — never `dangerouslySetInnerHTML`. The server stops reading Wiktapi responses at 8 MiB, and `glossamer-definitions` is capped at 100 MB.
-
-**No path in the app sends the passage to Wiktapi.** Only individual headwords are requested, and only from the server.
+The scrolling area in each panel fades across a short band at the top and at the bottom. A band is present only when more content lies past that edge. When the content fits, or that edge of the content is already in view, that band is absent. While the definitions column shows its sticky History or Back bar, the top band starts at the bottom of that bar. The bar stays solid, and the text just under it fades. The bar’s height is measured when the bar appears and whenever that height changes, and the measurement is written on the scrolling area as `--fade-top`. The toolbars and the Wiktionary attribution are outside the scrolling area, so they do not fade.
