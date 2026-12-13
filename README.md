@@ -31,12 +31,12 @@ Alternatively, you can sign in with GitHub or Google. In that case, your data wi
 
 ## How does it work?
 
-There is a detailed, but as-yet largely AI-generated [description](docs/description.md). When I have time, I'd like to rewrite this to make it more readable.
+There is a detailed, but as-yet largely AI-generated [description](docs/description.md). When I have time, I'd like to review this and rewrite anything that's still hard to read.
 
 ## What remains to be done?
 
 - Clarify the terminology in variable names and documentation
-- Rewrite the [docs/description](docs/description.md)
+- Edit the [docs/description](docs/description.md)
 
 See further: [docs/outstanding-issues.md](docs/outstanding-issues.md).
 

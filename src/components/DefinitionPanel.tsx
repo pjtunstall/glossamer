@@ -533,6 +533,35 @@ function HistoryList({
   );
 }
 
+/** Sticky History / Back bar. Its height is the top fade’s offset. */
+function StickyDefinitionToolbar({ children }: { children: React.ReactNode }) {
+  const barRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    const root = bar?.closest(".panel__body");
+    if (!(bar instanceof HTMLElement) || !(root instanceof HTMLElement)) return;
+
+    const apply = () => {
+      const height = bar.getBoundingClientRect().height;
+      root.style.setProperty("--fade-top", `${height}px`);
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(bar);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--fade-top");
+    };
+  }, []);
+
+  return (
+    <div className="definition-toolbar" ref={barRef}>
+      {children}
+    </div>
+  );
+}
+
 export function DefinitionPanel({
   languageCode,
   languageLabel,
@@ -609,7 +638,7 @@ export function DefinitionPanel({
   if (showWordSearch) {
     return (
       <div className="definition-stack">
-        <div className="definition-toolbar">
+        <StickyDefinitionToolbar>
           <button
             type="button"
             className="btn btn--quiet"
@@ -617,7 +646,7 @@ export function DefinitionPanel({
           >
             ← Back
           </button>
-        </div>
+        </StickyDefinitionToolbar>
         <div className="definition-empty">
           <p className="definition-empty__word">word</p>
           <WordSearchForm
@@ -666,7 +695,7 @@ export function DefinitionPanel({
   if (lookup.status === "not_found") {
     return (
       <div className="definition-stack">
-        <div className="definition-toolbar">
+        <StickyDefinitionToolbar>
           <button
             type="button"
             className="btn btn--quiet"
@@ -674,7 +703,7 @@ export function DefinitionPanel({
           >
             ← History
           </button>
-        </div>
+        </StickyDefinitionToolbar>
         <div className="definition-empty">
           <p className="definition-empty__word">{lookup.surface}</p>
           <p>
@@ -700,11 +729,11 @@ export function DefinitionPanel({
 
   return (
     <div className="definition-stack" ref={stackRef}>
-      <div className="definition-toolbar">
+      <StickyDefinitionToolbar>
         <button type="button" className="btn btn--quiet" onClick={onBackToHistory}>
           ← History
         </button>
-      </div>
+      </StickyDefinitionToolbar>
       <p className="definition-surface">
         Clicked: <strong>{lookup.surface}</strong>
         {lookup.lemma ? (

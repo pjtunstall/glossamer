@@ -1,8 +1,8 @@
 # Glossamer
 
-Glossamer is a single-page web app for language learners. The user picks a language and pastes a passage into the app, then clicks a word to see its definition beside the text. Definitions come from [Wiktapi](https://api.wiktapi.dev) (`GET /v1/en/word/…`). Wiktapi serves Wiktionary data that [Kaikki](glossary.md#kaikki) has processed. (Specifically, I’ve used the Wiktapi instance hosted by its author, Alex Lichter.) Rather than calling Wiktapi directly, the browser calls Glossamer’s own route handlers, which fetch the response, then trim, and cache it, before passing it on to the browser.
+Glossamer is a single-page web app for language learners. The user picks a language and pastes a passage into the app, then clicks a word to see its definition beside the text. Definitions come from [Wiktapi](https://api.wiktapi.dev) (`GET /v1/en/word/…`), which serves Wiktionary data processed by [Kaikki](glossary.md#kaikki). Rather than calling Wiktapi directly, the browser calls Glossamer’s own route handlers, which fetch the response, then trim, and cache it, before passing it on to the browser.
 
-The app works with or without an account. Either way, Wiktionary definitions are cached locally in a shared IndexedDB database (`glossamer-definitions`, 100 MB [LRU](glossary.md#lru)). In guest mode, the app stores user-specific data (texts, lookup history, and [context sentences](glossary.md#context-sentence) in [IndexedDB](glossary.md#indexeddb) (`glossamer-guest`) and preferences) in [`localStorage`](glossary.md#localstorage). When signed in, user-specific data is read and written directly against a Postgres database hosted by [Neon](glossary.md#neon). Sign-in is via GitHub or Google.
+The app works with or without an account. Either way, Wiktionary definitions are cached locally in a shared IndexedDB database (`glossamer-definitions`, 100 MB [LRU](glossary.md#lru)). In guest mode, the app stores user-specific data (texts, lookup history, and [context sentences](glossary.md#context-sentence) in [IndexedDB](glossary.md#indexeddb) (`glossamer-guest`) and preferences) in [`localStorage`](glossary.md#localstorage). When signed in, user-specific data is read and written against a Postgres database hosted by [Neon](glossary.md#neon). Sign-in is via GitHub or Google.
 
 This document describes the code as it runs, including its limits, failure modes, and storage model.
 
@@ -93,6 +93,8 @@ Every response sends `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame
 ## What the user can do
 
 In a landscape layout, definitions are on the left and the reader is on the right. In a portrait layout, the reader is on top, and definitions stay hidden until the header toggle or a word click opens them.
+
+The scrolling area in each panel fades across a short band at the top and at the bottom. A band is present only when more content lies past that edge. When the content fits, or that edge of the content is already in view, that band is absent. While the definitions column shows its sticky History or Back bar, the top band starts at the bottom of that bar. The bar stays solid, and the text just under it fades. The bar’s height is measured when the bar appears and whenever that height changes, and the measurement is written on the scrolling area as `--fade-top`. The toolbars and the Wiktionary attribution are outside the scrolling area, so they do not fade.
 
 ```mermaid
 flowchart TD
