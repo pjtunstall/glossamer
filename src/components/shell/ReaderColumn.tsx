@@ -13,6 +13,7 @@ import {
 import { InfoNotice, LegalNotice } from "./ReaderNotices";
 import { TextForm } from "./TextForm";
 import { TextSwitcher } from "./TextSwitcher";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { ChromeApi } from "./useChrome";
 import type { LibraryModel } from "./useLibrary";
 import type { LookupModel } from "./useLookup";
@@ -22,6 +23,7 @@ type ReaderColumnProps = {
   library: LibraryModel;
   chrome: ChromeApi;
   lookup: LookupModel;
+  children: ReactNode;
 };
 
 export function ReaderColumn({
@@ -29,8 +31,21 @@ export function ReaderColumn({
   library,
   chrome,
   lookup,
+  children,
 }: ReaderColumnProps) {
+  const bodyRef = useRef<HTMLDivElement>(null);
   const activeText = library.activeText;
+  const viewKey = chrome.showInfo
+    ? "info"
+    : chrome.showLegal
+      ? "legal"
+      : library.showForm
+        ? "form"
+        : `${library.activeId ?? ""}:${library.pageIndex}`;
+
+  useLayoutEffect(() => {
+    bodyRef.current?.scrollTo(0, 0);
+  }, [viewKey]);
   const showForm = library.showForm;
   const switcherLabel = showForm
     ? "Back to a text…"
@@ -78,8 +93,7 @@ export function ReaderColumn({
                   showForm || !activeText ? undefined : switcherLabel
                 }
                 onSelect={(id) => {
-                  library.setActiveId(id);
-                  library.setShowForm(false);
+                  library.openText(id);
                 }}
               />
               <div className="reader-toolbar__text-actions">
@@ -121,7 +135,7 @@ export function ReaderColumn({
                 className="btn btn--ghost reader-pager__btn"
                 aria-label="First page"
                 disabled={library.pageIndex === 0}
-                onClick={() => library.setPageIndex(0)}
+                onClick={() => library.showPage(0)}
               >
                 <PageFirstIcon />
               </button>
@@ -130,9 +144,7 @@ export function ReaderColumn({
                 className="btn btn--ghost reader-pager__btn"
                 aria-label="Previous page"
                 disabled={library.pageIndex === 0}
-                onClick={() =>
-                  library.setPageIndex((index) => Math.max(0, index - 1))
-                }
+                onClick={() => library.showPage(library.pageIndex - 1)}
               >
                 <PagePrevIcon />
               </button>
@@ -144,11 +156,7 @@ export function ReaderColumn({
                 className="btn btn--ghost reader-pager__btn"
                 aria-label="Next page"
                 disabled={library.pageIndex >= library.pages.length - 1}
-                onClick={() =>
-                  library.setPageIndex((index) =>
-                    Math.min(library.pages.length - 1, index + 1),
-                  )
-                }
+                onClick={() => library.showPage(library.pageIndex + 1)}
               >
                 <PageNextIcon />
               </button>
@@ -157,9 +165,7 @@ export function ReaderColumn({
                 className="btn btn--ghost reader-pager__btn"
                 aria-label="Last page"
                 disabled={library.pageIndex >= library.pages.length - 1}
-                onClick={() =>
-                  library.setPageIndex(library.pages.length - 1)
-                }
+                onClick={() => library.showPage(library.pages.length - 1)}
               >
                 <PageLastIcon />
               </button>
@@ -168,7 +174,8 @@ export function ReaderColumn({
         </div>
       ) : null}
 
-      <div className="panel__body">
+      <div className="panel__body" ref={bodyRef}>
+        {children}
         {chrome.showInfo ? (
           <InfoNotice />
         ) : chrome.showLegal ? (

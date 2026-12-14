@@ -22,6 +22,7 @@ This document describes the code as it runs, including its limits, failure modes
 - [Import and export](#import-and-export)
 - [Wiktapi proxy](#wiktapi-proxy)
 - [Rendering and page model](#rendering-and-page-model)
+  - [Reader addresses](#reader-addresses)
 - [Call graphs](#call-graphs)
 - [Rate limiting](#rate-limiting)
   - [Inbound (this app)](#inbound-this-app)
@@ -32,7 +33,7 @@ This document describes the code as it runs, including its limits, failure modes
 
 ## Stack and entry points
 
-- Next.js App Router (`next` 16), with one UI route. `src/app/page.tsx` renders `AppShell`. `AppShell` is the composition root. `useLibrary`, `useLookup`, and `useAccount` own the library, the definitions, and the account flows. The header, the definitions column, the reader column, and the dialogs live under `src/components/shell/`.
+- Next.js App Router (`next` 16). The shell layout (`src/app/(shell)/layout.tsx`) renders `AppShell` for every reader address. `AppShell` is the composition root. `useLibrary`, `useLookup`, and `useAccount` own the library, the definitions, and the account flows. The header, the definitions column, the reader column, and the dialogs live under `src/components/shell/`.
 - Client storage goes through [`LibraryStore`](glossary.md#librarystore) (`src/lib/store/LibraryStore.ts`): `GuestStore` (`src/lib/store/guestStore.ts`) when signed out, backed by [Dexie](glossary.md#dexie) on `glossamer-guest` (`src/lib/db/guestDb.ts`) plus `localStorage` (`src/lib/store/guestPreferences.ts`); and `AccountStore` (`src/lib/store/accountStore.ts`) when signed in, calling authenticated route handlers via `apiFetchJson` (`src/lib/store/apiFetch.ts`). Public dictionary definitions use `glossamer-definitions` (`src/lib/db/definitionsDb.ts`). `glossamer-pending-import` holds a signed-in import file only while that import waits for a [recent session](glossary.md#recent-session).
 - Postgres on Neon via [Drizzle](glossary.md#drizzle) (`src/lib/server/postgres.ts`). App traffic, including Better Auth, uses the [pooled](glossary.md#pool) `DATABASE_URL`, logged in as `glossamer_app`. Migrations and dumps use the direct `DATABASE_URL_UNPOOLED`, logged in as the database owner (`drizzle.config.ts`). `sslmode` is always rewritten to `verify-full`, including when the URL says `disable` or `allow`.
 - Auth is [Better Auth](glossary.md#better-auth) with the Drizzle adapter, and [OAuth](glossary.md#oauth) only (`src/lib/auth.ts`). GitHub and Google are registered only when both the client id and the secret are set. The auth config has no email/password provider. `user.deleteUser` is enabled, and it succeeds only while the session is younger than `SESSION_RECENT_AGE_SECONDS` (10 minutes). Sessions are Better Auth cookies (`nextCookies()`). In production the process refuses to boot unless `BETTER_AUTH_URL` starts with `https://`.
@@ -88,7 +89,7 @@ Authenticated `Library` and `Account` JSON routes send `Cache-Control: private, 
 
 Inbound and outbound rate limits, including the Vercel Firewall rule and Better Auth’s limiter, are described under [Rate limiting](#rate-limiting).
 
-Every response sends `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options:` [`nosniff`](glossary.md#nosniff), `Referrer-Policy: no-referrer`, and `Permissions-Policy: camera=(), microphone=(), geolocation=()`. Document responses also get a nonce CSP from `src/proxy.ts`: `default-src 'self'`, nonce scripts with [`strict-dynamic`](glossary.md#strict-dynamic), `img-src 'self' blob: data:` plus `https://avatars.githubusercontent.com` and `https://*.googleusercontent.com`, `object-src 'none'`, `base-uri 'self'`, and `form-action 'self'`. The home route and the not-found route set `instant = false` and wait for the request, so that nonce can be applied. Neither route is [prerendered](glossary.md#prerender). Development adds `'unsafe-eval'` and does not send [`upgrade-insecure-requests`](glossary.md#upgrade-insecure-requests). Production responses also send [`Strict-Transport-Security`](glossary.md#hsts)`: max-age=63072000; includeSubDomains`. A development server does not send that header, so localhost is not pinned to HTTPS.
+Every response sends `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options:` [`nosniff`](glossary.md#nosniff), `Referrer-Policy: no-referrer`, and `Permissions-Policy: camera=(), microphone=(), geolocation=()`. Document responses also get a nonce CSP from `src/proxy.ts`: `default-src 'self'`, nonce scripts with [`strict-dynamic`](glossary.md#strict-dynamic), `img-src 'self' blob: data:` plus `https://avatars.githubusercontent.com` and `https://*.googleusercontent.com`, `object-src 'none'`, `base-uri 'self'`, and `form-action 'self'`. The shell layout and the not-found route set `instant = false` and wait for the request, so that nonce can be applied. Reader addresses share that layout. Those addresses, and the not-found route, are not [prerendered](glossary.md#prerender). Development adds `'unsafe-eval'` and does not send [`upgrade-insecure-requests`](glossary.md#upgrade-insecure-requests). Production responses also send [`Strict-Transport-Security`](glossary.md#hsts)`: max-age=63072000; includeSubDomains`. A development server does not send that header, so localhost is not pinned to HTTPS.
 
 ## What the user can do
 
@@ -111,7 +112,7 @@ flowchart TD
 
 The first HTML is the header alone, with the Glossamer cobweb logo spinning. A status sentence waits 200ms. If the shell is still up, a guest load says “Checking for saved texts…”. A signed-in load switches to “Loading saved texts…” as soon as the session is known, before `store.bootstrap()` returns, including when the account has no texts. A load that finishes within those 200ms shows neither sentence. Once the app is showing, the same logo spins during a lookup, while the session or the language list is still loading, while a provider sign-in request is in flight, while sign-out is in progress, and while guest data is being brought into the account.
 
-**Add a text.** The user searches the Wiktapi language list (plus a synthetic “Any | ?”), pastes a passage, and optionally types a title. Submit refuses a passage longer than 20,000 Unicode [code points](glossary.md#code-point), which are not [UTF-16](glossary.md#utf-16) units. When the text fits, `store.createText` writes it to `glossamer-guest` (when signed out) or `POST /api/texts` (when signed in). Titles are automatically disambiguated against existing saved texts (`Title 2`, `Title 3`, …). The reader shows one page at a time.
+**Add a text.** The user searches the Wiktapi language list (plus a synthetic “Any | ?”), pastes a passage, and optionally types a title. Submit refuses a passage longer than 20,000 Unicode [code points](glossary.md#code-point), which are not [UTF-16](glossary.md#utf-16) units. When the text fits, `store.createText` writes it to `glossamer-guest` (when signed out) or `POST /api/texts` (when signed in). Titles are automatically disambiguated against existing saved texts (`Title 2`, `Title 3`, …). The reader shows one page at a time. Each page has its own address, so Back and Forward in the browser turn pages.
 
 **Edit a text.** The Edit text button opens that same form, already filled in. Saving an unchanged draft does nothing. While that row is still in the active library, any change — title, language, or passage text — calls `store.updateText`, updating it in place under the same id (`PATCH /api/texts/[id]` when signed in, or in `glossamer-guest` when signed out). A signed-in save sends the millisecond `updated_at` that was loaded into the form. If the stored row is newer, the server returns 409. This tab drops the draft and shows the passage from that response. Signing out or switching accounts while the form is open keeps the draft on screen and clears that id. Saving then calls `store.createText` in the library that is active now. An update that comes back `not_found` does the same. Lookup history stays with the language, not with the text id.
 
@@ -126,7 +127,7 @@ Sign-in also performs a best-effort cleanup (`cleanupLegacyUserDb`) of any legac
 
 **Export / import.** Export downloads the active library as a version 1 JSON file. When the user is signed out, `GuestStore.exportAll` builds that file. When the user is signed in, `GET /api/account/export` builds it, and the route refuses the call unless the session is younger than 10 minutes. Import replaces texts, lookups, and contexts, and it updates preferences when the file includes them. Signed out, import checks the file and replaces `glossamer-guest` in one IndexedDB transaction. `glossamer-definitions` stays as it is. Signed in, a confirmation says that the file replaces the account, that any row absent from the file is deleted, and that a file over a size limit is not imported. Confirming calls `POST /api/account/import`. That route checks the same 10-minute window, validates the file, and replaces the server rows in one Postgres transaction. The UI then reloads. If the signed-in session is older than 10 minutes, the browser stores the pending action and sends the user through OAuth, or through a short provider picker when more than one provider is linked. For import, the browser also stores the chosen file in `glossamer-pending-import` until the recent session returns, the user cancels, or the confirm fails. After the recent session returns, the export downloads, or the import runs, without asking again.
 
-Info and legal copy are in the reader panel (`AppShell`).
+About is `/info` and the legal notice is `/legal`. Both open in the reader panel. If the notice was opened from a passage, Back returns to that passage.
 
 ## Configuration
 
@@ -569,6 +570,24 @@ flowchart TD
 
 The reader attaches one click handler. It reads `data-word` and `data-start` from the button. `data-start` is an offset into the page, added to the page’s absolute start. Highlighting folds case in the language of the text.
 
+### Reader addresses
+
+The shell layout stays mounted while the reader address changes. The header and the definitions column stay with it, so an open lookup remains when you turn a page or open About. The passage text itself stays in the browser. The address only names which reader view to show.
+
+| Address | What the reader shows |
+| --- | --- |
+| `/` | The paste form, when no passage is open. After the library loads a passage and the form is closed, `/` is replaced by that passage’s first page. |
+| `/info` | About Glossamer. |
+| `/legal` | The legal notice. |
+| `/t/{id}` | Redirects to page 1 of that passage. |
+| `/t/{id}/{page}` | One page of a saved passage. `page` starts at 1. `id` is the text id. |
+
+Back and Forward move among those addresses. The pager, the text switcher, About, and the legal notice each add a history entry. If this tab opened the notice, Close uses Back. If you opened `/info` or `/legal` directly, Close replaces that address with the open passage.
+
+The paste form and the edit form stay on the passage address. When no passage is open, the form uses `/`. Moving to a different passage page closes the form. A save that starts from `/` replaces that entry with the new passage.
+
+When the library has loaded and the passage id in the address is missing, the address becomes the open passage, or `/` while the form is up. A page number past the end becomes the last page. An id that the library would refuse becomes `/`, or the open passage when one is available.
+
 The passage and the dictionary text are rendered as React text nodes. Markup in them is shown as characters. The app does not use `dangerouslySetInnerHTML`. External links use `target="_blank"` and `rel="noreferrer"`.
 
 ## Call graphs
@@ -579,7 +598,7 @@ The document renders the header, with the logo spinning, and no sentence. The se
 
 ```mermaid
 flowchart TD
-  page["page.tsx Home"] --> shell["AppShell"]
+  page["Shell layout"] --> shell["AppShell"]
   shell --> session["useSession → GET /api/auth/get-session"]
   shell --> langs["useLanguages → GET /api/languages"]
   session --> mode{"Signed in?"}

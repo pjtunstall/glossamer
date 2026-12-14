@@ -13,15 +13,20 @@ import { useLibrary, type RemoteLibrarySink } from "@/components/shell/useLibrar
 import { useLookup } from "@/components/shell/useLookup";
 import { usePanelSplit } from "@/components/shell/usePanelSplit";
 import { useStorageNote } from "@/components/shell/useStorageNote";
-import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import { parseReaderPath, passageHref } from "@/lib/readerPath";
+import { usePathname } from "next/navigation";
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 
 type AppShellProps = {
   oauth: { github: boolean; google: boolean };
+  children: ReactNode;
 };
 
-export function AppShell({ oauth }: AppShellProps) {
+export function AppShell({ oauth, children }: AppShellProps) {
+  const pathname = usePathname();
+  const passageHrefRef = useRef("/");
   const note = useStorageNote();
-  const chrome = useChrome();
+  const chrome = useChrome(passageHrefRef);
   const panelsRef = useRef<HTMLDivElement>(null);
   const remoteLibrary = useRef<RemoteLibrarySink | null>(null);
   const library = useLibrary({ note, chrome, remoteLibrary });
@@ -68,7 +73,57 @@ export function AppShell({ oauth }: AppShellProps) {
     oauth,
   });
 
-  if (!library.ready) return <LoadingScreen note={library.loadNote} />;
+  useLayoutEffect(() => {
+    passageHrefRef.current = library.activeId
+      ? passageHref(library.activeId, library.pageIndex + 1)
+      : "/";
+  }, [library.activeId, library.pageIndex]);
+
+  useEffect(() => {
+    const route = parseReaderPath(pathname);
+    let title = "Glossamer";
+    if (route.kind === "info") title = "About · Glossamer";
+    else if (route.kind === "legal") title = "Legal · Glossamer";
+    else if (library.showForm) {
+      title = library.editingId
+        ? `Edit · ${library.activeText?.title ?? "Text"} · Glossamer`
+        : "New text · Glossamer";
+    } else if (library.activeText) {
+      title =
+        library.pages.length > 1
+          ? `${library.activeText.title} · ${library.pageIndex + 1} · Glossamer`
+          : `${library.activeText.title} · Glossamer`;
+    }
+    const apply = () => {
+      if (document.title !== title) document.title = title;
+    };
+    apply();
+    // The address response can arrive after this effect and write the layout
+    // title into <head>. Put the reader title back when that happens.
+    const observer = new MutationObserver(apply);
+    observer.observe(document.head, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    return () => observer.disconnect();
+  }, [
+    pathname,
+    library.showForm,
+    library.editingId,
+    library.activeText,
+    library.pages.length,
+    library.pageIndex,
+  ]);
+
+  if (!library.ready) {
+    return (
+      <>
+        {children}
+        <LoadingScreen note={library.loadNote} />
+      </>
+    );
+  }
 
   const choosingLanguage = library.showForm;
   const defsVisible = chrome.defsOpen || choosingLanguage;
@@ -132,7 +187,9 @@ export function AppShell({ oauth }: AppShellProps) {
           library={library}
           chrome={chrome}
           lookup={lookup}
-        />
+        >
+          {children}
+        </ReaderColumn>
       </div>
     </div>
   );

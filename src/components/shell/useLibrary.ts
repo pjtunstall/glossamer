@@ -37,7 +37,13 @@ import {
 import { countGuestData, createGuestStore } from "@/lib/store/guestStore";
 import type { LibraryStore } from "@/lib/store/LibraryStore";
 import type { LookupPage, TextItem, UserPreferences } from "@/lib/store/types";
+import {
+  passageHref,
+  parseReaderPath,
+  readerUrlFix,
+} from "@/lib/readerPath";
 import { paginateText } from "@/lib/text/paginate";
+import { usePathname, useRouter } from "next/navigation";
 import {
   useEffect,
   useLayoutEffect,
@@ -87,7 +93,12 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
 
   const storeRef = useRef<LibraryStore>(store);
   const previousUserIdRef = useRef<string | null | undefined>(undefined);
+  const pathname = usePathname();
+  const router = useRouter();
+  const route = parseReaderPath(pathname);
+  const pathnameRef = useRef(pathname);
   const activeIdRef = useRef<string | null>(null);
+  const pageIndexRef = useRef(0);
   const showFormRef = useRef(true);
   const lastFocusRefreshAtRef = useRef(0);
   const editBaseUpdatedAtRef = useRef<number | null>(null);
@@ -117,18 +128,47 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     useState<GuestDataCounts | null>(null);
   const [showRemoveTextPrompt, setShowRemoveTextPrompt] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [formAnchor, setFormAnchor] = useState<{
+    id: string | null;
+    page: number;
+  } | null>(null);
+  const [pendingNav, setPendingNav] = useState<{
+    href: string;
+    from: string;
+  } | null>(null);
 
   useLayoutEffect(() => {
     applyPalette(initialPrefs.palette);
   }, [initialPrefs.palette]);
 
   useLayoutEffect(() => {
+    pathnameRef.current = pathname;
     storeRef.current = store;
     activeIdRef.current = activeId;
+    pageIndexRef.current = pageIndex;
     showFormRef.current = showForm;
     openLanguageRef.current =
       texts.find((text) => text.id === activeId)?.language ?? null;
-  }, [store, activeId, showForm, texts]);
+  }, [pathname, store, activeId, pageIndex, showForm, texts]);
+
+  function go(href: string, history: "push" | "replace") {
+    const from = pathnameRef.current;
+    if (href === from) {
+      setPendingNav(null);
+      return;
+    }
+    setPendingNav({ href, from });
+    const options = { scroll: false };
+    if (history === "replace") router.replace(href, options);
+    else router.push(href, options);
+  }
+
+  function anchorForm() {
+    setFormAnchor({
+      id: activeIdRef.current,
+      page: pageIndexRef.current + 1,
+    });
+  }
 
   async function persistPreferences(
     patch: Partial<UserPreferences>,
@@ -153,6 +193,15 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     if (!activeText) return [];
     return paginateText(activeText.content, activeText.language);
   }, [activeText]);
+
+  const routePageCount = useMemo(() => {
+    const parsed = parseReaderPath(pathname);
+    if (parsed.kind !== "passage") return 0;
+    const text = texts.find((row) => row.id === parsed.id);
+    if (!text) return 0;
+    if (text.id === activeId) return pages.length;
+    return paginateText(text.content, text.language).length;
+  }, [pathname, texts, activeId, pages.length]);
 
   const [pagedTextId, setPagedTextId] = useState(activeId);
 
@@ -215,8 +264,10 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     setPageIndex(0);
     setEditingId(null);
     editBaseUpdatedAtRef.current = null;
+    setFormAnchor(null);
     setShowForm(false);
     draft.resetDraft();
+    go(passageHref(text.id, 1), "replace");
     note.setStorageNote(PASSAGE_CHANGED);
   }
 
@@ -224,6 +275,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     setEditingId(null);
     editBaseUpdatedAtRef.current = null;
     draft.resetDraft();
+    anchorForm();
     chrome.closeReaderNotices();
     chrome.setShowWordSearch(false);
     setShowForm(true);
@@ -234,6 +286,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     draft.beginEdit(activeText);
     editBaseUpdatedAtRef.current = activeText.updated_at;
     setEditingId(activeText.id);
+    anchorForm();
     chrome.closeReaderNotices();
     chrome.setShowWordSearch(false);
     setShowForm(true);
@@ -242,6 +295,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   function cancelDraft() {
     setEditingId(null);
     editBaseUpdatedAtRef.current = null;
+    setFormAnchor(null);
     setShowForm(false);
     draft.setLanguageQuery("");
     draft.setFormError(null);
@@ -256,9 +310,14 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     setPageIndex(0);
     setEditingId(null);
     editBaseUpdatedAtRef.current = null;
+    setFormAnchor(null);
     chrome.closeReaderNotices();
     setShowForm(false);
     draft.resetDraft();
+    go(
+      passageHref(stored.id, 1),
+      pathnameRef.current === "/" ? "replace" : "push",
+    );
     void persistPreferences(
       { language: stored.language, languageLabel: stored.languageLabel },
       targetStore,
@@ -316,6 +375,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
       });
       if (kind === "noop") {
         setEditingId(null);
+        setFormAnchor(null);
         setShowForm(false);
         draft.resetDraft();
         return;
@@ -367,6 +427,7 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
         : removed?.updated_at;
     const reopenId = activeId;
     const reopenForm = showForm;
+    const reopenPage = pageIndexRef.current + 1;
     const attempt = (deleteAttemptRef.current.get(id) ?? 0) + 1;
     deleteAttemptRef.current.set(id, attempt);
     pendingDeletesRef.current.add(id);
@@ -402,7 +463,14 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
         );
       });
       setActiveId(reopenId);
+      setPageIndex(reopenPage - 1);
       setShowForm(reopenForm);
+      if (reopenForm) {
+        setFormAnchor({ id: reopenId, page: reopenPage });
+      } else {
+        setFormAnchor(null);
+      }
+      go(passageHref(reopenId, reopenPage), "replace");
     }
 
     try {
@@ -491,23 +559,39 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
         applyPreferencesToUi(prefs, userChanged && !keepDraft);
 
         setTexts(rows);
+        const routeNow = parseReaderPath(pathnameRef.current);
+        const routeId =
+          routeNow.kind === "passage" &&
+          rows.some((row) => row.id === routeNow.id)
+            ? routeNow.id
+            : null;
         if (keepDraft) {
           setShowForm(true);
           setActiveId(rows.length > 0 ? rows[rows.length - 1]!.id : null);
         } else if (userChanged) {
           if (rows.length > 0) {
-            setActiveId(rows[rows.length - 1]!.id);
+            setActiveId(routeId ?? rows[rows.length - 1]!.id);
             setShowForm(false);
+            setPageIndex(
+              routeId && routeNow.kind === "passage"
+                ? Math.max(0, routeNow.page - 1)
+                : 0,
+            );
           } else {
             setActiveId(null);
             setShowForm(true);
           }
         } else {
           setActiveId((current) => {
+            if (routeId) return routeId;
             if (current && rows.some((row) => row.id === current)) return current;
             if (rows.length > 0) return rows[rows.length - 1]!.id;
             return null;
           });
+          if (routeId && routeNow.kind === "passage") {
+            setPageIndex(Math.max(0, routeNow.page - 1));
+            setShowForm(false);
+          }
           if (rows.length === 0) setShowForm(true);
         }
 
@@ -732,11 +816,115 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     return () => channel.close();
   }, [remoteLibrary]);
 
-  if (activeId !== pagedTextId) {
+  useLayoutEffect(() => {
+    if (!ready) return;
+    if (
+      pendingNav &&
+      pendingNav.href !== pathname &&
+      pathname === pendingNav.from
+    ) {
+      return;
+    }
+
+    const parsed = parseReaderPath(pathname);
+    const fix = readerUrlFix({
+      route: parsed,
+      showForm,
+      textIds: texts.map((text) => text.id),
+      activeId,
+      activePage: pageIndex + 1,
+      activePageCount: pages.length,
+      routePageCount,
+    });
+    if (fix && fix !== pathname) router.replace(fix, { scroll: false });
+  }, [
+    ready,
+    pathname,
+    showForm,
+    texts,
+    activeId,
+    pageIndex,
+    pages.length,
+    routePageCount,
+    router,
+    pendingNav,
+  ]);
+
+  useEffect(() => {
+    if (!activeId || showForm || pages.length < 2) return;
+    if (route.kind === "info" || route.kind === "legal") return;
+    if (pageIndex > 0) router.prefetch(passageHref(activeId, pageIndex));
+    if (pageIndex < pages.length - 1) {
+      router.prefetch(passageHref(activeId, pageIndex + 2));
+    }
+  }, [activeId, pageIndex, pages.length, showForm, route.kind, router]);
+
+  const holdForNav =
+    pendingNav !== null &&
+    pendingNav.href !== pathname &&
+    pathname === pendingNav.from;
+  if (pendingNav && !holdForNav) setPendingNav(null);
+
+  let syncedFromRoute = false;
+  if (
+    !holdForNav &&
+    route.kind === "passage" &&
+    route.page >= 1 &&
+    texts.some((text) => text.id === route.id)
+  ) {
+    const count = Math.max(1, routePageCount);
+    const page = Math.min(route.page, count);
+    const index = page - 1;
+    syncedFromRoute = true;
+    if (pagedTextId !== route.id) setPagedTextId(route.id);
+    if (activeId !== route.id) setActiveId(route.id);
+    if (pageIndex !== index) setPageIndex(index);
+    if (
+      showForm &&
+      formAnchor &&
+      (formAnchor.id !== route.id || formAnchor.page !== page)
+    ) {
+      setFormAnchor(null);
+      setEditingId(null);
+      setShowForm(false);
+    }
+  }
+
+  if (!syncedFromRoute && activeId !== pagedTextId) {
     setPagedTextId(activeId);
     setPageIndex(0);
-  } else if (pages.length > 0 && pageIndex >= pages.length) {
+  } else if (
+    !syncedFromRoute &&
+    pages.length > 0 &&
+    pageIndex >= pages.length
+  ) {
     setPageIndex(pages.length - 1);
+  }
+
+  function openText(id: string) {
+    setEditingId(null);
+    editBaseUpdatedAtRef.current = null;
+    setFormAnchor(null);
+    setShowForm(false);
+    if (id !== activeId) {
+      setActiveId(id);
+      setPageIndex(0);
+      go(passageHref(id, 1), "push");
+      return;
+    }
+    if (route.kind !== "passage" || route.id !== id) {
+      go(passageHref(id, pageIndex + 1), "push");
+    }
+  }
+
+  function showPage(index: number) {
+    if (!activeId || pages.length === 0) return;
+    const next = Math.max(0, Math.min(pages.length - 1, index));
+    if (next === pageIndex && route.kind === "passage" && route.id === activeId) {
+      return;
+    }
+    setPageIndex(next);
+    go(passageHref(activeId, next + 1), "push");
   }
 
   return {
@@ -755,7 +943,6 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     activeText,
     pages,
     pageIndex,
-    setPageIndex,
     currentPage,
     highlighting,
     toggleHighlighting,
@@ -772,6 +959,8 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     setShowRemoveTextPrompt,
     startNewText,
     startEditText,
+    openText,
+    showPage,
     editingId,
     cancelDraft,
     confirmRemoveActiveText,

@@ -1,12 +1,19 @@
 "use client";
 
 import { COMPACT_LAYOUT_MQ } from "@/lib/panelSplit";
-import { useLayoutEffect, useState } from "react";
+import { INFO_HREF, LEGAL_HREF, parseReaderPath } from "@/lib/readerPath";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /** Panels that cover the reader or the definitions column. */
-export function useChrome() {
-  const [showInfo, setShowInfo] = useState(false);
-  const [showLegal, setShowLegal] = useState(false);
+export function useChrome(passageHrefRef: RefObject<string>) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const route = parseReaderPath(pathname);
+  const showInfo = route.kind === "info";
+  const showLegal = route.kind === "legal";
+  /** True after this tab pushed About or the legal notice. */
+  const noticeFromAppRef = useRef(false);
   /**
    * Compact layout only: definitions drawer open. Wide landscape always shows
    * both panels (CSS ignores this flag). Entering compact from wide opens the
@@ -31,29 +38,61 @@ export function useChrome() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
+  useEffect(() => {
+    router.prefetch(INFO_HREF);
+    router.prefetch(LEGAL_HREF);
+  }, [router]);
+
+  useEffect(() => {
+    function onPop() {
+      noticeFromAppRef.current = false;
+    }
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
   const showOverlay = showInfo || showLegal;
 
+  function closeNotice() {
+    const href = passageHrefRef.current;
+    if (noticeFromAppRef.current) {
+      noticeFromAppRef.current = false;
+      router.back();
+      return;
+    }
+    if (href !== pathname) router.replace(href, { scroll: false });
+  }
+
+  function openNotice(href: typeof INFO_HREF | typeof LEGAL_HREF, open: boolean) {
+    if (open) {
+      closeNotice();
+      return;
+    }
+    noticeFromAppRef.current = true;
+    router.push(href, { scroll: false });
+  }
+
   function openInfo() {
-    setShowLegal(false);
-    setShowInfo(true);
+    openNotice(INFO_HREF, showInfo);
   }
 
   function closeInfo() {
-    setShowInfo(false);
+    closeNotice();
   }
 
   function openLegal() {
-    setShowInfo(false);
-    setShowLegal(true);
+    openNotice(LEGAL_HREF, showLegal);
   }
 
   function closeLegal() {
-    setShowLegal(false);
+    closeNotice();
   }
 
   function closeReaderNotices() {
-    setShowInfo(false);
-    setShowLegal(false);
+    if (!showInfo && !showLegal) return;
+    noticeFromAppRef.current = false;
+    const href = passageHrefRef.current;
+    if (href !== pathname) router.replace(href, { scroll: false });
   }
 
   /** Search lives inside the definitions panel, so closing defs clears search too. */
