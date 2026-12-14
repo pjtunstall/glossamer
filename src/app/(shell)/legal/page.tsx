@@ -1,6 +1,6 @@
+import { LegalNotice } from "@/components/shell/ReaderNotices";
 import type { Metadata } from "next";
 
-/** The shell draws the legal notice from this address. */
 export const metadata: Metadata = {
   title: "Legal · Glossamer",
 };
@@ -8,5 +8,5 @@ export const metadata: Metadata = {
 export const instant = false;
 
 export default function LegalPage() {
-  return null;
+  return <LegalNotice />;
 }

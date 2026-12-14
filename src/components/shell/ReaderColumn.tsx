@@ -10,7 +10,6 @@ import {
   PenIcon,
   PlusIcon,
 } from "./icons";
-import { InfoNotice, LegalNotice } from "./ReaderNotices";
 import { TextForm } from "./TextForm";
 import { TextSwitcher } from "./TextSwitcher";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
@@ -175,11 +174,8 @@ export function ReaderColumn({
       ) : null}
 
       <div className="panel__body" ref={bodyRef}>
-        {children}
-        {chrome.showInfo ? (
-          <InfoNotice />
-        ) : chrome.showLegal ? (
-          <LegalNotice />
+        {chrome.showOverlay ? (
+          children
         ) : showForm ? (
           <TextForm
             draft={library.draft}

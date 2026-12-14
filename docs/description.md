@@ -572,7 +572,7 @@ The reader attaches one click handler. It reads `data-word` and `data-start` fro
 
 ### Reader addresses
 
-The shell layout stays mounted while the reader address changes. The header and the definitions column stay with it, so an open lookup remains when you turn a page or open About. The passage text itself stays in the browser. The address only names which reader view to show.
+The shell layout stays mounted while the reader address changes. The header and the definitions column stay with it, so an open lookup remains when you turn a page or open About. The passage stays in the browser. The shell reads the address and draws that page. `/info` renders About, and `/legal` renders the legal notice, both in the reader column. The shell draws the close control above those articles.
 
 | Address | What the reader shows |
 | --- | --- |

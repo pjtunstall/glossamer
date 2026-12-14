@@ -119,7 +119,8 @@ export function AppShell({ oauth, children }: AppShellProps) {
   if (!library.ready) {
     return (
       <>
-        {children}
+        {/* About and the legal notice render before the library is ready. Keep that page mounted, and out of the loading screen. */}
+        <div hidden>{children}</div>
         <LoadingScreen note={library.loadNote} />
       </>
     );
