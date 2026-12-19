@@ -185,13 +185,13 @@ A guest write over the 20 MiB text quota or the 10,000 lookup cap returns `texts
 
 ### Browser
 
-Guest preferences live in `localStorage["glossamer.preferences.guest"]` (`{ language, languageLabel, highlighting, palette }`), defaulting to language `?` (“Any”), highlighting on, and palette `"sand"`. In addition, `localStorage["glossamer.preferences"]` caches `{ palette }` whenever either guest or signed-in preferences load or change so the inline boot script in `layout.tsx` can apply the active theme before hydration without a flash. Signed-in preferences come directly from `/api/bootstrap` and are saved via `PUT /api/preferences`. Reads during [SSR](glossary.md#ssr) return defaults, so the server-rendered page does not depend on `localStorage`.
+Guest preferences live in `localStorage["glossamer.preferences.guest"]` (`{ language, languageLabel, highlighting, palette }`), defaulting to language `?` (“Any”), highlighting on, and palette `"sand"`. If that guest key is missing, the reader still reads `glossamer.preferences`. In addition, `localStorage["glossamer.preferences"]` caches `{ palette }` whenever either guest or signed-in preferences load or change so the inline boot script in `layout.tsx` can apply the active theme before hydration without a flash. Signed-in preferences come directly from `/api/bootstrap` and are saved via `PUT /api/preferences`. Reads during [SSR](glossary.md#ssr) return defaults, so the server-rendered page does not depend on `localStorage`.
 
 The paste form’s `draftLanguage` and `draftLanguageLabel` are form state. Choosing a language (by click or Enter) or submitting the form saves the language preference through the active `LibraryStore`. If a language search has a single hit, that row is highlighted without writing preferences yet.
 
 Browser IndexedDB databases:
 
-- `glossamer-guest` (`src/lib/db/guestDb.ts`, Dexie version 7) — used only when signed out. Version 6 dropped legacy `definitions`, `deletions`, and `meta` stores and stripped sync metadata from existing guest rows. Version 7 adds the `[language+looked_up_at+id]` index so a history page can be read without loading every row.
+- `glossamer-guest` (`src/lib/db/guestDb.ts`, Dexie version 7) — used only when signed out. Versions 1 to 5 stay in the code so a browser that still has earlier guest data can upgrade. Version 6 dropped legacy `definitions`, `deletions`, and `meta` stores and stripped sync metadata from existing guest rows. Version 7 adds the `[language+looked_up_at+id]` index so a history page can be read without loading every row.
 - `glossamer-definitions` (`src/lib/db/definitionsDb.ts`, Dexie version 1) — shared public Wiktionary cache used by both guest and signed-in sessions. Holds no personal data, and it remains when the user signs in or out.
 - `glossamer-pending-import` (`src/lib/pendingImportPayload.ts`) — one JSON value, the signed-in import file, held only while the user confirms a recent session. The value is removed when the import runs, when the user cancels, when the confirm fails, and when a later page load has no pending import.
 

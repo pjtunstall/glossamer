@@ -149,12 +149,17 @@ export function reopenTitles(row: {
   if (row.chain && row.chain.length > 0) {
     return { kind: "chain", titles: [...row.chain] };
   }
+  // Legacy support: a row with no chain comes from an earlier version.
+  // A reader of the current app can skip this branch.
   return { kind: "legacy" };
 }
 
 /**
  * Old rows have no chain. Fetch the stored lemma, and a direct form-of
  * target only when it is that lemma under the text language's case fold.
+ *
+ * Legacy support: this path is for a history row saved before chains existed.
+ * A reader of the current app can skip this function.
  */
 export function legacyReopenRequests(input: {
   surfaceWord: string;

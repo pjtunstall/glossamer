@@ -45,6 +45,9 @@ function keepOldestContextIds(
  * obsolete `definitions` (moved to `glossamer-definitions`), `deletions`, and
  * `meta` tables and strips sync fields from stored guest rows. Version 7 adds
  * `[language+looked_up_at+id]` so history can load one page at a time.
+ *
+ * Legacy support: versions 1–5 exist for a browser that still has earlier
+ * guest data. A reader of the current app can skip those version blocks.
  */
 export function createGuestDb(name = GUEST_DB_NAME): GuestDB {
   const db = new Dexie(name) as GuestDB;
@@ -195,6 +198,9 @@ export function getLeanGuestDb(): GuestDB {
 /**
  * Best-effort cleanup of a retired per-user mirror database (`glossamer-user-{id}`)
  * left behind from the earlier offline-sync architecture.
+ *
+ * Legacy support: this deletes leftover data from an earlier signed-in version.
+ * A reader of the current app can skip this function.
  */
 export async function cleanupLegacyUserDb(userId: string): Promise<void> {
   if (typeof indexedDB === "undefined" || !userId) return;

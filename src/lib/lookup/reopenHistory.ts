@@ -39,6 +39,8 @@ export async function reopenHistoryLookup(
         if (hit) opened.push(hit);
       }
     } else {
+      // Legacy support: reopen a history row that has no chain.
+      // A reader of the current app can skip this branch.
       const first = await fetchFirstHit(row.surface, row.language, options);
       if (first) opened.push(first);
       const extras = legacyReopenRequests({

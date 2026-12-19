@@ -64,6 +64,9 @@ function parseUserPreferences(raw: string | null): UserPreferences | null {
  * Read guest preferences from `localStorage`.
  * Falls back to the legacy active key (`glossamer.preferences`) on first read
  * after upgrade so existing guests keep their settings.
+ *
+ * Legacy support: the fallback is for a browser that still has earlier guest
+ * settings. A reader of the current app can skip that fallback.
  */
 export function readGuestPreferences(
   storage: Storage | null = defaultStorage(),
@@ -133,6 +136,9 @@ export function cacheBootPreferences(
 /**
  * Fold a choice from the retired `glossamer.palette` key or legacy `"rose"`
  * value into guest preferences and remove the retired key.
+ *
+ * Legacy support: this reads earlier palette storage. A reader of the current
+ * app can skip this function.
  */
 export function adoptLegacyGuestPalette(
   storage: Storage | null = defaultStorage(),

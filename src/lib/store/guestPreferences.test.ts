@@ -85,6 +85,35 @@ describe("guestPreferences", () => {
     expect(resetGuestPreferences(storage)).toEqual(defaultUserPreferences());
   });
 
+  it("prefers the guest key over glossamer.preferences", () => {
+    const storage = makeMemoryStorage();
+    storage.setItem(
+      "glossamer.preferences.guest",
+      JSON.stringify({
+        language: "fr",
+        languageLabel: "French",
+        highlighting: true,
+        palette: "sand",
+      }),
+    );
+    storage.setItem(
+      PREFERENCES_ACTIVE_KEY,
+      JSON.stringify({
+        language: "la",
+        languageLabel: "Latin",
+        highlighting: false,
+        palette: "ash",
+      }),
+    );
+
+    expect(readGuestPreferences(storage)).toEqual({
+      language: "fr",
+      languageLabel: "French",
+      highlighting: true,
+      palette: "sand",
+    });
+  });
+
   it("migrates legacy palette key and rose value to ash", () => {
     const storage = makeMemoryStorage();
     storage.setItem(PALETTE_STORAGE_KEY, "rose");

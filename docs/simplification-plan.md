@@ -48,11 +48,11 @@ These parts are large because the app needs them. Leave them unless a later deci
 
 ## Current tests
 
-Vitest runs in Node for `src/**/*.test.ts`. Dialog tests are `src/**/*.test.tsx` and use happy-dom.
+Vitest runs in Node for `src/**/*.test.ts`. Dialog tests are `src/**/*.test.tsx` and use happy-dom. `vitest.setup.ts` loads `fake-indexeddb` for the whole suite.
 
-Already covered: lookup helpers, the form-of walk in `runLookup.test.ts` and `chain.test.ts`, pagination, titles, export parsing, the guest store, account-store fetch and retry, the server routes when `DATABASE_URL` is set, guest and signed-in library writes in `libraryParity.test.ts`, import and bring policies in `importBringParity.test.ts`, `GET /api/preferences`, OpenAPI paths and methods in `openapiPaths.test.ts`, the confirm, bring, reauth, and sign-in dialogs, and the shell hooks in `useLibrary.test.tsx`, `useLookup.test.tsx`, and `useAccount.test.tsx`.
+Already covered: lookup helpers, the form-of walk in `runLookup.test.ts` and `chain.test.ts`, pagination, titles, export parsing, the guest store, guest IndexedDB upgrades in `guestDb.test.ts`, pending-import storage, account-store fetch and retry, the server routes when `DATABASE_URL` is set, guest and signed-in library writes in `libraryParity.test.ts`, import and bring policies in `importBringParity.test.ts`, `GET /api/preferences`, OpenAPI paths and methods in `openapiPaths.test.ts`, the confirm, bring, reauth, and sign-in dialogs, and the shell hooks in `useLibrary.test.tsx`, `useLookup.test.tsx`, and `useAccount.test.tsx`.
 
-Not covered: `AppShell`, `DefinitionPanel`, and guest IndexedDB upgrades. Slice 8 adds the IndexedDB stand-in and those upgrade tests.
+Not covered: `AppShell` and `DefinitionPanel`.
 
 ## Slice 1. Dead sync leftovers
 
@@ -235,13 +235,18 @@ Leave the address-bar updates that run during render until a later change. They 
 
 ## Slice 8. Old browser data
 
-**Status.** Not started. Keep the old-data paths. The site link was shared while the app was still changing, so a visitor may still have earlier browser data.
+**Status.** Done. Keep the old-data paths. The site link was shared while the app was still changing, so a visitor may still have earlier browser data.
 
 **Gate.** Slices 6 and 7 are merged. This slice first adds a real IndexedDB stand-in. Slice 4 left that stand-in for this work.
 
-**Files.** `src/lib/db/guestDb.ts`, `src/lib/store/guestPreferences.ts`, `src/lib/store/guestPreferences.test.ts`, `src/lib/palette.ts`, `src/lib/lookup/chain.test.ts`, `src/lib/lookup/runLookup.test.ts`, a new IndexedDB stand-in, and new guest database tests.
+**Files.** `src/lib/db/guestDb.ts`, `src/lib/store/guestPreferences.ts`, `src/lib/store/guestPreferences.test.ts`, `src/lib/palette.ts`, `src/lib/lookup/chain.ts`, `src/lib/lookup/chain.test.ts`, `src/lib/lookup/reopenHistory.ts`, `src/lib/lookup/runLookup.test.ts`, `src/lib/pendingImportPayload.test.ts`, `vitest.config.ts`, `package.json`, a Vitest setup file, and new guest database tests.
 
-**Tests first.** Add the IndexedDB stand-in. Open databases at versions 1, 5, 6, and 7, upgrade to the current version, and assert texts, lookups, contexts, and indexes. Cover the preference fallbacks: `glossamer.preferences.guest`, `glossamer.preferences`, `glossamer.palette`, and the old `"rose"` value. Cover a history reopen that has a stored `chain`, and a history reopen for a row with no `chain`.
+**Tests first.** Install `fake-indexeddb` and load it for the whole Vitest suite, so Node tests have a real `indexedDB`. Then:
+
+- Open `glossamer-guest` databases at versions 1, 5, 6, and 7, upgrade to the current version, and assert texts, lookups, contexts, and indexes
+- Cover the preference reads: `glossamer.preferences.guest`, `glossamer.preferences`, `glossamer.palette`, and the old `"rose"` value
+- Cover a history reopen that has a stored `chain`, and a history reopen for a row with no `chain`
+- Make both pending-import cases run. The round-trip uses the stand-in. The missing-IndexedDB case hides `indexedDB` for that test only, then restores it
 
 **Simplification.** Leave the old-data paths in place:
 
@@ -252,7 +257,7 @@ Leave the address-bar updates that run during render until a later change. They 
 
 Add a comment on each of those paths. The comment should say that the code is for a browser that still has earlier data, and that a reader of the current app can skip it.
 
-**Done when.** The upgrade, preference, and reopen tests pass, those old-data paths still behave as they do today, and each path has that comment.
+**Done when.** The upgrade, preference, reopen, and pending-import tests pass, those old-data paths still behave as they do today, each path has that comment, and `npm test` reports no skip from the pending-import pair.
 
 **Separate chat.** Yes, after slices 6 and 7 are merged. Do not combine this with slice 7.
 
@@ -267,6 +272,6 @@ Add a comment on each of those paths. The comment should say that the code is fo
 | 5 | Import and bring (done) | Yes | Yes, after slice 4 | Nothing that edits validation helpers |
 | 6 | Form-of walk (done) | Yes | Yes, after slice 2 | Nothing that edits lookup files |
 | 7 | Shell hooks (done) | Yes | No | Nothing |
-| 8 | Old browser data (keep paths) | Yes | Yes, after slices 6 and 7 | Nothing that edits guest storage or lookup reopen |
+| 8 | Old browser data (done, paths kept) | Yes | Yes, after slices 6 and 7 | Nothing that edits guest storage or lookup reopen |
 
-Slices 1 to 7 are done. Slice 8 is next. Slice 8 adds tests for the old browser data, leaves those paths in place, and marks them with the comments named above.
+Slices 1 to 8 are done. The old browser data paths stay in place, with tests and comments.

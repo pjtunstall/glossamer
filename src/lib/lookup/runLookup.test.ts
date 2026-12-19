@@ -111,6 +111,42 @@ describe("runLookup + reopenHistoryLookup", () => {
     expect(fakeStore.listContexts).toHaveBeenCalledWith("la", "rosa");
   });
 
+  it("reopens an old history row that has no chain", async () => {
+    cacheMap.clear();
+    clearDefineCache();
+
+    cacheMap.set(
+      "la\0rosam",
+      makeWord("rosam", { gloss: "accusative of rosa", formOf: ["rosa"] }),
+    );
+    cacheMap.set("la\0rosa", makeWord("rosa", { gloss: "rose" }));
+
+    const fakeStore = {
+      kind: "account",
+      userId: "u-1",
+      listContexts: vi.fn(async () => ({
+        ok: true as const,
+        value: ["Rosam pulchram video."],
+      })),
+    } as unknown as LibraryStore;
+
+    const reopened = await reopenHistoryLookup(fakeStore, {
+      id: "l-old",
+      language: "la",
+      edition: "en",
+      surface: "rosam",
+      sentence: "Rosam pulchram video.",
+      lemma: "rosa",
+      status: "found",
+      looked_up_at: 1000,
+    });
+
+    expect(reopened.status).toBe("found");
+    expect(reopened.opened.map((e) => e.word)).toEqual(["rosam", "rosa"]);
+    expect(reopened.lemma).toBe("rosa");
+    expect(reopened.contexts).toEqual(["Rosam pulchram video."]);
+  });
+
   it("stops on multiple form-of targets and appends a chosen target via openLemmaLink", async () => {
     cacheMap.clear();
     clearDefineCache();
