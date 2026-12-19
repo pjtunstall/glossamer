@@ -1,0 +1,12 @@
+---
+description: Keep openapi.yaml in sync with the HTTP routes
+alwaysApply: true
+---
+
+# OpenAPI stays in sync
+
+`openapi.yaml` describes the HTTP routes as they run. After a change to a route handler, request body, query parameter, response body, status code, or documented limit, update `openapi.yaml` in the same change.
+
+- Add a path and method when a route is added. Remove them when a route is gone.
+- Record the status and body the handler returns today, including a 500 when that is the live result.
+- `src/lib/server/openapiPaths.test.ts` checks that every App Router API path and method is listed. That test does not check status codes or schemas. Those still need a manual update.

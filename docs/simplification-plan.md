@@ -2,7 +2,7 @@
 
 This plan lists code that can be simplified without changing how the app behaves. Each slice names the tests to add first, the files that slice may edit, and the work that waits until those tests pass.
 
-Keep one coordinating chat for the order of slices. A separate chat may take a slice only when that slice’s files do not overlap another slice that is still open. The coordinating chat owns [description.md](description.md), [glossary.md](glossary.md), and this file.
+Keep one coordinating chat for the order of slices. A separate chat may take a slice only when that slice’s files do not overlap another slice that is still open. The coordinating chat owns [description.md](description.md), [glossary.md](glossary.md), [openapi.yaml](../openapi.yaml), and this file.
 
 Do not start a later slice until the earlier gate for that slice is merged. Do not change user-visible behaviour. If a cleanup would change behaviour, stop and leave it for a separate decision.
 
@@ -26,7 +26,8 @@ Do not start a later slice until the earlier gate for that slice is merged. Do n
 1. Finish slices in the [order](#order-and-parallel-work) below, unless a slice is marked as able to run beside another.
 2. Add the tests named in the slice. Run `npm test`. Then do the simplification.
 3. Update [description.md](description.md) only when the coordinating chat merges a slice that changes a documented path, name, or limit.
-4. Mark the slice done in this file when the tests pass and the simplification is merged.
+4. Update [openapi.yaml](../openapi.yaml) when a slice changes an HTTP route, request, response, status, or documented limit. `src/lib/server/openapiPaths.test.ts` checks paths and methods.
+5. Mark the slice done in this file when the tests pass and the simplification is merged.
 
 A separate chat should receive: this file, the slice number, and the instruction to edit only the files listed for that slice.
 
@@ -45,7 +46,7 @@ These parts are large because the app needs them. Leave them unless a later deci
 
 Vitest runs in Node for `src/**/*.test.ts`. Dialog tests are `src/**/*.test.tsx` and use happy-dom.
 
-Already covered: lookup helpers, pagination, titles, export parsing, the guest store, account-store fetch and retry, the server routes when `DATABASE_URL` is set, guest and signed-in library writes in `libraryParity.test.ts`, `GET /api/preferences`, and the confirm, bring, reauth, and sign-in dialogs.
+Already covered: lookup helpers, pagination, titles, export parsing, the guest store, account-store fetch and retry, the server routes when `DATABASE_URL` is set, guest and signed-in library writes in `libraryParity.test.ts`, `GET /api/preferences`, OpenAPI paths and methods in `openapiPaths.test.ts`, and the confirm, bring, reauth, and sign-in dialogs.
 
 Not covered: `useLibrary`, `useLookup`, `useAccount`, `AppShell`, `DefinitionPanel`, and guest IndexedDB upgrades.
 
@@ -167,7 +168,7 @@ Guest store tests today use a hand-written fake Dexie. That is enough for store 
 
 **Simplification.** Share parsing helpers only where the two policies already agree. Keep two policy objects, one for import and one for bring. Import still refuses a file over a cap. Bring still mints ids and still skips an oversized text.
 
-**Done when.** The side-by-side tests pass, and import and bring still skip or refuse as they do today.
+**Done when.** The side-by-side tests pass, import and bring still skip or refuse as they do today, and [openapi.yaml](../openapi.yaml) still matches those routes.
 
 **Separate chat.** Only after slice 4 is merged.
 

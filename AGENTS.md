@@ -14,3 +14,4 @@ Read the rule that matches the work. Add a line when a new rule is added.
 
 - Follow this [style guide for documentation](.cursor/rules/documentation.mdc) — when writing or editing documentation: the README, files under `docs/`, and other prose for readers. Aim to make documentation readable for a human who has no prior knowledge of this project.
 - Always update [docs/description.md](docs/description.md) as necessary, including any relevant diagrams, after making changes to the codebase. Use [docs/glossary.md](docs/glossary.md) to explain any new terms that might not be obvious to the reader.
+- Always update [openapi.yaml](openapi.yaml) when an HTTP route, request, response, status, or documented limit changes. Follow [.cursor/rules/openapi.mdc](.cursor/rules/openapi.mdc).
