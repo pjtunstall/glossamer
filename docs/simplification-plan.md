@@ -48,7 +48,7 @@ These parts are large because the app needs them. Leave them unless a later deci
 
 ## Current tests
 
-Vitest runs in Node for `src/**/*.test.ts`. Dialog tests are `src/**/*.test.tsx` and use happy-dom. `vitest.setup.ts` loads `fake-indexeddb` for the whole suite.
+`npm test` runs `tsc --noEmit`, then Vitest. Vitest runs in Node for `src/**/*.test.ts`. Dialog tests are `src/**/*.test.tsx` and use happy-dom. `vitest.setup.ts` loads `fake-indexeddb` for the whole suite.
 
 Already covered: lookup helpers, the form-of walk in `runLookup.test.ts` and `chain.test.ts`, pagination, titles, export parsing, the guest store, guest IndexedDB upgrades in `guestDb.test.ts`, pending-import storage, account-store fetch and retry, the server routes when `DATABASE_URL` is set, guest and signed-in library writes in `libraryParity.test.ts`, import and bring policies in `importBringParity.test.ts`, `GET /api/preferences`, OpenAPI paths and methods in `openapiPaths.test.ts`, the confirm, bring, reauth, and sign-in dialogs, and the shell hooks in `useLibrary.test.tsx`, `useLookup.test.tsx`, and `useAccount.test.tsx`.
 

@@ -26,7 +26,7 @@ Alternatively, you can sign in with GitHub or Google. In that case, your data wi
 - [Redis](https://redis.io) via [Upstash](https://upstash.com) (shared rate limiting and event-stream for cross-device synchronization)
 - [Better Auth](https://www.better-auth.com) (GitHub and Google OAuth)
 - [Wiktapi](https://api.wiktapi.dev) (Wiktionary definitions)
-- [Vitest](https://vitest.dev) on [Vite](https://vite.dev/) (unit tests)
+- [Vitest](https://vitest.dev) on [Vite](https://vite.dev/) (unit tests; `npm test` also type-checks)
 - [Cursor](https://cursor.com) (IDE and agents)
 
 ## How does it work?
