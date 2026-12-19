@@ -1,4 +1,5 @@
 import { contextId } from "@/lib/contextId";
+import { contextSentenceStillUsed } from "@/lib/contextStillUsed";
 import { legacyDate } from "@/lib/time";
 import { emitLibraryChange } from "@/lib/realtime/libraryEvents";
 import { dbConstraintMessage, invalidIdMessage } from "@/lib/limitMessages";
@@ -195,8 +196,9 @@ export async function DELETE(
           ne(lookups.id, id),
         ),
       );
-    const stillUsed = siblings.some(
-      (row) => clampContextSentence(row.sentence) === ctxSentence,
+    const stillUsed = contextSentenceStillUsed(
+      siblings.map((row) => row.sentence),
+      ctxSentence,
     );
     if (stillUsed) return;
 

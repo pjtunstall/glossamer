@@ -38,7 +38,7 @@ One Unicode character, matching `char_length` in Postgres. A letter is one. Many
 
 ### Context sentence
 
-The sentence around a clicked word, stored once per `(language, lemma, sentence)` under a deterministic NFC SHA-256 id (`ctx_<base64url>`). Deleting the last history row that used it removes the context row in the same transaction. Deleting a text does not remove its contexts.
+The sentence around a clicked word, stored once per `(language, lemma, sentence)` under a deterministic NFC SHA-256 id (`ctx_<base64url>`). `contextSentenceStillUsed` asks whether a remaining lookup still names that clamped sentence. Deleting the last history row that used it removes the context row in the same transaction. Deleting a text leaves its contexts in place.
 
 ### CSP
 

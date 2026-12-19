@@ -45,9 +45,9 @@ These parts are large because the app needs them. Leave them unless a later deci
 
 Vitest runs in Node for `src/**/*.test.ts`. Dialog tests are `src/**/*.test.tsx` and use happy-dom.
 
-Already covered: lookup helpers, pagination, titles, export parsing, the guest store, account-store fetch and retry, the server routes when `DATABASE_URL` is set, and the confirm, bring, reauth, and sign-in dialogs.
+Already covered: lookup helpers, pagination, titles, export parsing, the guest store, account-store fetch and retry, the server routes when `DATABASE_URL` is set, guest and signed-in library writes in `libraryParity.test.ts`, `GET /api/preferences`, and the confirm, bring, reauth, and sign-in dialogs.
 
-Not covered: `useLibrary`, `useLookup`, `useAccount`, `AppShell`, `DefinitionPanel`, guest IndexedDB upgrades, and `GET /api/preferences`.
+Not covered: `useLibrary`, `useLookup`, `useAccount`, `AppShell`, `DefinitionPanel`, and guest IndexedDB upgrades.
 
 ## Slice 1. Dead sync leftovers
 
@@ -126,9 +126,11 @@ Keep the current `runLookup.test.ts` cases for auto-follow, several targets, and
 
 ## Slice 4. Guest store and server routes
 
+**Status.** Done.
+
 **Gate.** None for the parity tests. Shared helpers wait until those tests pass.
 
-**Files.** New parity tests, `src/lib/store/guestStore.ts`, `src/lib/store/guestStore.test.ts`, `src/app/api/texts/route.ts`, `src/app/api/texts/[id]/route.ts`, `src/app/api/lookups/route.ts`, `src/app/api/lookups/[id]/route.ts`, `src/lib/server/accountRoutes.test.ts`, `src/lib/validateLimits.ts`, `src/lib/db/titles.ts`. Add `GET /api/preferences` coverage in `accountRoutes.test.ts`.
+**Files.** New parity tests, `src/lib/store/guestStore.ts`, `src/lib/store/guestStore.test.ts`, `src/app/api/texts/route.ts`, `src/app/api/texts/[id]/route.ts`, `src/app/api/lookups/route.ts`, `src/app/api/lookups/[id]/route.ts`, `src/lib/server/accountRoutes.test.ts`, `src/lib/validateLimits.ts`, `src/lib/db/titles.ts`, `src/lib/contextStillUsed.ts`. Add `GET /api/preferences` coverage in `accountRoutes.test.ts`.
 
 **Tests first.** Run the same create, update, delete, lookup, promote, and context cases against `GuestStore` and against the route handlers. Compare stored rows, titles, context lists, and error codes. Include:
 
@@ -246,7 +248,7 @@ Until that decision, add the upgrade tests and leave the migrations in place.
 | 1 | Dead sync leftovers (done) | Yes | Yes | Nothing that edits `chain.ts` |
 | 2 | Lookup helpers (done) | Yes | Yes, after slice 1 | Slice 3 |
 | 3 | Dialogs (done) | Yes | Yes | Slice 2, then slice 4 |
-| 4 | Guest store and server routes | Yes | Yes | Nothing that edits dialog files |
+| 4 | Guest store and server routes (done) | Yes | Yes | Nothing that edits dialog files |
 | 5 | Import and bring | Yes | Yes, after slice 4 | Nothing that edits validation helpers |
 | 6 | Form-of walk | Yes | Yes, after slice 2 | Slice 4, if that slice is not editing lookup files |
 | 7 | Shell hooks | Yes | No | Nothing |

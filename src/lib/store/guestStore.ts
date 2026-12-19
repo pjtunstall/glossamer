@@ -1,6 +1,7 @@
 import Dexie from "dexie";
 import { EDITION, LOOKUP_PAGE_SIZE, MAX_CONTEXTS, MAX_LOOKUPS } from "@/lib/config";
 import { contextId } from "@/lib/contextId";
+import { contextSentenceStillUsed } from "@/lib/contextStillUsed";
 import { parseExportPayload } from "@/lib/db/exportImport";
 import { getLeanGuestDb, type GuestDB } from "@/lib/db/guestDb";
 import { allocateUniqueTitle, normalizeTitle } from "@/lib/db/titles";
@@ -499,9 +500,9 @@ export function createGuestStore(options: GuestStoreOptions = {}): LibraryStore 
           .where("[language+lemma]")
           .equals([removed.language, removed.lemma])
           .toArray();
-        const stillUsed = siblings.some(
-          (row) =>
-            row.id !== id && clampContextSentence(row.sentence) === ctxSentence,
+        const stillUsed = contextSentenceStillUsed(
+          siblings.filter((row) => row.id !== id).map((row) => row.sentence),
+          ctxSentence,
         );
         if (stillUsed) return;
 

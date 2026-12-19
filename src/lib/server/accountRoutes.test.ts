@@ -80,7 +80,10 @@ import {
   DELETE as deleteLookup,
   PATCH as patchLookup,
 } from "@/app/api/lookups/[id]/route";
-import { PUT as putPreferences } from "@/app/api/preferences/route";
+import {
+  GET as getPreferences,
+  PUT as putPreferences,
+} from "@/app/api/preferences/route";
 import { GET as getTexts, POST as postText } from "@/app/api/texts/route";
 import {
   DELETE as deleteText,
@@ -489,6 +492,37 @@ describe.skipIf(!hasDb)("Phase 2 direct server CRUD & account routes", () => {
       new Request("http://localhost/api/lookups?lang=x-page&before=2000"),
     );
     expect(bad.status).toBe(400);
+  }, 20_000);
+
+  it("returns the preferences row written by PUT", async () => {
+    const empty = await getPreferences(
+      new Request("http://localhost/api/preferences"),
+    );
+    expect(empty.status).toBe(200);
+    expect(await empty.json()).toEqual({ preferences: null });
+
+    const saved = await putPreferences(
+      jsonReq("http://localhost/api/preferences", "PUT", {
+        language: "grc",
+        languageLabel: "Ancient Greek",
+        highlighting: false,
+        palette: "ash",
+      }),
+    );
+    expect(saved.status).toBe(200);
+    const written = (await saved.json()).preferences;
+
+    const read = await getPreferences(
+      new Request("http://localhost/api/preferences"),
+    );
+    expect(read.status).toBe(200);
+    expect((await read.json()).preferences).toEqual(written);
+    expect(written).toEqual({
+      language: "grc",
+      languageLabel: "Ancient Greek",
+      highlighting: false,
+      palette: "ash",
+    });
   }, 20_000);
 
   it("handles preferences PUT, bring, export/import round-trip, and recent-session data delete", async () => {
