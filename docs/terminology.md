@@ -12,7 +12,7 @@
 
 ## Relics
 
-Check for names that are relics of old ways of doing things that no longer apply, e.g. `sync-dialog__body` (we no longer really sync).
+Check for names that are relics of old ways of doing things that no longer apply.
 
 ## Text or passage
 

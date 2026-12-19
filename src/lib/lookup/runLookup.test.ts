@@ -117,4 +117,27 @@ describe("runLookup + reopenHistoryLookup", () => {
     expect(expanded.lemma).toBe("decir");
     expect(expanded.opened.map((e) => e.word)).toEqual(["dicho", "decir"]);
   });
+
+  it("leaves one further target as a link when a lemma link is opened", async () => {
+    cacheMap.clear();
+    clearDefineCache();
+
+    cacheMap.set(
+      "la\0dicho",
+      makeWord("dicho", { formOf: ["decir", "dicha"] }),
+    );
+    cacheMap.set(
+      "la\0decir",
+      makeWord("decir", { gloss: "to say", formOf: ["dicere"] }),
+    );
+    cacheMap.set("la\0dicere", makeWord("dicere", { gloss: "to say" }));
+
+    const initial = await runLookup("dicho", "la");
+    const expanded = await openLemmaLink(initial, "decir", "la");
+
+    expect(expanded.status).toBe("found");
+    expect(expanded.lemma).toBe("decir");
+    expect(expanded.opened.map((e) => e.word)).toEqual(["dicho", "decir"]);
+    expect(expanded.pendingLemmas).toEqual(["dicere"]);
+  });
 });

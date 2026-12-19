@@ -1,4 +1,3 @@
-import { normaliseHeadwords } from "@/lib/text/words";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 import {
   finishChain,
@@ -6,7 +5,11 @@ import {
   lookupFailureResult,
   stepChain,
 } from "./chain";
-import { DefineError, fetchDefine, type FetchDefineOptions } from "./fetchDefine";
+import {
+  DefineError,
+  fetchFirstHit,
+  type FetchDefineOptions,
+} from "./fetchDefine";
 import { collectLemmas } from "./lemmas";
 
 export type LookupStatus = "found" | "not_found" | "error";
@@ -29,20 +32,6 @@ export type LookupResult = {
   /** Saved context sentences for the settled lemma (history reopen). */
   contexts?: string[];
 };
-
-async function fetchFirstHit(
-  surface: string,
-  lang: string,
-  options?: FetchDefineOptions,
-): Promise<TrimmedWordResponse | null> {
-  for (const headword of normaliseHeadwords(surface, lang)) {
-    const response = await fetchDefine(headword, lang, options);
-    // Keep Wiktapi's page title as `word` (history/context key). Entry
-    // display prefers each sense's canonical form in DefinitionPanel.
-    if (response.entries.length > 0) return response;
-  }
-  return null;
-}
 
 /**
  * Resolve a clicked word: fetch definition, auto-follow a single form-of/alt-of
@@ -149,26 +138,14 @@ export async function openLemmaLink(
     }
 
     const opened = [...current.opened, response];
-    const nextLemmas = collectLemmas(response, lang);
-    let pendingLemmas: string[] = [];
-    let lemma: string | null = response.word;
-
-    if (nextLemmas.length > 1) {
-      pendingLemmas = nextLemmas;
-      lemma = response.word;
-    } else if (nextLemmas.length === 1) {
-      // Do not auto-follow on manual link open beyond showing this entry;
-      // further links stay available if this entry also points onward.
-      pendingLemmas = nextLemmas;
-      lemma = response.word;
-    }
-
+    // A manual link open shows this page and leaves any further targets as
+    // links. The walk does not follow them on its own.
     return {
       surface: current.surface,
       status: "found",
       opened,
-      pendingLemmas,
-      lemma,
+      pendingLemmas: collectLemmas(response, lang),
+      lemma: response.word,
     };
   } catch (error) {
     const message =

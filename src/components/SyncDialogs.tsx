@@ -2,7 +2,45 @@
 
 import { BrandMark } from "@/components/BrandMark";
 import type { PendingRecentAction } from "@/lib/pendingRecentAction";
-import { useEffect, useId, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useInsertionEffect,
+  useRef,
+} from "react";
+
+/**
+ * Opens a native modal when `open` is true and closes it when `open` is false.
+ * The callback ref covers a dialog that mounts after the first render, such as
+ * the sign-in dialog, which is portalled only after the header has mounted.
+ * `openRef` is updated before that close, so a parent that sets `open` to
+ * false does not look like a user dismiss.
+ */
+export function useModalDialog(open: boolean) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const openRef = useRef(open);
+
+  useInsertionEffect(() => {
+    openRef.current = open;
+  }, [open]);
+
+  const setDialog = useCallback((node: HTMLDialogElement | null) => {
+    dialogRef.current = node;
+    if (!node) return;
+    if (openRef.current && !node.open) node.showModal();
+    if (!openRef.current && node.open) node.close();
+  }, []);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+
+  return { setDialog, dialogRef, openRef };
+}
 
 export type GuestDataCounts = {
   texts: number;
@@ -30,22 +68,13 @@ export function SignInSyncDialog({
   onBring,
   onLeave,
 }: SignInSyncDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const openRef = useRef(open);
+  const { setDialog, dialogRef, openRef } = useModalDialog(open);
   const titleId = useId();
-  openRef.current = open;
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
 
   return (
     <dialog
-      ref={dialogRef}
-      className="sync-dialog"
+      ref={setDialog}
+      className="app-dialog"
       aria-labelledby={titleId}
       closedby="closerequest"
       onClose={() => {
@@ -56,10 +85,10 @@ export function SignInSyncDialog({
         else onLeave();
       }}
     >
-      <h2 id={titleId} className="sync-dialog__title">
+      <h2 id={titleId} className="app-dialog__title">
         Bring browser data into your account?
       </h2>
-      <p className="sync-dialog__body">
+      <p className="app-dialog__body">
         This browser has data from before you signed in ({guestCounts.texts}{" "}
         {guestCounts.texts === 1 ? "text" : "texts"}, {guestCounts.lookups}{" "}
         {guestCounts.lookups === 1 ? "lookup" : "lookups"},{" "}
@@ -70,7 +99,7 @@ export function SignInSyncDialog({
         ). Add it to your account, or leave it in this browser. Signing out
         returns to it.
       </p>
-      <form method="dialog" className="sync-dialog__actions">
+      <form method="dialog" className="app-dialog__actions">
         <button
           type="submit"
           value="leave"
@@ -112,22 +141,13 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const openRef = useRef(open);
+  const { setDialog, dialogRef, openRef } = useModalDialog(open);
   const titleId = useId();
-  openRef.current = open;
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
 
   return (
     <dialog
-      ref={dialogRef}
-      className="sync-dialog"
+      ref={setDialog}
+      className="app-dialog"
       aria-labelledby={titleId}
       closedby="closerequest"
       onClose={() => {
@@ -138,11 +158,11 @@ export function ConfirmDialog({
         else onCancel();
       }}
     >
-      <h2 id={titleId} className="sync-dialog__title">
+      <h2 id={titleId} className="app-dialog__title">
         {title}
       </h2>
-      <p className="sync-dialog__body">{body}</p>
-      <form method="dialog" className="sync-dialog__actions">
+      <p className="app-dialog__body">{body}</p>
+      <form method="dialog" className="app-dialog__actions">
         <button
           type="submit"
           value="cancel"
@@ -186,17 +206,8 @@ export function ReauthDialog({
   onProvider,
   onCancel,
 }: ReauthDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const openRef = useRef(open);
+  const { setDialog, dialogRef, openRef } = useModalDialog(open);
   const titleId = useId();
-  openRef.current = open;
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
 
   const action =
     purpose === "close-account"
@@ -209,8 +220,8 @@ export function ReauthDialog({
 
   return (
     <dialog
-      ref={dialogRef}
-      className="sync-dialog sign-in-dialog"
+      ref={setDialog}
+      className="app-dialog sign-in-dialog"
       aria-labelledby={titleId}
       closedby="closerequest"
       onClose={() => {
@@ -219,14 +230,14 @@ export function ReauthDialog({
         onCancel();
       }}
     >
-      <h2 id={titleId} className="sync-dialog__title">
+      <h2 id={titleId} className="app-dialog__title">
         Confirm it&apos;s you
       </h2>
       <div className="sign-in-dialog__copy">
         {busy ? (
           <BrandMark className="sign-in-dialog__mark brand__mark brand__mark--busy-reverse" />
         ) : null}
-        <p className="sync-dialog__body">
+        <p className="app-dialog__body">
           {action} needs a recent sign-in. Confirm with your provider to continue.
         </p>
       </div>

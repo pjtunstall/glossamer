@@ -2,14 +2,11 @@ import { describe, expect, it } from "vitest";
 import { FORM_OF_MAX_DEPTH } from "@/lib/config";
 import { foldForLanguage } from "@/lib/text/words";
 import {
-  chainReopenRequests,
   finishChain,
   legacyReopenRequests,
   linkOpenFailure,
   lookupFailureResult,
-  readSessionCache,
   reopenTitles,
-  storeDefineInSession,
   walkFormOfChain,
 } from "./chain";
 
@@ -42,7 +39,6 @@ describe("reopen", () => {
   it("requests each stored title of a two-step chain", () => {
     const chain = ["ran", "running", "run"];
     expect(reopenTitles({ chain })).toEqual({ kind: "chain", titles: chain });
-    expect(chainReopenRequests(chain)).toEqual(["ran", "running", "run"]);
   });
 
   it("fetches the stored lemma for an old row, matching a direct target by text language", () => {
@@ -66,23 +62,14 @@ describe("reopen", () => {
   });
 });
 
-describe("define cache and timeout", () => {
-  it("does not reuse an empty result, and a retry skips the session map", () => {
-    // `storeDefineInSession` is whether the result is worth caching.
-    // `readSessionCache(true)` is a retry: the bypass flag means do not read the map.
-    expect(storeDefineInSession(0)).toBe(false);
-    expect(storeDefineInSession(1)).toBe(true);
-    expect(readSessionCache(true)).toBe(false);
-    expect(readSessionCache(false)).toBe(true);
-  });
-
+describe("define timeout", () => {
   it("maps a timed-out define to an error with nothing opened and no retry", () => {
     const result = lookupFailureResult("word", "The definition request timed out.");
     expect(result.status).toBe("error");
     expect(result.opened).toEqual([]);
     expect(result.pendingLemmas).toEqual([]);
-    expect(result.writeSessionCache).toBe(false);
-    expect(result.scheduleRetry).toBe(false);
+    expect(result.lemma).toBeNull();
+    expect(result.errorMessage).toBe("The definition request timed out.");
   });
 });
 

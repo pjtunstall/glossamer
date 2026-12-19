@@ -1,28 +1,19 @@
 import type { LibraryStore } from "@/lib/store/LibraryStore";
 import type { LookupItem } from "@/lib/store/types";
-import { foldForLanguage, normaliseHeadwords } from "@/lib/text/words";
+import { foldForLanguage } from "@/lib/text/words";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 import {
-  chainReopenRequests,
   legacyReopenRequests,
   lookupFailureResult,
   reopenTitles,
 } from "./chain";
-import { DefineError, fetchDefine, type FetchDefineOptions } from "./fetchDefine";
+import {
+  DefineError,
+  fetchFirstHit,
+  type FetchDefineOptions,
+} from "./fetchDefine";
 import { collectLemmas } from "./lemmas";
 import type { LookupResult } from "./runLookup";
-
-async function fetchFirstHit(
-  surface: string,
-  lang: string,
-  options?: FetchDefineOptions,
-): Promise<TrimmedWordResponse | null> {
-  for (const headword of normaliseHeadwords(surface, lang)) {
-    const response = await fetchDefine(headword, lang, options);
-    if (response.entries.length > 0) return response;
-  }
-  return null;
-}
 
 export type HistoryReopenResult = LookupResult & {
   contexts: string[];
@@ -43,7 +34,7 @@ export async function reopenHistoryLookup(
     const opened: TrimmedWordResponse[] = [];
 
     if (plan.kind === "chain") {
-      for (const title of chainReopenRequests(plan.titles)) {
+      for (const title of plan.titles) {
         const hit = await fetchFirstHit(title, row.language, options);
         if (hit) opened.push(hit);
       }

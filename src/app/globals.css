@@ -1183,7 +1183,7 @@ html.is-panel-splitting-col * {
   z-index: 1;
 }
 
-.sync-dialog {
+.app-dialog {
   width: min(28rem, calc(100vw - 2rem));
   margin: auto;
   padding: 1.25rem 1.35rem 1.15rem;
@@ -1194,17 +1194,17 @@ html.is-panel-splitting-col * {
   box-shadow: 0 1rem 2.5rem color-mix(in oklch, var(--color-shade) 22%, transparent);
 }
 
-.sync-dialog:modal {
+.app-dialog:modal {
   overscroll-behavior: contain;
 }
 
-.sync-dialog::backdrop {
+.app-dialog::backdrop {
   background: color-mix(in oklch, var(--color-shade) 45%, transparent);
   overflow: hidden;
   overscroll-behavior: contain;
 }
 
-.sync-dialog__title {
+.app-dialog__title {
   margin: 0 0 0.65rem;
   font-size: 1.2rem;
   font-weight: 700;
@@ -1215,7 +1215,7 @@ html.is-panel-splitting-col * {
   margin: 0 0 1.1rem;
 }
 
-.sign-in-dialog__copy .sync-dialog__body {
+.sign-in-dialog__copy .app-dialog__body {
   margin: 0;
 }
 
@@ -1233,21 +1233,21 @@ html.is-panel-splitting-col * {
   pointer-events: none;
 }
 
-.sync-dialog__body {
+.app-dialog__body {
   margin: 0 0 1.1rem;
   font-size: 0.95rem;
   line-height: 1.45;
   color: var(--color-text-muted);
 }
 
-.sync-dialog__actions {
+.app-dialog__actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.5rem;
 }
 
-.sync-dialog__actions .btn {
+.app-dialog__actions .btn {
   white-space: nowrap;
 }
 

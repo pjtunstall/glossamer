@@ -4,8 +4,8 @@ import {
   putCachedDefinition,
 } from "@/lib/db/definitionsDb";
 import { isAnyLanguage } from "@/lib/languages/types";
-import { readSessionCache, storeDefineInSession } from "@/lib/lookup/chain";
 import { fetchWithDeadline, isTimeoutError } from "@/lib/net/fetchWithDeadline";
+import { normaliseHeadwords } from "@/lib/text/words";
 import { entriesHaveLanguage } from "@/lib/wiktapi/entryLanguage";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 
@@ -40,7 +40,7 @@ export async function fetchDefine(
   options?: FetchDefineOptions,
 ): Promise<TrimmedWordResponse> {
   const key = cacheKey(lang, word);
-  if (readSessionCache(Boolean(options?.bypassSession))) {
+  if (!options?.bypassSession) {
     const cached = sessionCache.get(key);
     if (cached) return cached;
   }
@@ -48,7 +48,7 @@ export async function fetchDefine(
   try {
     const stored = await getCachedDefinition(lang, word);
     if (stored) {
-      if (storeDefineInSession(stored.entries.length)) {
+      if (stored.entries.length > 0) {
         sessionCache.set(key, stored);
       }
       return stored;
@@ -94,7 +94,7 @@ export async function fetchDefine(
   const data = (await response.json()) as TrimmedWordResponse;
   // Any without a language name is shown once and fetched again next time.
   const labeled = !isAnyLanguage(lang) || entriesHaveLanguage(data.entries);
-  if (labeled && storeDefineInSession(data.entries.length)) {
+  if (labeled && data.entries.length > 0) {
     sessionCache.set(key, data);
   }
 
@@ -107,4 +107,20 @@ export async function fetchDefine(
   }
 
   return data;
+}
+
+/**
+ * Try each candidate headword and keep the first response that has entries.
+ * The returned `word` is Wiktapi's page title, which history and context use.
+ */
+export async function fetchFirstHit(
+  surface: string,
+  lang: string,
+  options?: FetchDefineOptions,
+): Promise<TrimmedWordResponse | null> {
+  for (const headword of normaliseHeadwords(surface, lang)) {
+    const response = await fetchDefine(headword, lang, options);
+    if (response.entries.length > 0) return response;
+  }
+  return null;
 }

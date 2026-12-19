@@ -2,13 +2,13 @@
 
 import { AnimatedEllipsis } from "@/components/AnimatedEllipsis";
 import { BrandMark } from "@/components/BrandMark";
+import { useModalDialog } from "@/components/SyncDialogs";
 import { accountAvatarUrl } from "@/lib/accountAvatar";
 import { signIn, signOut, useSession } from "@/lib/auth-client";
 import {
   useEffect,
   useId,
   useImperativeHandle,
-  useRef,
   useState,
   type Ref,
 } from "react";
@@ -45,10 +45,9 @@ export function AuthControls({
   const [busy, setBusy] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const signInOpenRef = useRef(signInOpen);
+  const { setDialog, dialogRef, openRef: signInOpenRef } =
+    useModalDialog(signInOpen);
   const titleId = useId();
-  signInOpenRef.current = signInOpen;
 
   const anyProvider = githubConfigured || googleConfigured;
 
@@ -66,13 +65,6 @@ export function AuthControls({
   useEffect(() => {
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (signInOpen && !dialog.open) dialog.showModal();
-    if (!signInOpen && dialog.open) dialog.close();
-  }, [signInOpen, mounted]);
 
   function failSignIn() {
     setError("Could not start sign-in. Try again?");
@@ -111,8 +103,8 @@ export function AuthControls({
     anyProvider &&
     createPortal(
       <dialog
-        ref={dialogRef}
-        className="sync-dialog sign-in-dialog"
+        ref={setDialog}
+        className="app-dialog sign-in-dialog"
         aria-labelledby={titleId}
         closedby="closerequest"
         onClose={() => {
@@ -123,14 +115,14 @@ export function AuthControls({
           setError(null);
         }}
       >
-        <h2 id={titleId} className="sync-dialog__title">
+        <h2 id={titleId} className="app-dialog__title">
           Sign in
         </h2>
         <div className="sign-in-dialog__copy">
           {busy ? (
             <BrandMark className="sign-in-dialog__mark brand__mark brand__mark--busy-reverse" />
           ) : null}
-          <p className="sync-dialog__body">
+          <p className="app-dialog__body">
             When you sign in for the first time to a new account, you'll have
             the option to add data you already saved in this browser or leave it
             here for when you sign out. Signing in to an existing account,

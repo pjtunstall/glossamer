@@ -124,11 +124,6 @@ export function reopenTitles(row: {
   return { kind: "legacy" };
 }
 
-/** Titles a chain reopen must request, in stored order. */
-export function chainReopenRequests(chain: readonly string[]): string[] {
-  return [...chain];
-}
-
 /**
  * Old rows have no chain. Fetch the stored lemma, and a direct form-of
  * target only when it is that lemma under the text language's case fold.
@@ -156,15 +151,6 @@ export function legacyReopenRequests(input: {
   return titles;
 }
 
-/** Empty definitions are not kept in the session cache. */
-export function storeDefineInSession(entryCount: number): boolean {
-  return entryCount > 0;
-}
-
-export function readSessionCache(bypass: boolean): boolean {
-  return !bypass;
-}
-
 /** A timed-out define is an error with nothing opened and no follow-up fetch. */
 export function lookupFailureResult(surface: string, message: string): {
   surface: string;
@@ -173,8 +159,6 @@ export function lookupFailureResult(surface: string, message: string): {
   pendingLemmas: [];
   lemma: null;
   errorMessage: string;
-  writeSessionCache: false;
-  scheduleRetry: false;
 } {
   return {
     surface,
@@ -183,8 +167,6 @@ export function lookupFailureResult(surface: string, message: string): {
     pendingLemmas: [],
     lemma: null,
     errorMessage: message,
-    writeSessionCache: false,
-    scheduleRetry: false,
   };
 }
 

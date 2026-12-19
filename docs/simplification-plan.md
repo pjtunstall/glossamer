@@ -43,11 +43,11 @@ These parts are large because the app needs them. Leave them unless a later deci
 
 ## Current tests
 
-Vitest runs in Node and includes `src/**/*.test.ts` only. There is no DOM environment and no component tests.
+Vitest runs in Node for `src/**/*.test.ts`. Dialog tests are `src/**/*.test.tsx` and use happy-dom.
 
-Already covered: lookup helpers, pagination, titles, export parsing, the guest store, account-store fetch and retry, and the server routes when `DATABASE_URL` is set.
+Already covered: lookup helpers, pagination, titles, export parsing, the guest store, account-store fetch and retry, the server routes when `DATABASE_URL` is set, and the confirm, bring, reauth, and sign-in dialogs.
 
-Not covered: `useLibrary`, `useLookup`, `useAccount`, `AppShell`, dialogs, `DefinitionPanel`, guest IndexedDB upgrades, and `GET /api/preferences`.
+Not covered: `useLibrary`, `useLookup`, `useAccount`, `AppShell`, `DefinitionPanel`, guest IndexedDB upgrades, and `GET /api/preferences`.
 
 ## Slice 1. Dead sync leftovers
 
@@ -72,6 +72,8 @@ Not covered: `useLibrary`, `useLookup`, `useAccount`, `AppShell`, dialogs, `Defi
 **Separate chat.** Yes, if no other open slice edits `chain.ts` or `chain.test.ts`. Slice 2 also edits those files, so run slice 1 first.
 
 ## Slice 2. Lookup helpers
+
+**Status.** Done.
 
 **Gate.** Slice 1 is merged.
 
@@ -99,6 +101,8 @@ Keep the current `runLookup.test.ts` cases for auto-follow, several targets, and
 **Separate chat.** Yes, after slice 1, if slice 6 is not open. Slice 6 also edits `runLookup.ts` and `chain.ts`.
 
 ## Slice 3. Dialogs
+
+**Status.** Done.
 
 **Gate.** None for the tests. The shared modal helper waits until those tests pass.
 
@@ -240,11 +244,11 @@ Until that decision, add the upgrade tests and leave the migrations in place.
 | Step | Slice | Coordinating chat | Separate chat | May run beside |
 | --- | --- | --- | --- | --- |
 | 1 | Dead sync leftovers (done) | Yes | Yes | Nothing that edits `chain.ts` |
-| 2 | Lookup helpers | Yes | Yes, after slice 1 | Slice 3 |
-| 3 | Dialogs | Yes | Yes | Slice 2, then slice 4 |
-| 4 | Guest store and server routes | Yes | Yes | Slice 3 |
+| 2 | Lookup helpers (done) | Yes | Yes, after slice 1 | Slice 3 |
+| 3 | Dialogs (done) | Yes | Yes | Slice 2, then slice 4 |
+| 4 | Guest store and server routes | Yes | Yes | Nothing that edits dialog files |
 | 5 | Import and bring | Yes | Yes, after slice 4 | Nothing that edits validation helpers |
-| 6 | Form-of walk | Yes | Yes, after slice 2 | Slice 3 or 4, if those slices are not editing lookup files |
+| 6 | Form-of walk | Yes | Yes, after slice 2 | Slice 4, if that slice is not editing lookup files |
 | 7 | Shell hooks | Yes | No | Nothing |
 | 8 | Old browser data | Yes | Yes, after the IndexedDB stand-in | Nothing that edits guest storage |
 
