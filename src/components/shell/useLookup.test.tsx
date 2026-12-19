@@ -25,11 +25,11 @@ vi.mock("@/lib/storagePersist", () => ({
 
 import { runLookup } from "@/lib/lookup/runLookup";
 
-const page: Page = { start: 0, text: "Rosa pulchra.", end: 13 };
+const page: Page = { start: 0, end: 13, content: "Rosa pulchra." };
 
 function renderLookup(store = createFakeLibraryStore()) {
   const storeRef = { current: store };
-  const text = makeText("t1", { content: page.text });
+  const text = makeText("t1", { content: page.content });
   const hook = renderHook(() =>
     useLookup({
       store,
