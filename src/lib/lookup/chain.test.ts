@@ -9,7 +9,6 @@ import {
   lookupFailureResult,
   readSessionCache,
   reopenTitles,
-  resolveHistoryMiss,
   storeDefineInSession,
   walkFormOfChain,
 } from "./chain";
@@ -64,23 +63,6 @@ describe("reopen", () => {
         fold,
       }),
     ).toEqual(["Running"]);
-  });
-});
-
-describe("not_found becomes found on the same id", () => {
-  it("promotes a synced miss and leaves a repeated miss in place", () => {
-    expect(
-      resolveHistoryMiss({ status: "not_found", synced: true }, "found"),
-    ).toBe("promote-synced");
-    expect(
-      resolveHistoryMiss({ status: "not_found", synced: false }, "found"),
-    ).toBe("promote-unsynced");
-    expect(
-      resolveHistoryMiss({ status: "not_found", synced: true }, "not_found"),
-    ).toBe("keep");
-    expect(resolveHistoryMiss({ status: "not_found", synced: true }, "error")).toBe(
-      "show-error",
-    );
   });
 });
 

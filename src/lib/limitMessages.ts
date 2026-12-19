@@ -11,13 +11,12 @@ export type LimitCode =
   | "invalid_text"
   | "invalid_lookup"
   | "invalid_context"
-  | "batch_too_large"
   | "db_constraint";
 
 export type LimitFailure = {
   code: LimitCode;
   message: string;
-  /** Optional row id when a specific synced item failed. */
+  /** Optional row id when a specific item failed. */
   id?: string;
 };
 
@@ -75,38 +74,6 @@ export function invalidContextMessage(): string {
   return "That context sentence is incomplete and could not be saved.";
 }
 
-export function batchTooLargeMessage(): string {
-  return "Too many items in one sync request. Try again — smaller batches will be sent automatically.";
-}
-
 export function dbConstraintMessage(): string {
   return "Could not save that item.";
-}
-
-export function messageForLimitCode(
-  code: LimitCode,
-  detail?: { length?: number },
-): string {
-  switch (code) {
-    case "text_too_long":
-      return textTooLongMessage(detail?.length ?? 0);
-    case "texts_quota":
-      return textsQuotaMessage();
-    case "lookups_cap":
-      return lookupsCapMessage();
-    case "contexts_cap":
-      return contextsCapMessage();
-    case "invalid_id":
-      return invalidIdMessage();
-    case "invalid_text":
-      return invalidTextMessage();
-    case "invalid_lookup":
-      return invalidLookupMessage();
-    case "invalid_context":
-      return invalidContextMessage();
-    case "batch_too_large":
-      return batchTooLargeMessage();
-    case "db_constraint":
-      return dbConstraintMessage();
-  }
 }

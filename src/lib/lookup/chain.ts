@@ -156,21 +156,6 @@ export function legacyReopenRequests(input: {
   return titles;
 }
 
-export type MissOutcome = "found" | "not_found" | "error";
-
-/**
- * A history click on a miss updates that row when the word is now found.
- * A repeated miss does not add a row. An error does not write.
- */
-export function resolveHistoryMiss(
-  row: { status: "found" | "not_found"; synced: boolean },
-  outcome: MissOutcome,
-): "promote-synced" | "promote-unsynced" | "keep" | "show-error" {
-  if (outcome === "error") return "show-error";
-  if (row.status !== "not_found" || outcome === "not_found") return "keep";
-  return row.synced ? "promote-synced" : "promote-unsynced";
-}
-
 /** Empty definitions are not kept in the session cache. */
 export function storeDefineInSession(entryCount: number): boolean {
   return entryCount > 0;

@@ -12,6 +12,7 @@ Priority is how soon the item is worth changing.
 
 - [Overhaul terminology](#clarify-terminology) — medium
 - [Overhaul documentation](#clarify-documentation) — medium
+- [Simplify the code](#simplify-the-code) — medium
 
 ## Overhaul terminology
 
@@ -28,3 +29,11 @@ Overhaul terminology to make it clearer. Sometimes terms are overloaded. Sometim
 Once known issues of terminology have been fixed, overhaul the documentation to make it readable. (The current drafts are largely AI-generated.)
 
 [description.md](description.md), [glossary](glossary.md).
+
+## Simplify the code
+
+**Priority: medium.**
+
+Some parts of the code can be simplified without changing how the app behaves. [simplification-plan.md](simplification-plan.md) lists those slices, the tests to add first, and which slices can run in separate chats.
+
+[simplification-plan.md](simplification-plan.md).

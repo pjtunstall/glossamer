@@ -37,6 +37,7 @@ There is a detailed, but as-yet largely AI-generated [description](docs/descript
 
 - Clarify the terminology in variable names and documentation
 - Edit the [docs/description](docs/description.md)
+- Simplify the code, following the [simplification plan](docs/simplification-plan.md)
 
 See further: [docs/outstanding-issues.md](docs/outstanding-issues.md).
 

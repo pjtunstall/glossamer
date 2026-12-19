@@ -19,7 +19,7 @@ export const CONTEXT_MAX = 300;
 export const MAX_TITLE_CHARS = 48;
 
 /**
- * Maximum length of one source text (paste and account sync).
+ * Maximum length of one source text (paste and save).
  * ~4 reader pages.
  */
 export const MAX_TEXT_CHARS = 20_000;
@@ -48,7 +48,7 @@ export const MAX_LEMMA_CHARS = 500;
  */
 export const MAX_LOOKUP_SENTENCE_CHARS = CONTEXT_MAX * 2;
 
-/** Row / sync id max length (UUIDs are 36). */
+/** Row id max length (UUIDs are 36). */
 export const MAX_ID_CHARS = 64;
 
 /** Bytes per MiB used for byte-based caps and batch sizing. */
