@@ -950,27 +950,27 @@ html.is-panel-splitting-col * {
   display: block;
 }
 
-@property --fade-start {
+@property --fade-band--head-thickness {
   syntax: "<length>";
   inherits: false;
   initial-value: 0px;
 }
 
-@property --fade-end {
+@property --fade-band--foot-thickness {
   syntax: "<length>";
   inherits: false;
   initial-value: 0px;
 }
 
-@keyframes reveal-fade-start {
+@keyframes fade-band--head-reveal {
   to {
-    --fade-start: var(--fade-size);
+    --fade-band--head-thickness: var(--fade-band-max-thickness);
   }
 }
 
-@keyframes hide-fade-end {
+@keyframes fade-band--foot-hide {
   from {
-    --fade-end: var(--fade-size);
+    --fade-band--foot-thickness: var(--fade-band-max-thickness);
   }
 }
 
@@ -984,27 +984,27 @@ html.is-panel-splitting-col * {
      Each band grows only after that end has scrolled out of view, and
      shrinks back to nothing at the other end. When the text fits, the
      scroll timeline is inactive and both bands stay at 0. */
-  --fade-size: 0.75rem;
+  --fade-band-max-thickness: 0.75rem;
   /* Sticky History / Back bar sets this to its own height. Otherwise 0. */
-  --fade-top: 0px;
-  scroll-padding-block: var(--fade-size);
+  --fade-band--head-position: 0px;
+  scroll-padding-block: var(--fade-band-max-thickness);
   mask:
     linear-gradient(black, black) no-clip subtract,
-    linear-gradient(to bottom, black, transparent) 0 var(--fade-top) / 100% var(--fade-start) no-repeat no-clip,
-    linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--fade-end) no-repeat no-clip;
-  animation: reveal-fade-start linear both, hide-fade-end linear both;
+    linear-gradient(to bottom, black, transparent) 0 var(--fade-band--head-position) / 100% var(--fade-band--head-thickness) no-repeat no-clip,
+    linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--fade-band--foot-thickness) no-repeat no-clip;
+  animation: fade-band--head-reveal linear both, fade-band--foot-hide linear both;
   /* auto spans each band across its scroll range. 0s snaps. A time
      such as 1s leaves the top band on when the text already fits. */
   animation-duration: auto;
   animation-timeline: scroll(self block);
   /* 1px, not 0: a range that starts at 0 is already finished when
      the text fits, which would leave the top band on. */
-  animation-range: 1px var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  animation-range: 1px var(--fade-band-max-thickness), calc(100% - var(--fade-band-max-thickness)) 100%;
 }
 
 /* Keep a focused control below the sticky bar and below the fade. */
 .panel__body:has(.definition-stack > .definition-toolbar) {
-  scroll-padding-top: calc(var(--fade-top) + var(--fade-size));
+  scroll-padding-top: calc(var(--fade-band--head-position) + var(--fade-band-max-thickness));
 }
 
 .definition-empty {

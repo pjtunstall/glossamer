@@ -44,6 +44,10 @@ The sentence around a clicked word, stored once per `(language, lemma, sentence)
 
 Content-Security-Policy. A response header telling the browser what it may load and which sites may embed the page. `frame-ancestors 'none'` means this page may not be put in a frame.
 
+### CSS mask
+
+A stencil on an element. It does not paint a colour over the content. Each pixel of the stencil says how visible the text in that same place is: an opaque mask shows the text, transparent hides it, and a partial value shows it partly. The mask’s own pixels are not literally drawn; they’re just a way of specifying the trasparency of the pixels on which the mask is imposed. The scroll fade uses such a mask on `.panel__body`. See [The scroll fade](scroll-fade.md#what-a-css-mask-is).
+
 ### CSRF
 
 A change made to the account by a request from another site, using this browser’s session cookie. This app does not send its own CSRF token. The cookie’s [SameSite](#samesite) value of `Lax`, and the [Origin](#origin) check on state-changing account routes, are what stop that request.

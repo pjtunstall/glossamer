@@ -533,7 +533,7 @@ function HistoryList({
   );
 }
 
-/** Sticky History / Back bar. Its height is the top fade’s offset. */
+/** Sticky History / Back bar. Its height is the head band’s position. */
 function StickyDefinitionToolbar({ children }: { children: React.ReactNode }) {
   const barRef = useRef<HTMLDivElement>(null);
 
@@ -544,14 +544,14 @@ function StickyDefinitionToolbar({ children }: { children: React.ReactNode }) {
 
     const apply = () => {
       const height = bar.getBoundingClientRect().height;
-      root.style.setProperty("--fade-top", `${height}px`);
+      root.style.setProperty("--fade-band--head-position", `${height}px`);
     };
     apply();
     const observer = new ResizeObserver(apply);
     observer.observe(bar);
     return () => {
       observer.disconnect();
-      root.style.removeProperty("--fade-top");
+      root.style.removeProperty("--fade-band--head-position");
     };
   }, []);
 
