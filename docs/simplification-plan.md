@@ -4,7 +4,9 @@ This plan lists code that can be simplified without changing how the app behaves
 
 Keep one coordinating chat for the order of slices. A separate chat may take a slice only when that slice’s files do not overlap another slice that is still open. The coordinating chat owns [description.md](description.md), [glossary.md](glossary.md), [openapi.yaml](../openapi.yaml), and this file.
 
-Do not start a later slice until the earlier gate for that slice is merged. Do not change user-visible behaviour, except the old-data drop that slice 8 now records as decided. If any other cleanup would change behaviour, stop and leave it for a separate decision.
+Do not start a later slice until the earlier gate for that slice is merged. Do not change user-visible behaviour. If a cleanup would change behaviour, stop and leave it for a separate decision.
+
+Mark fallback and legacy support with a comment. The comment should say that the code exists for a browser that still has earlier data, and that a reader who only wants the current app can skip it.
 
 ## Contents
 
@@ -28,6 +30,7 @@ Do not start a later slice until the earlier gate for that slice is merged. Do n
 3. Update [description.md](description.md) only when the coordinating chat merges a slice that changes a documented path, name, or limit.
 4. Update [openapi.yaml](../openapi.yaml) when a slice changes an HTTP route, request, response, status, or documented limit. `src/lib/server/openapiPaths.test.ts` checks paths and methods.
 5. Mark the slice done in this file when the tests pass and the simplification is merged.
+6. When a slice edits a fallback or a legacy path, add the comment named above if that path does not already have one.
 
 A separate chat should receive: this file, the slice number, and the instruction to edit only the files listed for that slice.
 
@@ -41,14 +44,15 @@ These parts are large because the app needs them. Leave them unless a later deci
 - Scroll-fade measurement in `DefinitionPanel` and `globals.css`
 - Recent-session checks, reauth, and the pending import file
 - `POST /api/lookups` accepting `looked_up_at` and `status: "not_found"`. The signed-in client sends neither. Route tests use both.
+- Old browser data paths: Dexie versions 1 to 7, deletion of `glossamer-user-{id}`, the old palette keys and `"rose"`, the guest fallback from `glossamer.preferences`, and history reopen for a row with no `chain`. A visitor who opened the site at an earlier stage may still have that data in this browser. Mark each of those paths with a comment that a reader of the current app can skip.
 
 ## Current tests
 
 Vitest runs in Node for `src/**/*.test.ts`. Dialog tests are `src/**/*.test.tsx` and use happy-dom.
 
-Already covered: lookup helpers, the form-of walk in `runLookup.test.ts` and `chain.test.ts`, pagination, titles, export parsing, the guest store, account-store fetch and retry, the server routes when `DATABASE_URL` is set, guest and signed-in library writes in `libraryParity.test.ts`, import and bring policies in `importBringParity.test.ts`, `GET /api/preferences`, OpenAPI paths and methods in `openapiPaths.test.ts`, and the confirm, bring, reauth, and sign-in dialogs.
+Already covered: lookup helpers, the form-of walk in `runLookup.test.ts` and `chain.test.ts`, pagination, titles, export parsing, the guest store, account-store fetch and retry, the server routes when `DATABASE_URL` is set, guest and signed-in library writes in `libraryParity.test.ts`, import and bring policies in `importBringParity.test.ts`, `GET /api/preferences`, OpenAPI paths and methods in `openapiPaths.test.ts`, the confirm, bring, reauth, and sign-in dialogs, and the shell hooks in `useLibrary.test.tsx`, `useLookup.test.tsx`, and `useAccount.test.tsx`.
 
-Not covered: `useLibrary`, `useLookup`, `useAccount`, `AppShell`, `DefinitionPanel`, and guest IndexedDB upgrades. Slice 8 adds the IndexedDB stand-in and those upgrade tests.
+Not covered: `AppShell`, `DefinitionPanel`, and guest IndexedDB upgrades. Slice 8 adds the IndexedDB stand-in and those upgrade tests.
 
 ## Slice 1. Dead sync leftovers
 
@@ -199,6 +203,8 @@ A missing next page is an empty define result. The miss keeps the pages already 
 
 ## Slice 7. Shell hooks
 
+**Status.** Done.
+
 **Gate.** Slices 1 to 3 are merged. Dialog tests from slice 3 may land first if this slice needs a DOM environment.
 
 **Files.** `src/components/shell/useLibrary.ts`, `src/components/shell/useLookup.ts`, `src/components/shell/useAccount.ts`, `src/components/AppShell.tsx`, new hook tests, `vitest.config.ts` if the DOM environment is not already present. Pure helpers already extracted, such as `followTextRemoval.ts`, `readerPath.ts`, `libraryChannel.ts`, and `historyPage.ts`, may gain tests. Do not rewrite the hooks until the hook tests pass.
@@ -229,24 +235,24 @@ Leave the address-bar updates that run during render until a later change. They 
 
 ## Slice 8. Old browser data
 
-**Status.** Not started. Dropping support for the old data is decided.
+**Status.** Not started. Keep the old-data paths. The site link was shared while the app was still changing, so a visitor may still have earlier browser data.
 
 **Gate.** Slices 6 and 7 are merged. This slice first adds a real IndexedDB stand-in. Slice 4 left that stand-in for this work.
 
-**Files.** `src/lib/db/guestDb.ts`, `src/lib/store/guestPreferences.ts`, `src/lib/store/guestPreferences.test.ts`, `src/lib/palette.ts`, `src/app/layout.tsx` for the boot palette script, `src/lib/lookup/chain.ts`, `src/lib/lookup/chain.test.ts`, `src/lib/lookup/reopenHistory.ts`, `src/lib/lookup/runLookup.test.ts`, `src/components/shell/useLibrary.ts`, `src/components/shell/useAccount.ts`, a new IndexedDB stand-in, and new guest database tests.
+**Files.** `src/lib/db/guestDb.ts`, `src/lib/store/guestPreferences.ts`, `src/lib/store/guestPreferences.test.ts`, `src/lib/palette.ts`, `src/lib/lookup/chain.test.ts`, `src/lib/lookup/runLookup.test.ts`, a new IndexedDB stand-in, and new guest database tests.
 
-**Tests first.** Add the IndexedDB stand-in. Open a fresh `glossamer-guest` database and assert the current stores, indexes, texts, lookups, and contexts. Cover the preference reads that current browsers still use: `glossamer.preferences.guest`, and `glossamer.preferences` as the boot palette cache. Cover a history reopen that has a stored `chain`.
+**Tests first.** Add the IndexedDB stand-in. Open databases at versions 1, 5, 6, and 7, upgrade to the current version, and assert texts, lookups, contexts, and indexes. Cover the preference fallbacks: `glossamer.preferences.guest`, `glossamer.preferences`, `glossamer.palette`, and the old `"rose"` value. Cover a history reopen that has a stored `chain`, and a history reopen for a row with no `chain`.
 
-**Simplification.** After those tests pass, drop support for practices this in-development app no longer needs:
+**Simplification.** Leave the old-data paths in place:
 
-- Collapse Dexie versions 1 to 5, and keep only the current `glossamer-guest` schema
-- Stop deleting `glossamer-user-{id}`
-- Stop reading `glossamer.palette`, the old `"rose"` value, and the guest fallback from `glossamer.preferences` when `glossamer.preferences.guest` is missing
-- Stop the history reopen path for rows with no `chain`
+- Keep Dexie versions 1 to 7, including the version 6 upgrade
+- Keep deleting `glossamer-user-{id}` on sign-in and close account
+- Keep reading `glossamer.palette`, the old `"rose"` value, and the guest fallback from `glossamer.preferences`
+- Keep the history reopen path for rows with no `chain`
 
-A browser that still has a Dexie version 1 to 5 database, an old palette key, or a history row with no `chain` will no longer be upgraded or read through those old paths. That is the accepted behaviour change for this hobby project.
+Add a comment on each of those paths. The comment should say that the code is for a browser that still has earlier data, and that a reader of the current app can skip it.
 
-**Done when.** The new tests pass, a fresh guest database opens on the current schema, and this file notes that old browser data is no longer upgraded. Update [description.md](description.md) for the schema, the preference reads, the sign-in cleanup, and history reopen.
+**Done when.** The upgrade, preference, and reopen tests pass, those old-data paths still behave as they do today, and each path has that comment.
 
 **Separate chat.** Yes, after slices 6 and 7 are merged. Do not combine this with slice 7.
 
@@ -260,7 +266,7 @@ A browser that still has a Dexie version 1 to 5 database, an old palette key, or
 | 4 | Guest store and server routes (done) | Yes | Yes | Nothing that edits dialog files |
 | 5 | Import and bring (done) | Yes | Yes, after slice 4 | Nothing that edits validation helpers |
 | 6 | Form-of walk (done) | Yes | Yes, after slice 2 | Nothing that edits lookup files |
-| 7 | Shell hooks | Yes | No | Nothing |
-| 8 | Old browser data (drop decided) | Yes | Yes, after slices 6 and 7 | Nothing that edits guest storage or lookup reopen |
+| 7 | Shell hooks (done) | Yes | No | Nothing |
+| 8 | Old browser data (keep paths) | Yes | Yes, after slices 6 and 7 | Nothing that edits guest storage or lookup reopen |
 
-Slices 1 to 6 are done. Slice 7 is next. Slice 7 stays in the coordinating chat from the first hook test through any later cleanup. Slice 8 then drops the old browser data named above.
+Slices 1 to 7 are done. Slice 8 is next. Slice 8 adds tests for the old browser data, leaves those paths in place, and marks them with the comments named above.

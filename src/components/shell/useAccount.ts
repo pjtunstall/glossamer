@@ -258,6 +258,8 @@ export function useAccount(deps: AccountDeps) {
           deps.setStorageNote("Could not close the account. Try again.");
           return;
         }
+        // Legacy support: delete a leftover per-user IndexedDB from an earlier version.
+        // A reader of the current app can skip this.
         if (userId) void cleanupLegacyUserDb(userId);
         const defaults = defaultUserPreferences();
         cacheBootPreferences(defaults);

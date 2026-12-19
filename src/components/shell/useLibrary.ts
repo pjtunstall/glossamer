@@ -111,6 +111,8 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
   const deleteAttemptRef = useRef(new Map<string, number>());
 
   const initialPrefs = useMemo(() => {
+    // Legacy support: fold an old palette key into current guest preferences.
+    // A reader of the current app can skip this.
     const palette = adoptLegacyGuestPalette();
     return { ...readGuestPreferences(), palette };
   }, []);
@@ -530,6 +532,8 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
       try {
         if (userId) {
           setLoadNote("loading");
+          // Legacy support: delete a leftover per-user IndexedDB from an earlier version.
+          // A reader of the current app can skip this.
           void cleanupLegacyUserDb(userId);
         }
 
@@ -675,53 +679,71 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
     else latest?.onHistory(page);
   }
 
-  async function catchUp(targetStore: LibraryStore) {
-    const rows = await reloadTextsFromStore(targetStore);
-    if (!rows || storeRef.current !== targetStore) return;
-    await reloadOpenHistory(targetStore, rows);
-    if (storeRef.current !== targetStore) return;
-    await reloadPreferences(targetStore);
-  }
-
-  async function refreshOnFocus(targetStore: LibraryStore) {
-    const rows = await reloadTextsFromStore(targetStore);
-    if (!rows || storeRef.current !== targetStore) return;
-    await reloadOpenHistory(targetStore, rows, "focus");
-    if (storeRef.current !== targetStore) return;
-    await reloadPreferences(targetStore);
-  }
-
-  function applyLibraryEvent(event: LibraryChanged) {
-    const targetStore = storeRef.current;
-    if (targetStore.kind !== "account") return;
-    const plan = reloadForLibraryEvent(event, openLanguageRef.current);
-    void (async () => {
-      if (plan.texts) {
-        const rows = await reloadTextsFromStore(targetStore);
-        if (!rows || storeRef.current !== targetStore) return;
-        if (plan.lookups) await reloadOpenHistory(targetStore, rows);
-      } else if (plan.lookups) {
+  async function reloadLibraryLists(
+    targetStore: LibraryStore,
+    plan: {
+      texts: boolean;
+      lookups: boolean;
+      preferences: boolean;
+      historyApply?: "replace" | "focus";
+    },
+  ) {
+    let rows: TextItem[] | null = null;
+    if (plan.texts) {
+      rows = await reloadTextsFromStore(targetStore);
+      if (!rows || storeRef.current !== targetStore) return;
+    }
+    if (plan.lookups) {
+      if (rows) {
+        await reloadOpenHistory(
+          targetStore,
+          rows,
+          plan.historyApply ?? "replace",
+        );
+      } else {
         const language = openLanguageRef.current;
         if (!language) return;
         const page = await fetchOpenHistory(targetStore, language);
         if (!page || storeRef.current !== targetStore) return;
         remoteLibrary.current?.onHistory(page);
       }
-      if (storeRef.current !== targetStore || !plan.preferences) return;
-      await reloadPreferences(targetStore);
-    })();
+    }
+    if (storeRef.current !== targetStore || !plan.preferences) return;
+    await reloadPreferences(targetStore);
+  }
+
+  async function catchUp(targetStore: LibraryStore) {
+    await reloadLibraryLists(targetStore, {
+      texts: true,
+      lookups: true,
+      preferences: true,
+    });
+  }
+
+  async function refreshOnFocus(targetStore: LibraryStore) {
+    await reloadLibraryLists(targetStore, {
+      texts: true,
+      lookups: true,
+      preferences: true,
+      historyApply: "focus",
+    });
+  }
+
+  function applyLibraryEvent(event: LibraryChanged) {
+    const targetStore = storeRef.current;
+    if (targetStore.kind !== "account") return;
+    const plan = reloadForLibraryEvent(event, openLanguageRef.current);
+    void reloadLibraryLists(targetStore, plan);
   }
 
   const catchUpRef = useRef(catchUp);
   const refreshOnFocusRef = useRef(refreshOnFocus);
-  const reloadTextsRef = useRef(reloadTextsFromStore);
-  const fetchOpenHistoryRef = useRef(fetchOpenHistory);
+  const reloadLibraryListsRef = useRef(reloadLibraryLists);
   const refetchSessionRef = useRef(refetchSession);
   useLayoutEffect(() => {
     catchUpRef.current = catchUp;
     refreshOnFocusRef.current = refreshOnFocus;
-    reloadTextsRef.current = reloadTextsFromStore;
-    fetchOpenHistoryRef.current = fetchOpenHistory;
+    reloadLibraryListsRef.current = reloadLibraryLists;
     refetchSessionRef.current = refetchSession;
   });
 
@@ -799,19 +821,11 @@ export function useLibrary({ note, chrome, remoteLibrary }: UseLibraryOptions) {
       if (!acceptsLibrarySignal(targetStore.userId, libraryTabId(), event.data)) {
         return;
       }
-      void (async () => {
-        const rows = await reloadTextsRef.current(targetStore);
-        if (!rows || storeRef.current !== targetStore) return;
-        const open = rows.find((row) => row.id === activeIdRef.current);
-        const sink = remoteLibrary.current;
-        if (!open) {
-          sink?.onTextMissing();
-          return;
-        }
-        const page = await fetchOpenHistoryRef.current(targetStore, open.language);
-        if (!page || storeRef.current !== targetStore) return;
-        remoteLibrary.current?.onHistory(page);
-      })();
+      void reloadLibraryListsRef.current(targetStore, {
+        texts: true,
+        lookups: true,
+        preferences: false,
+      });
     };
     return () => channel.close();
   }, [remoteLibrary]);
