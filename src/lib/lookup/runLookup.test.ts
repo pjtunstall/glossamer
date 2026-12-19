@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FORM_OF_MAX_DEPTH } from "@/lib/config";
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 
 const cacheMap = new Map<string, TrimmedWordResponse>();
@@ -51,7 +52,20 @@ function makeWord(
   };
 }
 
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
 describe("runLookup + reopenHistoryLookup", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearDefineCache();
+    cacheMap.clear();
+  });
+
   it("auto-follows a single form-of chain, caches definitions, and reopens history with contexts from LibraryStore", async () => {
     cacheMap.clear();
     clearDefineCache();
@@ -139,5 +153,92 @@ describe("runLookup + reopenHistoryLookup", () => {
     expect(expanded.lemma).toBe("decir");
     expect(expanded.opened.map((e) => e.word)).toEqual(["dicho", "decir"]);
     expect(expanded.pendingLemmas).toEqual(["dicere"]);
+  });
+
+  it("leaves one further target as a link when the depth cap is hit", async () => {
+    cacheMap.clear();
+    clearDefineCache();
+
+    const words = ["a", "b", "c", "d", "e"];
+    expect(words.length).toBe(FORM_OF_MAX_DEPTH + 2);
+    for (let i = 0; i < words.length; i += 1) {
+      const word = words[i]!;
+      const next = words[i + 1];
+      cacheMap.set(
+        `la\0${word}`,
+        makeWord(word, next ? { formOf: [next] } : { gloss: `definition of ${word}` }),
+      );
+    }
+
+    const result = await runLookup("a", "la");
+    expect(result.status).toBe("found");
+    expect(result.opened.map((e) => e.word)).toEqual(["a", "b", "c", "d"]);
+    expect(result.pendingLemmas).toEqual(["e"]);
+    expect(result.lemma).toBe("d");
+  });
+
+  it("leaves a missing next page as a link", async () => {
+    cacheMap.clear();
+    clearDefineCache();
+
+    cacheMap.set(
+      "la\0rosam",
+      makeWord("rosam", { gloss: "accusative of rosa", formOf: ["rosa"] }),
+    );
+
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal("window", { location: { origin: "http://localhost" } });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await runLookup("rosam", "la");
+    expect(result.status).toBe("found");
+    expect(result.opened.map((e) => e.word)).toEqual(["rosam"]);
+    expect(result.pendingLemmas).toEqual(["rosa"]);
+    expect(result.lemma).toBeNull();
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it("stops the walk when a page has several targets", async () => {
+    cacheMap.clear();
+    clearDefineCache();
+
+    cacheMap.set(
+      "la\0dicho",
+      makeWord("dicho", { formOf: ["decir", "dicha"] }),
+    );
+    cacheMap.set("la\0decir", makeWord("decir", { gloss: "to say" }));
+    cacheMap.set("la\0dicha", makeWord("dicha", { gloss: "said" }));
+
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("window", { location: { origin: "http://localhost" } });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await runLookup("dicho", "la");
+    expect(result.status).toBe("found");
+    expect(result.opened.map((e) => e.word)).toEqual(["dicho"]);
+    expect(result.pendingLemmas).toEqual(["decir", "dicha"]);
+    expect(result.lemma).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("returns an error with nothing opened when a follow-up fetch fails", async () => {
+    cacheMap.clear();
+    clearDefineCache();
+
+    cacheMap.set(
+      "la\0rosam",
+      makeWord("rosam", { gloss: "accusative of rosa", formOf: ["rosa"] }),
+    );
+
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 502 }));
+    vi.stubGlobal("window", { location: { origin: "http://localhost" } });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await runLookup("rosam", "la");
+    expect(result.status).toBe("error");
+    expect(result.opened).toEqual([]);
+    expect(result.pendingLemmas).toEqual([]);
+    expect(result.lemma).toBeNull();
+    expect(result.errorMessage).toBe("Definition request failed (502).");
   });
 });

@@ -33,6 +33,25 @@ describe("form-of chain", () => {
       }),
     ).toEqual({ pendingLemmas: ["e"], lemma: "d" });
   });
+
+  it("leaves a missing next page as a link", () => {
+    const walked = walkFormOfChain([
+      { word: "rosam", lemmas: ["rosa"] },
+    ]);
+    expect(walked.opened).toEqual(["rosam"]);
+    expect(walked.pendingLemmas).toEqual(["rosa"]);
+    expect(walked.lemma).toBeNull();
+  });
+
+  it("stops the walk when a page has several targets", () => {
+    const walked = walkFormOfChain([
+      { word: "dicho", lemmas: ["decir", "dicha"] },
+      { word: "decir", lemmas: [] },
+    ]);
+    expect(walked.opened).toEqual(["dicho"]);
+    expect(walked.pendingLemmas).toEqual(["decir", "dicha"]);
+    expect(walked.lemma).toBeNull();
+  });
 });
 
 describe("reopen", () => {

@@ -1,9 +1,8 @@
 import type { TrimmedWordResponse } from "@/lib/wiktapi/types";
 import {
-  finishChain,
+  decideChainPage,
   linkOpenFailure,
   lookupFailureResult,
-  stepChain,
 } from "./chain";
 import {
   DefineError,
@@ -55,59 +54,40 @@ export async function runLookup(
     }
 
     const opened: TrimmedWordResponse[] = [first];
-    let pendingLemmas: string[] = [];
-    let lemma: string | null = first.word;
     let current = first;
     let depth = 0;
-    let exhausted = false;
 
     for (;;) {
-      const lemmas = collectLemmas(current, lang);
-      const step = stepChain({ lemmaCount: lemmas.length, depth });
-      if (step === "settled") {
-        lemma = current.word;
-        pendingLemmas = [];
-        break;
-      }
-      if (step === "links") {
-        pendingLemmas = lemmas;
-        lemma = null;
-        break;
-      }
-      if (step === "depth") {
-        exhausted = true;
-        break;
+      const decision = decideChainPage({
+        word: current.word,
+        lemmas: collectLemmas(current, lang),
+        depth,
+      });
+      if (decision.kind === "stop") {
+        return {
+          surface,
+          status: "found",
+          opened,
+          pendingLemmas: decision.pendingLemmas,
+          lemma: decision.lemma,
+        };
       }
 
-      const nextWord = lemmas[0]!;
-      const next = await fetchFirstHit(nextWord, lang, options);
+      const next = await fetchFirstHit(decision.nextWord, lang, options);
       if (!next) {
-        pendingLemmas = [nextWord];
-        lemma = null;
-        break;
+        return {
+          surface,
+          status: "found",
+          opened,
+          pendingLemmas: [decision.nextWord],
+          lemma: null,
+        };
       }
 
       opened.push(next);
       current = next;
-      lemma = next.word;
-      pendingLemmas = [];
       depth += 1;
     }
-
-    const finished = finishChain({
-      exhausted,
-      lemmas: collectLemmas(current, lang),
-      pendingLemmas,
-      lemma,
-    });
-
-    return {
-      surface,
-      status: "found",
-      opened,
-      pendingLemmas: finished.pendingLemmas,
-      lemma: finished.lemma,
-    };
   } catch (error) {
     const message =
       error instanceof DefineError

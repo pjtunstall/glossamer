@@ -4,7 +4,7 @@ This plan lists code that can be simplified without changing how the app behaves
 
 Keep one coordinating chat for the order of slices. A separate chat may take a slice only when that slice’s files do not overlap another slice that is still open. The coordinating chat owns [description.md](description.md), [glossary.md](glossary.md), [openapi.yaml](../openapi.yaml), and this file.
 
-Do not start a later slice until the earlier gate for that slice is merged. Do not change user-visible behaviour. If a cleanup would change behaviour, stop and leave it for a separate decision.
+Do not start a later slice until the earlier gate for that slice is merged. Do not change user-visible behaviour, except the old-data drop that slice 8 now records as decided. If any other cleanup would change behaviour, stop and leave it for a separate decision.
 
 ## Contents
 
@@ -46,9 +46,9 @@ These parts are large because the app needs them. Leave them unless a later deci
 
 Vitest runs in Node for `src/**/*.test.ts`. Dialog tests are `src/**/*.test.tsx` and use happy-dom.
 
-Already covered: lookup helpers, pagination, titles, export parsing, the guest store, account-store fetch and retry, the server routes when `DATABASE_URL` is set, guest and signed-in library writes in `libraryParity.test.ts`, import and bring policies in `importBringParity.test.ts`, `GET /api/preferences`, OpenAPI paths and methods in `openapiPaths.test.ts`, and the confirm, bring, reauth, and sign-in dialogs.
+Already covered: lookup helpers, the form-of walk in `runLookup.test.ts` and `chain.test.ts`, pagination, titles, export parsing, the guest store, account-store fetch and retry, the server routes when `DATABASE_URL` is set, guest and signed-in library writes in `libraryParity.test.ts`, import and bring policies in `importBringParity.test.ts`, `GET /api/preferences`, OpenAPI paths and methods in `openapiPaths.test.ts`, and the confirm, bring, reauth, and sign-in dialogs.
 
-Not covered: `useLibrary`, `useLookup`, `useAccount`, `AppShell`, `DefinitionPanel`, and guest IndexedDB upgrades.
+Not covered: `useLibrary`, `useLookup`, `useAccount`, `AppShell`, `DefinitionPanel`, and guest IndexedDB upgrades. Slice 8 adds the IndexedDB stand-in and those upgrade tests.
 
 ## Slice 1. Dead sync leftovers
 
@@ -144,7 +144,7 @@ Keep the current `runLookup.test.ts` cases for auto-follow, several targets, and
 
 Record any guest and server difference the tests find. Title uniqueness and `updated_at` on delete already differ. Do not “fix” those differences in this slice unless a later decision says to.
 
-Guest store tests today use a hand-written fake Dexie. That is enough for store rules. Add a real IndexedDB stand-in before changing `src/lib/db/guestDb.ts`. That file belongs to slice 8.
+Guest store tests today use a hand-written fake Dexie. That is enough for store rules. Slice 8 adds a real IndexedDB stand-in before changing `src/lib/db/guestDb.ts`.
 
 **Simplification.** Share only the pure rules: field clamps, title allocation, context ids, and the check that asks whether a context sentence is still used. Keep IndexedDB writes and Postgres writes in their current files.
 
@@ -176,6 +176,8 @@ Guest store tests today use a hand-written fake Dexie. That is enough for store 
 
 ## Slice 6. Form-of walk
 
+**Status.** Done.
+
 **Gate.** Slice 2 is merged.
 
 **Files.** `src/lib/lookup/runLookup.ts`, `src/lib/lookup/chain.ts`, `src/lib/lookup/chain.test.ts`, `src/lib/lookup/runLookup.test.ts`.
@@ -185,7 +187,9 @@ Guest store tests today use a hand-written fake Dexie. That is enough for store 
 - The depth cap leaves one further target as a link
 - A missing next page leaves that target as a link
 - Several targets stop the walk
-- A failed follow-up fetch leaves the pages already opened
+- A failed follow-up fetch is an error with nothing opened, matching the panel today
+
+A missing next page is an empty define result. The miss keeps the pages already opened and leaves the target as a link. A failed follow-up is a network error, a timeout, or a non-404 HTTP error. That failure shows an error with Try again, and the panel opens nothing. A failed lemma-link open keeps the pages already opened.
 
 **Simplification.** Let `runLookup` use the same step decisions as `walkFormOfChain` after each fetch. Keep fetching one page at a time, and decide the next step from the page just opened.
 
@@ -225,24 +229,26 @@ Leave the address-bar updates that run during render until a later change. They 
 
 ## Slice 8. Old browser data
 
-**Gate.** Slice 4 has added a real IndexedDB stand-in. This slice is a separate project. Dropping a migration changes behaviour for a browser that still has the old data.
+**Status.** Not started. Dropping support for the old data is decided.
 
-**Files.** `src/lib/db/guestDb.ts`, `src/lib/store/guestPreferences.ts`, `src/lib/palette.ts`, new upgrade tests, `src/lib/store/guestPreferences.test.ts`.
+**Gate.** Slices 6 and 7 are merged. This slice first adds a real IndexedDB stand-in. Slice 4 left that stand-in for this work.
 
-**Tests first.** Open databases at versions 1, 5, and 6, upgrade to the current version, and assert texts, lookups, contexts, and indexes. Cover the preference fallbacks: `glossamer.preferences`, `glossamer.palette`, and the old `"rose"` value.
+**Files.** `src/lib/db/guestDb.ts`, `src/lib/store/guestPreferences.ts`, `src/lib/store/guestPreferences.test.ts`, `src/lib/palette.ts`, `src/app/layout.tsx` for the boot palette script, `src/lib/lookup/chain.ts`, `src/lib/lookup/chain.test.ts`, `src/lib/lookup/reopenHistory.ts`, `src/lib/lookup/runLookup.test.ts`, `src/components/shell/useLibrary.ts`, `src/components/shell/useAccount.ts`, a new IndexedDB stand-in, and new guest database tests.
 
-**Simplification.** Only after those tests pass, and only if you accept dropping support for that old data:
+**Tests first.** Add the IndexedDB stand-in. Open a fresh `glossamer-guest` database and assert the current stores, indexes, texts, lookups, and contexts. Cover the preference reads that current browsers still use: `glossamer.preferences.guest`, and `glossamer.preferences` as the boot palette cache. Cover a history reopen that has a stored `chain`.
 
-- Collapse Dexie versions 1 to 5
+**Simplification.** After those tests pass, drop support for practices this in-development app no longer needs:
+
+- Collapse Dexie versions 1 to 5, and keep only the current `glossamer-guest` schema
 - Stop deleting `glossamer-user-{id}`
-- Stop reading the old palette keys
+- Stop reading `glossamer.palette`, the old `"rose"` value, and the guest fallback from `glossamer.preferences` when `glossamer.preferences.guest` is missing
 - Stop the history reopen path for rows with no `chain`
 
-Until that decision, add the upgrade tests and leave the migrations in place.
+A browser that still has a Dexie version 1 to 5 database, an old palette key, or a history row with no `chain` will no longer be upgraded or read through those old paths. That is the accepted behaviour change for this hobby project.
 
-**Done when.** Upgrade tests pass. If migrations stay, the tests record the current upgrade. If migrations go, the tests record the new starting schema, and this file notes that old browser data is no longer upgraded.
+**Done when.** The new tests pass, a fresh guest database opens on the current schema, and this file notes that old browser data is no longer upgraded. Update [description.md](description.md) for the schema, the preference reads, the sign-in cleanup, and history reopen.
 
-**Separate chat.** Yes, after the IndexedDB stand-in exists. Do not combine this with slice 7.
+**Separate chat.** Yes, after slices 6 and 7 are merged. Do not combine this with slice 7.
 
 ## Order and parallel work
 
@@ -253,8 +259,8 @@ Until that decision, add the upgrade tests and leave the migrations in place.
 | 3 | Dialogs (done) | Yes | Yes | Slice 2, then slice 4 |
 | 4 | Guest store and server routes (done) | Yes | Yes | Nothing that edits dialog files |
 | 5 | Import and bring (done) | Yes | Yes, after slice 4 | Nothing that edits validation helpers |
-| 6 | Form-of walk | Yes | Yes, after slice 2 | Slice 4, if that slice is not editing lookup files |
+| 6 | Form-of walk (done) | Yes | Yes, after slice 2 | Nothing that edits lookup files |
 | 7 | Shell hooks | Yes | No | Nothing |
-| 8 | Old browser data | Yes | Yes, after the IndexedDB stand-in | Nothing that edits guest storage |
+| 8 | Old browser data (drop decided) | Yes | Yes, after slices 6 and 7 | Nothing that edits guest storage or lookup reopen |
 
-Start with slice 1 in the coordinating chat. After that, slice 2 and slice 3 are the first pair that can run in two chats. Slice 7 stays in the coordinating chat from the first hook test through any later cleanup.
+Slices 1 to 6 are done. Slice 7 is next. Slice 7 stays in the coordinating chat from the first hook test through any later cleanup. Slice 8 then drops the old browser data named above.

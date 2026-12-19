@@ -18,6 +18,10 @@ export function clampLookupChain(value: unknown): string[] {
 
 export type ChainStep = "follow" | "links" | "settled" | "depth";
 
+export type ChainDecision =
+  | { kind: "follow"; nextWord: string }
+  | { kind: "stop"; pendingLemmas: string[]; lemma: string | null };
+
 /** How the single-target walk treats the page just opened. */
 export function stepChain(input: {
   lemmaCount: number;
@@ -29,6 +33,43 @@ export function stepChain(input: {
   if (input.lemmaCount === 0) return "settled";
   if (input.lemmaCount > 1) return "links";
   return "follow";
+}
+
+/**
+ * Decide the next walk step from the page just opened.
+ * A follow names the one target to fetch. Any other step stops the walk.
+ */
+export function decideChainPage(input: {
+  word: string;
+  lemmas: string[];
+  depth: number;
+  maxDepth?: number;
+}): ChainDecision {
+  const step = stepChain({
+    lemmaCount: input.lemmas.length,
+    depth: input.depth,
+    maxDepth: input.maxDepth,
+  });
+  if (step === "follow") {
+    return { kind: "follow", nextWord: input.lemmas[0]! };
+  }
+  if (step === "links") {
+    return { kind: "stop", pendingLemmas: input.lemmas, lemma: null };
+  }
+  if (step === "settled") {
+    return { kind: "stop", pendingLemmas: [], lemma: input.word };
+  }
+  const finished = finishChain({
+    exhausted: true,
+    lemmas: input.lemmas,
+    pendingLemmas: [],
+    lemma: input.word,
+  });
+  return {
+    kind: "stop",
+    pendingLemmas: finished.pendingLemmas,
+    lemma: finished.lemma,
+  };
 }
 
 /**
@@ -69,50 +110,37 @@ export function walkFormOfChain(
 
   const opened = [pages[0]!.word];
   let current = pages[0]!;
-  let pendingLemmas: string[] = [];
-  let lemma: string | null = current.word;
   let depth = 0;
   let nextIndex = 1;
-  let exhausted = false;
 
   for (;;) {
-    const step = stepChain({ lemmaCount: current.lemmas.length, depth, maxDepth });
-    if (step === "settled") {
-      lemma = current.word;
-      pendingLemmas = [];
-      break;
-    }
-    if (step === "links") {
-      pendingLemmas = current.lemmas;
-      lemma = null;
-      break;
-    }
-    if (step === "depth") {
-      exhausted = true;
-      break;
+    const decision = decideChainPage({
+      word: current.word,
+      lemmas: current.lemmas,
+      depth,
+      maxDepth,
+    });
+    if (decision.kind === "stop") {
+      return {
+        opened,
+        pendingLemmas: decision.pendingLemmas,
+        lemma: decision.lemma,
+      };
     }
 
     const next = pages[nextIndex];
     if (!next) {
-      pendingLemmas = [current.lemmas[0]!];
-      lemma = null;
-      break;
+      return {
+        opened,
+        pendingLemmas: [decision.nextWord],
+        lemma: null,
+      };
     }
     opened.push(next.word);
     current = next;
-    lemma = next.word;
-    pendingLemmas = [];
     depth += 1;
     nextIndex += 1;
   }
-
-  const finished = finishChain({
-    exhausted,
-    lemmas: current.lemmas,
-    pendingLemmas,
-    lemma,
-  });
-  return { opened, pendingLemmas: finished.pendingLemmas, lemma: finished.lemma };
 }
 
 export function reopenTitles(row: {
