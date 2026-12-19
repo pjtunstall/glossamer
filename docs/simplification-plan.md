@@ -46,7 +46,7 @@ These parts are large because the app needs them. Leave them unless a later deci
 
 Vitest runs in Node for `src/**/*.test.ts`. Dialog tests are `src/**/*.test.tsx` and use happy-dom.
 
-Already covered: lookup helpers, pagination, titles, export parsing, the guest store, account-store fetch and retry, the server routes when `DATABASE_URL` is set, guest and signed-in library writes in `libraryParity.test.ts`, `GET /api/preferences`, OpenAPI paths and methods in `openapiPaths.test.ts`, and the confirm, bring, reauth, and sign-in dialogs.
+Already covered: lookup helpers, pagination, titles, export parsing, the guest store, account-store fetch and retry, the server routes when `DATABASE_URL` is set, guest and signed-in library writes in `libraryParity.test.ts`, import and bring policies in `importBringParity.test.ts`, `GET /api/preferences`, OpenAPI paths and methods in `openapiPaths.test.ts`, and the confirm, bring, reauth, and sign-in dialogs.
 
 Not covered: `useLibrary`, `useLookup`, `useAccount`, `AppShell`, `DefinitionPanel`, and guest IndexedDB upgrades.
 
@@ -154,9 +154,11 @@ Guest store tests today use a hand-written fake Dexie. That is enough for store 
 
 ## Slice 5. Import and bring
 
+**Status.** Done.
+
 **Gate.** Slice 4 is merged, or this slice does not edit files that slice 4 still has open.
 
-**Files.** `src/lib/db/exportImport.ts`, `src/lib/db/exportImport.limit.test.ts`, `src/lib/server/bringGuest.ts`, `src/lib/server/bringGuest.test.ts`, `src/lib/store/guestStore.ts` only for the remapping after `parseExportPayload`.
+**Files.** `src/lib/db/exportImport.ts`, `src/lib/db/exportImport.limit.test.ts`, `src/lib/db/libraryPayload.ts`, `src/lib/importBringParity.test.ts`, `src/lib/server/bringGuest.ts`, `src/lib/server/bringGuest.test.ts`, `src/lib/store/guestStore.ts` only for the remapping after `parseExportPayload`.
 
 **Tests first.** Extend the import and bring tests so both policies are asserted side by side:
 
@@ -250,7 +252,7 @@ Until that decision, add the upgrade tests and leave the migrations in place.
 | 2 | Lookup helpers (done) | Yes | Yes, after slice 1 | Slice 3 |
 | 3 | Dialogs (done) | Yes | Yes | Slice 2, then slice 4 |
 | 4 | Guest store and server routes (done) | Yes | Yes | Nothing that edits dialog files |
-| 5 | Import and bring | Yes | Yes, after slice 4 | Nothing that edits validation helpers |
+| 5 | Import and bring (done) | Yes | Yes, after slice 4 | Nothing that edits validation helpers |
 | 6 | Form-of walk | Yes | Yes, after slice 2 | Slice 4, if that slice is not editing lookup files |
 | 7 | Shell hooks | Yes | No | Nothing |
 | 8 | Old browser data | Yes | Yes, after the IndexedDB stand-in | Nothing that edits guest storage |

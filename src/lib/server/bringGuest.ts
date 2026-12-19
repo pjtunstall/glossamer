@@ -1,6 +1,14 @@
-import { EDITION, MAX_CONTEXTS, MAX_LOOKUPS } from "@/lib/config";
+import { MAX_CONTEXTS, MAX_LOOKUPS } from "@/lib/config";
 import { legacyDateFromEpochMilliseconds } from "@/lib/time";
-import { contextId } from "@/lib/contextId";
+import {
+  bringPayloadPolicy,
+  clampLookupBody,
+  clampLookupEdition,
+  contextTripleKey,
+  normalizeContextFields,
+  payloadRecord,
+  textLanguageLabel,
+} from "@/lib/db/libraryPayload";
 import { allocateUniqueTitle } from "@/lib/db/titles";
 import {
   contextsCapMessage,
@@ -8,16 +16,9 @@ import {
   textsQuotaMessage,
   type LimitCode,
 } from "@/lib/limitMessages";
-import { clampLookupChain } from "@/lib/lookup/chain";
 import { admitsRows } from "@/lib/rowCap";
 import {
-  clampContextSentence,
-  clampEdition,
   clampLanguage,
-  clampLanguageLabel,
-  clampLemma,
-  clampLookupSentence,
-  clampSurface,
   contentTooLong,
   estimateTextBytes,
   isValidId,
@@ -87,17 +88,10 @@ function mintUniqueId(taken: Set<string>, mintId: () => string): string {
   return id;
 }
 
-function contextTripleKey(
-  language: string,
-  lemma: string,
-  sentence: string,
-): string {
-  return `${language}\0${lemma}\0${sentence}`;
-}
-
 /**
  * Validate guest IndexedDB rows for a copy into an empty account.
  * Checks apply to the payload alone: there is no existing library to reconcile.
+ * Policy: {@link bringPayloadPolicy}.
  */
 export function planGuestBring(
   payload: Record<string, unknown>,
@@ -143,8 +137,8 @@ export function planGuestBring(
   const normalizedGuestTexts: NormalizedGuestText[] = [];
 
   for (const raw of rawTexts) {
-    if (!raw || typeof raw !== "object") continue;
-    const item = raw as Record<string, unknown>;
+    const item = payloadRecord(raw);
+    if (!item) continue;
     const rawId = typeof item.id === "string" ? item.id : "";
     if (typeof item.content !== "string" || typeof item.language !== "string") {
       skipped.push({
@@ -155,7 +149,7 @@ export function planGuestBring(
       continue;
     }
     const tooLong = contentTooLong(item.content);
-    if (tooLong) {
+    if (tooLong && bringPayloadPolicy.onTooLongText === "skip") {
       skipped.push({
         kind: "text",
         id: rawId || "(unknown)",
@@ -172,12 +166,12 @@ export function planGuestBring(
       });
       continue;
     }
-    const languageLabel =
-      typeof item.languageLabel === "string" && item.languageLabel.trim()
-        ? clampLanguageLabel(item.languageLabel)
-        : language;
+    const languageLabel = textLanguageLabel(language, item.languageLabel);
     let id = isValidId(item.id) ? item.id : "";
-    if (!id || takenTextIds.has(id)) {
+    if (
+      !id ||
+      (bringPayloadPolicy.onDuplicateId === "mint" && takenTextIds.has(id))
+    ) {
       id = mintUniqueId(takenTextIds, mintId);
     } else {
       takenTextIds.add(id);
@@ -236,8 +230,8 @@ export function planGuestBring(
   const lookupsToInsert: BringLookupInsert[] = [];
 
   for (const raw of rawLookups) {
-    if (!raw || typeof raw !== "object") continue;
-    const item = raw as Record<string, unknown>;
+    const item = payloadRecord(raw);
+    if (!item) continue;
     const rawId = typeof item.id === "string" ? item.id : "";
     if (
       typeof item.language !== "string" ||
@@ -252,8 +246,13 @@ export function planGuestBring(
       continue;
     }
     const language = clampLanguage(item.language);
-    const surface = clampSurface(item.surface);
-    if (!language || !surface) {
+    const body = clampLookupBody({
+      surface: item.surface,
+      sentence: item.sentence,
+      lemma: item.lemma,
+      chain: item.chain,
+    });
+    if (!language || !body.surface) {
       skipped.push({
         kind: "lookup",
         id: rawId || "(unknown)",
@@ -261,22 +260,15 @@ export function planGuestBring(
       });
       continue;
     }
-    const edition =
-      typeof item.edition === "string" && item.edition
-        ? clampEdition(item.edition)
-        : EDITION;
-    const sentence =
-      typeof item.sentence === "string"
-        ? clampLookupSentence(item.sentence)
-        : "";
-    const lemma =
-      typeof item.lemma === "string" ? clampLemma(item.lemma) || null : null;
-    const chainArr = clampLookupChain(item.chain);
-    const chain = chainArr.length > 0 ? chainArr : null;
+    const edition = clampLookupEdition(item.edition);
+    const chain = body.chain.length > 0 ? body.chain : null;
     const lookedUpAtMs = validTimestamp(item.looked_up_at, now);
 
     let id = isValidId(item.id) ? item.id : "";
-    if (!id || takenLookupIds.has(id)) {
+    if (
+      !id ||
+      (bringPayloadPolicy.onDuplicateId === "mint" && takenLookupIds.has(id))
+    ) {
       id = mintUniqueId(takenLookupIds, mintId);
     } else {
       takenLookupIds.add(id);
@@ -286,9 +278,9 @@ export function planGuestBring(
       id,
       language,
       edition,
-      surface,
-      sentence,
-      lemma,
+      surface: body.surface,
+      sentence: body.sentence,
+      lemma: body.lemma,
       chain,
       status: item.status,
       lookedUpAt: legacyDateFromEpochMilliseconds(lookedUpAtMs),
@@ -308,8 +300,8 @@ export function planGuestBring(
   const contextsToInsert: BringContextInsert[] = [];
 
   for (const raw of rawContexts) {
-    if (!raw || typeof raw !== "object") continue;
-    const item = raw as Record<string, unknown>;
+    const item = payloadRecord(raw);
+    if (!item) continue;
     const rawId = typeof item.id === "string" ? item.id : "";
     if (
       typeof item.language !== "string" ||
@@ -323,10 +315,12 @@ export function planGuestBring(
       });
       continue;
     }
-    const language = clampLanguage(item.language);
-    const lemma = clampLemma(item.lemma);
-    const sentence = clampContextSentence(item.sentence);
-    if (!language || !lemma || !sentence) {
+    const fields = normalizeContextFields({
+      language: item.language,
+      lemma: item.lemma,
+      sentence: item.sentence,
+    });
+    if (!fields) {
       skipped.push({
         kind: "context",
         id: rawId || "(unknown)",
@@ -334,18 +328,20 @@ export function planGuestBring(
       });
       continue;
     }
-    const id = contextId(language, lemma, sentence);
-    const key = contextTripleKey(language, lemma, sentence);
-    if (seenContextIds.has(id) || seenContextTriples.has(key)) {
+    const key = contextTripleKey(fields.language, fields.lemma, fields.sentence);
+    if (
+      bringPayloadPolicy.onDuplicateContext === "keep-first" &&
+      (seenContextIds.has(fields.id) || seenContextTriples.has(key))
+    ) {
       continue;
     }
-    seenContextIds.add(id);
+    seenContextIds.add(fields.id);
     seenContextTriples.add(key);
     contextsToInsert.push({
-      id,
-      language,
-      lemma,
-      sentence,
+      id: fields.id,
+      language: fields.language,
+      lemma: fields.lemma,
+      sentence: fields.sentence,
       createdAt: legacyDateFromEpochMilliseconds(
         validTimestamp(item.created_at, now),
       ),

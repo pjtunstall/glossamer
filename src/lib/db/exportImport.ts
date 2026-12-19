@@ -1,29 +1,32 @@
 import { charLength } from "@/lib/charLength";
 import { MAX_CONTEXTS, MAX_LOOKUPS } from "@/lib/config";
-import { contextId } from "@/lib/contextId";
 import {
   importContextsCapMessage,
   importLookupsCapMessage,
   importTextTooLongMessage,
   importTextsQuotaMessage,
 } from "@/lib/limitMessages";
-import { clampLookupChain } from "@/lib/lookup/chain";
 import { normalizePalette, type PaletteId } from "@/lib/palette";
 import { admitsRows } from "@/lib/rowCap";
 import type { ContextItem, LookupItem, TextItem } from "@/lib/store/types";
 import {
-  clampContextSentence,
-  clampEdition,
   clampLanguage,
   clampLanguageLabel,
   clampLemma,
-  clampLookupSentence,
-  clampSurface,
   contentTooLong,
   estimateTextBytes,
   isValidId,
   quotaWouldExceed,
 } from "@/lib/validateLimits";
+import {
+  clampLookupBody,
+  clampLookupEdition,
+  importPayloadPolicy,
+  keepOldestContexts,
+  normalizeContextFields,
+  rawPayloadId,
+  textLanguageLabel,
+} from "./libraryPayload";
 import { allocateUniqueTitle } from "./titles";
 
 export type ImportSkip = {
@@ -112,33 +115,10 @@ function isContextRecord(value: unknown): value is {
   );
 }
 
-function keepOldestContexts<
-  T extends {
-    sourceId: string;
-    language: string;
-    lemma: string;
-    sentence: string;
-    created_at: number;
-  },
->(rows: readonly T[]): T[] {
-  const best = new Map<string, T>();
-  for (const row of rows) {
-    const key = `${row.language}\0${row.lemma}\0${row.sentence}`;
-    const current = best.get(key);
-    if (
-      !current ||
-      row.created_at < current.created_at ||
-      (row.created_at === current.created_at && row.sourceId < current.sourceId)
-    ) {
-      best.set(key, row);
-    }
-  }
-  return [...best.values()];
-}
-
 /**
  * Validate and normalize a version-1 export file.
  * Shared by guest import and `POST /api/account/import`.
+ * Policy: {@link importPayloadPolicy}.
  */
 export function parseExportPayload(raw: unknown): ParseImportResult {
   if (!raw || typeof raw !== "object") {
@@ -175,10 +155,7 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
   let totalBytes = 0;
 
   for (const text of data.texts) {
-    const rawId =
-      text && typeof text === "object" && "id" in text
-        ? String((text as { id?: unknown }).id ?? "")
-        : "";
+    const rawId = rawPayloadId(text);
     if (!isTextRecord(text) || !isValidId(text.id)) {
       skipped.push({
         kind: "text",
@@ -187,7 +164,10 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
       });
       continue;
     }
-    if (seenTextIds.has(text.id)) {
+    if (
+      importPayloadPolicy.onDuplicateId === "skip" &&
+      seenTextIds.has(text.id)
+    ) {
       skipped.push({ kind: "text", id: text.id, reason: "duplicate id" });
       continue;
     }
@@ -202,16 +182,13 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
       continue;
     }
     const tooLong = contentTooLong(content);
-    if (tooLong) {
+    if (tooLong && importPayloadPolicy.onTooLongText === "refuse") {
       return {
         ok: false,
         error: importTextTooLongMessage(charLength(content)),
       };
     }
-    const languageLabel =
-      typeof text.languageLabel === "string" && text.languageLabel.trim()
-        ? clampLanguageLabel(text.languageLabel)
-        : language;
+    const languageLabel = textLanguageLabel(language, text.languageLabel);
     const updatedAt =
       typeof text.updated_at === "number" && Number.isFinite(text.updated_at)
         ? text.updated_at
@@ -237,10 +214,7 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
   const seenLookupIds = new Set<string>();
   const lookups: LookupItem[] = [];
   for (const row of data.lookups) {
-    const rawId =
-      row && typeof row === "object" && "id" in row
-        ? String((row as { id?: unknown }).id ?? "")
-        : "";
+    const rawId = rawPayloadId(row);
     if (!isLookupRecord(row)) {
       skipped.push({
         kind: "lookup",
@@ -253,42 +227,37 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
       skipped.push({ kind: "lookup", id: rawId, reason: "invalid id" });
       continue;
     }
-    if (seenLookupIds.has(row.id)) {
+    if (
+      importPayloadPolicy.onDuplicateId === "skip" &&
+      seenLookupIds.has(row.id)
+    ) {
       skipped.push({ kind: "lookup", id: row.id, reason: "duplicate id" });
       continue;
     }
     const language = clampLanguage(row.language);
-    const surface = clampSurface(row.surface);
-    if (!surface || !language.trim()) {
+    const body = clampLookupBody(row);
+    if (!body.surface || !language.trim()) {
       skipped.push({ kind: "lookup", id: row.id, reason: "empty surface" });
       continue;
     }
     seenLookupIds.add(row.id);
-    const chain = clampLookupChain(row.chain);
     lookups.push({
       id: row.id,
       language,
-      edition: clampEdition(
-        typeof row.edition === "string" && row.edition ? row.edition : "en",
-      ),
-      surface,
-      sentence: clampLookupSentence(
-        typeof row.sentence === "string" ? row.sentence : "",
-      ),
+      edition: clampLookupEdition(row.edition, "en"),
+      surface: body.surface,
+      sentence: body.sentence,
       lemma: row.lemma ? clampLemma(row.lemma) : null,
       status: row.status,
       looked_up_at: row.looked_up_at,
-      ...(chain.length > 0 ? { chain } : {}),
+      ...(body.chain.length > 0 ? { chain: body.chain } : {}),
     });
   }
 
   type ContextCandidate = ContextItem & { sourceId: string };
   const candidates: ContextCandidate[] = [];
   for (const row of data.contexts) {
-    const rawId =
-      row && typeof row === "object" && "id" in row
-        ? String((row as { id?: unknown }).id ?? "")
-        : "";
+    const rawId = rawPayloadId(row);
     if (!isContextRecord(row)) {
       skipped.push({
         kind: "context",
@@ -301,10 +270,8 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
       skipped.push({ kind: "context", id: rawId, reason: "invalid id" });
       continue;
     }
-    const sentence = clampContextSentence(row.sentence);
-    const lemma = clampLemma(row.lemma);
-    const language = clampLanguage(row.language);
-    if (!sentence || !lemma || !language) {
+    const fields = normalizeContextFields(row);
+    if (!fields) {
       skipped.push({
         kind: "context",
         id: row.id,
@@ -314,10 +281,10 @@ export function parseExportPayload(raw: unknown): ParseImportResult {
     }
     candidates.push({
       sourceId: row.id,
-      id: contextId(language, lemma, sentence),
-      language,
-      lemma,
-      sentence,
+      id: fields.id,
+      language: fields.language,
+      lemma: fields.lemma,
+      sentence: fields.sentence,
       created_at: row.created_at,
     });
   }

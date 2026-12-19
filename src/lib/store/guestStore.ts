@@ -20,7 +20,6 @@ import {
   clampLanguage,
   clampLanguageLabel,
   clampLemma,
-  clampLookupSentence,
   contentTooLong,
   estimateTextBytes,
   isValidId,
@@ -581,33 +580,9 @@ export function createGuestStore(options: GuestStoreOptions = {}): LibraryStore 
         skipped,
       } = parsed.value;
 
-      const cleanTexts: TextItem[] = parsedTexts.map((row) => ({
-        id: row.id,
-        title: row.title,
-        language: row.language,
-        languageLabel: row.languageLabel,
-        content: row.content,
-        created_at: row.created_at,
-        updated_at: row.updated_at ?? row.created_at,
-      }));
-      const cleanLookups: LookupItem[] = parsedLookups.map((row) => ({
-        id: row.id,
-        language: row.language,
-        edition: row.edition,
-        surface: row.surface,
-        sentence: clampLookupSentence(row.sentence),
-        lemma: row.lemma,
-        status: row.status,
-        looked_up_at: row.looked_up_at,
-        ...(row.chain && row.chain.length > 0 ? { chain: row.chain } : {}),
-      }));
-      const cleanContexts: ContextItem[] = parsedContexts.map((row) => ({
-        id: contextId(row.language, row.lemma, row.sentence),
-        language: row.language,
-        lemma: row.lemma,
-        sentence: row.sentence,
-        created_at: row.created_at,
-      }));
+      const cleanTexts = parsedTexts;
+      const cleanLookups = parsedLookups;
+      const cleanContexts = parsedContexts;
 
       const db = resolveDb();
       await db.transaction(

@@ -492,12 +492,12 @@ flowchart TD
 
 - The server writes only when the account has no text, lookup, or context sentence. If any of those rows exist, the request is refused, nothing is written, and `glossamer-guest` stays in the browser.
 - Invalid rows are left out. A row with a missing id, or an id that appears twice in the payload, is stored under a new id. A title that appears twice in the payload is stored with a numeric suffix.
-- Each context sentence is stored under the deterministic `contextId` for its language, lemma, and sentence. A repeated sentence in the payload is stored once.
+- Each context sentence is stored under the deterministic `contextId` for its language, lemma, and sentence. A repeated sentence in the payload is stored once. Bring keeps the first matching row in payload order, including that row’s `created_at`.
 - The 20 MiB UTF-8 text quota and the 10,000-row lookup and context caps are checked on the payload before any write. If a cap would be exceeded, the request is refused and `glossamer-guest` stays in the browser.
 
 ## Import and export
 
-`parseExportPayload` checks `version === 1` and validates every item and total cap (per-text 20,000 code points, 20 MiB total UTF-8 text quota, 10,000 lookups, 10,000 contexts) before any database write. If a cap is exceeded, nothing is deleted or imported and the note names the limit. Invalid ids, bad statuses, and empty required fields are skipped and reported; valid contexts are normalized to deterministic `contextId`s and deduplicated by `(language, lemma, sentence)` keeping the earliest `created_at`.
+`parseExportPayload` checks `version === 1` and validates every item and total cap (per-text 20,000 code points, 20 MiB total UTF-8 text quota, 10,000 lookups, 10,000 contexts) before any database write. If a cap is exceeded, nothing is deleted or imported and the note names the limit. Invalid ids, bad statuses, and empty required fields are skipped and reported; valid contexts are normalized to deterministic `contextId`s and deduplicated by `(language, lemma, sentence)` keeping the earliest `created_at`. Import refuses a file that holds one passage over the per-text cap. Bring skips that passage and keeps the rest of the payload. Shared payload helpers live in `src/lib/db/libraryPayload.ts`. `importPayloadPolicy` and `bringPayloadPolicy` keep the two skip, mint, and refuse rules apart.
 
 ```mermaid
 flowchart TD
